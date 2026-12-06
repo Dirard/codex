@@ -8,7 +8,11 @@ use codex_config::HookStateToml;
 use codex_config::McpServerConfig;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::AgentRuntimeOwnership;
+use codex_core::AgentTurnAdmission;
+use codex_core::ConfigRefreshOutcome;
 use codex_core::ForkSnapshot;
+use codex_core::InheritedSessionId;
+use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
@@ -35,12 +39,15 @@ use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookEventName;
+use codex_protocol::protocol::HookOutputEntryKind;
 use codex_protocol::protocol::HookRunStatus;
+use codex_protocol::protocol::HookTrustStatus;
 use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::request_permissions::PermissionGrantScope;
@@ -54,6 +61,8 @@ use core_test_support::TestTargetOs;
 use core_test_support::fs_wait;
 use core_test_support::hooks::mount_hook_mcp;
 use core_test_support::hooks::trust_discovered_hooks;
+use core_test_support::hooks::trust_hooks;
+pub(super) use core_test_support::hooks::write_updating_pre_tool_use_hook;
 use core_test_support::responses;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
@@ -100,6 +109,10 @@ const PERMISSION_REQUEST_ALLOW_REASON: &str = "should not be used for allow";
 #[cfg(test)]
 #[path = "hooks_cwd_tests.rs"]
 mod cwd_tests;
+
+#[cfg(test)]
+#[path = "hooks_intercepted_patch_tests.rs"]
+mod intercepted_patch_tests;
 
 #[tokio::test]
 async fn managed_hook_discovery_failure_rejects_session_startup_when_hooks_enabled() -> Result<()> {
@@ -176,11 +189,20 @@ fn non_openai_model_provider(server: &wiremock::MockServer) -> ModelProviderInfo
     provider
 }
 
-fn write_stop_hook(home: &Path, block_prompts: &[&str]) -> Result<()> {
+pub(super) fn write_stop_hook(
+    home: &Path,
+    block_prompts: &[&str],
+    on_failure: Option<&str>,
+) -> Result<()> {
     let script_path = home.join("stop_hook.py");
     let log_path = home.join("stop_hook_log.jsonl");
     let prompts_json =
         serde_json::to_string(block_prompts).context("serialize stop hook prompts for test")?;
+    let fail = if on_failure == Some("block") {
+        "True"
+    } else {
+        "False"
+    };
     let script = format!(
         r#"import json
 from pathlib import Path
@@ -199,6 +221,8 @@ with log_path.open("a", encoding="utf-8") as handle:
 
 invocation_index = len(existing)
 if invocation_index < len(block_prompts):
+    if {fail}:
+        sys.exit(1)
     print(json.dumps({{"decision": "block", "reason": block_prompts[invocation_index]}}))
 else:
     print(json.dumps({{"systemMessage": f"stop hook pass {{invocation_index + 1}} complete"}}))
@@ -213,6 +237,7 @@ else:
                     "type": "command",
                     "command": format!("python3 {}", script_path.display()),
                     "statusMessage": "running stop hook",
+                    "onFailure": on_failure,
                 }]
             }]
         }
@@ -325,6 +350,16 @@ if payload.get("prompt") == {blocked_prompt_json}:
     print(json.dumps({{
         "decision": "block",
         "reason": "blocked by hook",
+        "hookSpecificOutput": {{
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": {additional_context_json}
+        }}
+    }}))
+elif payload.get("prompt") == "allowed with feedback":
+    print(json.dumps({{
+        "continue": True,
+        "reason": "display-only lighthouse reason",
+        "systemMessage": "lighthouse warning",
         "hookSpecificOutput": {{
             "hookEventName": "UserPromptSubmit",
             "additionalContext": {additional_context_json}
@@ -533,54 +568,6 @@ elif mode == "exit_2":
     });
 
     fs::write(&script_path, script).context("write pre tool use hook script")?;
-    fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
-    Ok(())
-}
-
-pub(super) fn write_updating_pre_tool_use_hook(
-    home: &Path,
-    matcher: &str,
-    updated_input: &Value,
-) -> Result<()> {
-    let script_path = home.join("pre_tool_use_hook.py");
-    let log_path = home.join("pre_tool_use_hook_log.jsonl");
-    let updated_input_json =
-        serde_json::to_string(updated_input).context("serialize updated pre tool input")?;
-    let script = format!(
-        r#"import json
-from pathlib import Path
-import sys
-
-payload = json.load(sys.stdin)
-
-with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
-    handle.write(json.dumps(payload) + "\n")
-
-print(json.dumps({{
-    "hookSpecificOutput": {{
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "allow",
-        "updatedInput": {updated_input_json}
-    }}
-}}))
-"#,
-        log_path = log_path.display(),
-        updated_input_json = updated_input_json,
-    );
-    let hooks = serde_json::json!({
-        "hooks": {
-            "PreToolUse": [{
-                "matcher": matcher,
-                "hooks": [{
-                    "type": "command",
-                    "command": format!("python3 {}", script_path.display()),
-                    "statusMessage": "rewriting pre tool input",
-                }]
-            }]
-        }
-    });
-
-    fs::write(&script_path, script).context("write updating pre tool use hook script")?;
     fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
     Ok(())
 }
@@ -1322,6 +1309,7 @@ async fn stop_hook_can_block_multiple_times_in_same_turn() -> Result<()> {
             write_stop_hook(
                 home,
                 &[FIRST_CONTINUATION_PROMPT, SECOND_CONTINUATION_PROMPT],
+                /*on_failure*/ None,
             )
             .expect("failed to write stop hook test fixture");
         })
@@ -1503,6 +1491,21 @@ print(json.dumps({{"continue": False}}))
         // SessionStart must run the Python hook installed in the host test home.
         .build(&server)
         .await?;
+    // Force teardown while the hook is running. The next turn must retry it.
+    test.codex
+        .start_turn_if_idle(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "interrupted prompt".to_owned(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let (interrupted_hook, _) = timeout(Duration::from_secs(10), hook_gate.accept()).await??;
+    test.codex.submit(Op::Interrupt).await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnAborted(_))
+    })
+    .await;
+    drop(interrupted_hook);
+
     let context = BTreeMap::from([(
         "continuation".to_owned(),
         AdditionalContextEntry::new(
@@ -1547,6 +1550,7 @@ print(json.dumps({{"continue": False}}))
     let texts = requests[0].message_input_texts("user");
     assert!(texts.iter().any(|text| text == "queued steer"));
     assert!(!texts.iter().any(|text| text == "stopped prompt"));
+    assert!(!texts.iter().any(|text| text == "interrupted prompt"));
     assert!(!requests[0].has_content_kinds(&["additional_content.continuation"]));
     assert!(requests[1].has_content_kinds(&["additional_content.continuation"]));
     Ok(())
@@ -1574,6 +1578,24 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
     let test = builder.build(&server).await?;
 
     test.submit_turn("persist this before shutdown").await?;
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::Custom("host".into()));
+    options.thread_source = Some(ThreadSource::Subagent);
+    options
+        .thread_extension_init
+        .insert(AgentRuntimeOwnership::Host);
+    options
+        .thread_extension_init
+        .insert(Arc::new(super::agent_control::HostRuntime) as Arc<dyn AgentTurnAdmission>);
+    options
+        .thread_extension_init
+        .insert(RestrictRootCapabilities);
+    options
+        .thread_extension_init
+        .insert(InheritedSessionId(test.session_configured.session_id));
+    let child = test.thread_manager.start_thread(options).await?;
+    child.thread.shutdown_and_wait().await?;
+
     test.codex.shutdown_and_wait().await?;
 
     let inputs = read_hook_inputs_from_log(
@@ -1582,6 +1604,10 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
             .as_path(),
     )?;
     assert_eq!(inputs.len(), 1);
+    assert_eq!(
+        inputs[0]["session_id"],
+        test.session_configured.session_id.to_string()
+    );
     assert_eq!(inputs[0]["hook_event_name"], "SessionEnd");
     assert_eq!(inputs[0]["reason"], "other");
     assert_eq!(inputs[0]["transcript_exists"], true);
@@ -2660,7 +2686,7 @@ async fn stop_hook_spills_large_continuation_prompt() -> Result<()> {
         .with_pre_build_hook({
             let continuation_prompt = continuation_prompt.clone();
             move |home| {
-                write_stop_hook(home, &[&continuation_prompt])
+                write_stop_hook(home, &[&continuation_prompt], /*on_failure*/ None)
                     .expect("failed to write stop hook test fixture");
             }
         })
@@ -2705,7 +2731,7 @@ async fn resumed_thread_keeps_stop_continuation_prompt_in_history() -> Result<()
 
     let mut initial_builder = test_codex()
         .with_pre_build_hook(|home| {
-            write_stop_hook(home, &[FIRST_CONTINUATION_PROMPT])
+            write_stop_hook(home, &[FIRST_CONTINUATION_PROMPT], /*on_failure*/ None)
                 .expect("failed to write stop hook test fixture");
         })
         .with_config(trust_discovered_hooks);
@@ -2800,6 +2826,82 @@ async fn multiple_blocking_stop_hooks_persist_multiple_hook_prompt_fragments() -
     Ok(())
 }
 
+#[tokio::test]
+async fn allowed_user_prompt_submit_feedback_stays_out_of_model_history() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![ev_completed("resp-1")]),
+            sse(vec![ev_completed("resp-2")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            write_user_prompt_submit_hook(home, "blocked prompt", "lighthouse context")
+                .expect("write user prompt submit hook");
+        })
+        .with_config(trust_discovered_hooks)
+        .build(&server)
+        .await?;
+
+    test.codex
+        .start_turn_if_idle(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "allowed with feedback".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let run = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::HookCompleted(event)
+            if event.run.event_name == HookEventName::UserPromptSubmit =>
+        {
+            Some(event.run.clone())
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(run.status, HookRunStatus::Completed);
+    assert_eq!(
+        run.entries
+            .iter()
+            .map(|entry| (&entry.kind, entry.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (&HookOutputEntryKind::Warning, "lighthouse warning"),
+            (&HookOutputEntryKind::Context, "lighthouse context"),
+            (
+                &HookOutputEntryKind::Feedback,
+                "display-only lighthouse reason"
+            ),
+        ]
+    );
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    test.submit_turn("follow-up").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert!(
+            request
+                .message_input_texts("developer")
+                .contains(&"lighthouse context".to_string())
+        );
+        assert!(
+            !request
+                .body_json()
+                .to_string()
+                .contains("display-only lighthouse reason")
+        );
+    }
+    Ok(())
+}
+
 /// A blocked prompt keeps hook context but never reaches prompt telemetry, the rollout, or the model.
 #[tokio::test]
 #[traced_test]
@@ -2858,6 +2960,7 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
     assert!(rollout.contains("second prompt"));
 
     let request = response.single_request();
+    assert!(!request.body_json().to_string().contains("blocked by hook"));
     assert!(
         request
             .message_input_texts("developer")
@@ -4787,6 +4890,91 @@ async fn local_bundled_cleanup_hook_runs_without_saved_trust(
 }
 
 #[tokio::test]
+async fn agent_plugin_hook_requires_approval_and_writes_to_isolated_data() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mut turns = Vec::new();
+    for id in ["before", "after"] {
+        turns.push(sse(vec![
+            ev_response_created(&format!("call-{id}")),
+            ev_function_call(id, "exec_command", r#"{"cmd":"echo ok"}"#),
+            ev_completed(&format!("call-{id}")),
+        ]));
+        turns.push(sse(vec![
+            ev_response_created(&format!("done-{id}")),
+            ev_assistant_message(&format!("msg-{id}"), "done"),
+            ev_completed(&format!("done-{id}")),
+        ]));
+    }
+    let _responses = mount_sse_sequence(&server, turns).await;
+    let home = Arc::new(TempDir::new()?);
+    let root = home.path().join("plugins/cache/test/sample/local");
+    fs::create_dir_all(root.join(".codex-plugin"))?;
+    fs::write(
+        root.join("plugin.json"),
+        serde_json::to_vec(&json!({
+            "$schema": codex_utils_plugins::AGENT_PLUGIN_SCHEMA_URI,
+            "name": "sample",
+            "extensions": {"com.openai": {"hooks": "./.codex-plugin/hooks.json"}},
+        }))?,
+    )?;
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    fs::write(
+        root.join(".codex-plugin/hooks.json"),
+        serde_json::to_vec(&json!({
+            "hooks": {"PreToolUse": [{"matcher": "^Bash$", "hooks": [{
+                "type": "command",
+                "command": format!(r#"{python} -I -S "${{PLUGIN_ROOT}}/record.py""#),
+            }]}]},
+        }))?,
+    )?;
+    fs::write(
+        root.join("record.py"),
+        r#"import json, os, sys
+from pathlib import Path
+with (Path(os.environ["PLUGIN_DATA"]) / "calls").open("a", encoding="utf-8") as log:
+    print(json.load(sys.stdin)["tool_use_id"], file=log)
+print("{}")
+"#,
+    )?;
+    fs::write(
+        home.path().join("config.toml"),
+        "[features]\nplugins = true\nhooks = true\n[plugins.\"sample@test\"]\nenabled = true\n",
+    )?;
+    let test = test_codex()
+        .with_home(Arc::clone(&home))
+        .build(&server)
+        .await?;
+    let hooks = test.codex.list_hooks().hooks;
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0].trust_status, HookTrustStatus::Untrusted);
+    let data_root = fs::read_dir(home.path().join("plugins/data/agent-plugins"))?
+        .next()
+        .context("isolated data directory for hooks-only plugin")??
+        .path();
+    let log = data_root.join("calls");
+    test.submit_turn_with_permission_profile("before approval", PermissionProfile::Disabled)
+        .await?;
+    assert!(!log.exists(), "the unapproved hook must not run");
+
+    let current = test.codex.config().await;
+    let mut approved = (*current).clone();
+    trust_hooks(&mut approved, hooks);
+    assert_eq!(
+        test.codex.refresh_runtime_config(current, approved).await,
+        ConfigRefreshOutcome::Published
+    );
+    test.submit_turn_with_permission_profile("after approval", PermissionProfile::Disabled)
+        .await?;
+    assert_eq!(
+        fs::read_to_string(log)?.lines().collect::<Vec<_>>(),
+        vec!["after"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn plugin_pre_tool_use_blocks_exec_command_before_execution() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -5998,6 +6186,8 @@ async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> R
     assert_eq!(post_hook_inputs[0]["hook_event_name"], "PostToolUse");
     assert_eq!(post_hook_inputs[0]["tool_name"], "Bash");
     assert_eq!(post_hook_inputs[0]["tool_use_id"], start_call_id);
+    assert_eq!(post_hook_inputs[0].get("parent_tool_use_id"), None);
+    assert_eq!(post_hook_inputs[0].get("workspace_cwd"), None);
     assert_eq!(post_hook_inputs[0]["tool_input"]["command"], command);
     assert!(
         post_hook_inputs[0]["tool_response"]

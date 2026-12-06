@@ -16,6 +16,60 @@ use wiremock::matchers::method;
 use wiremock::matchers::path;
 
 #[tokio::test]
+async fn cli_cloud_checks_policy_for_the_workspace_selected_at_connect() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let overrides = codex_config::LoaderOverrides::without_managed_config_for_tests();
+    let mut config = crate::legacy_core::config::ConfigBuilder::default()
+        .codex_home(home.path().to_owned())
+        .fallback_cwd(Some(home.path().to_owned()))
+        .loader_overrides(overrides.clone())
+        .without_project_context()
+        .build()
+        .await?;
+    config.cli_auth_credentials_store_mode = codex_login::AuthCredentialsStoreMode::File;
+    // Select another account after loading the startup configuration.
+    std::fs::write(
+        home.path().join("auth.json"),
+        r#"{
+        "auth_mode": "chatgpt",
+        "tokens": {
+            "id_token": "e30.e30.sig", "access_token": "e30.e30.sig",
+            "refresh_token": "test", "account_id": "new-workspace"
+        },
+        "last_refresh": "2026-01-01T00:00:00Z"
+    }"#,
+    )?;
+    let result = connect_cli(
+        &config,
+        overrides,
+        /*strict_config*/ false,
+        async |_, auth, _| {
+            assert_eq!(auth.get_account_id().as_deref(), Some("new-workspace"));
+            let mut bundle = codex_config::CloudConfigBundle::default();
+            bundle.requirements_toml.enterprise_managed.push(
+                codex_config::CloudRequirementsFragment {
+                    id: "requirements".into(),
+                    name: "New workspace policy".into(),
+                    contents: "allowed_approval_policies = [\"never\"]".into(),
+                },
+            );
+            Ok(codex_config::CloudConfigBundleLoader::new(
+                std::future::ready(Ok(Some(bundle))),
+            ))
+        },
+    )
+    .await;
+    assert_eq!(
+        result
+            .err()
+            .expect("Cloud must reject the new policy")
+            .to_string(),
+        "Cloud cannot enforce managed execution requirements"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn rejected_rename_preserves_loaded_cloud_thread_name() -> Result<()> {
     let server = MockServer::start().await;
     let home = tempfile::tempdir()?;
@@ -83,7 +137,7 @@ async fn rejected_rename_preserves_loaded_cloud_thread_name() -> Result<()> {
     .await;
     assert!(rejected.unwrap_err().is::<cloud::MutationError>());
     assert_eq!(
-        requests.read_thread(&read, /*status*/ None)?["thread"]["name"],
+        requests.read_thread(&read, /*status*/ None, /*parked*/ None)?["thread"]["name"],
         "Old"
     );
     assert!(notifications.try_recv().is_err());
@@ -233,13 +287,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
     let AppServerEvent::ThreadStreamDisconnected(error) = notifications.try_recv()? else {
         panic!("expected the existing stream-loss recovery notification");
     };
-    assert_eq!(
-        *error,
-        cloud_error(
-            "t",
-            "Cloud stream ended. Reopen the conversation to reconnect."
-        )
-    );
+    assert_eq!((error.thread_id.as_str(), error.will_retry), ("t", true));
     assert!(notifications.try_recv().is_err());
     let login = idle::Login {
         storage,
@@ -257,13 +305,15 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
     let mut recovery = idle::Recovery::new(state, Arc::clone(&requests.client), login.clone());
     recovery.held = Some((
         "t".into(),
-        tokio::time::Instant::now() + std::time::Duration::from_secs(8),
+        std::time::Duration::from_secs(8),
         Box::pin(async move {
             let idle: &[u8] = b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01t";
             Some(idle::Opened {
-                stream: stream::iter([Ok(cloud::Event::Notification(idle.into()))])
-                    .chain(stream::pending())
-                    .boxed(),
+                stream: stream::iter(
+                    (0..12).map(move |_| Ok(cloud::Event::Notification(idle.into()))),
+                )
+                .chain(stream::pending())
+                .boxed(),
                 first: Some(cloud::Event::ServerRequest(Default::default())),
                 ack,
             })
@@ -272,7 +322,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
     replies.idle = Some(recovery);
     requests.warned_partial_history = Some("t".into());
     replies.next_event(&output).await;
-    assert_eq!(installed.await?, Ok(()));
+    installed.await??;
     let AppServerEvent::ServerNotification(notification) = notifications.try_recv()? else {
         panic!("expected held first event");
     };
@@ -280,7 +330,18 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
         *notification,
         protocol::ServerNotification::Warning(_)
     ));
-    replies.next_event(&output).await;
+    while replies.catching_up {
+        replies.next_event(&output).await;
+    }
+    for _ in 0..12 {
+        assert!(matches!(
+            notifications.try_recv()?,
+            AppServerEvent::CloudInventoryChanged(Some(_))
+        ));
+    }
+    assert!(
+        matches!(notifications.try_recv()?,AppServerEvent::ThreadStreamReconnected(id) if id=="t")
+    );
     assert_eq!(replies.thread_status("t"), Some(&cloud::ThreadStatus::Idle));
     // Installation must not erase a warning already emitted by the refreshed history.
     let (commands, receiver) = mpsc::channel(1);
@@ -296,6 +357,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
         (true, &["7"][..], "install"),
         (false, &["14", "7"][..], "install"),
         (false, &["14", "busy"][..], "install"),
+        (false, &["14", "14", "14", "busy"][..], "outage"),
         (true, &["busy"][..], "install"),
         (true, &["busy"][..], "cancel"),
         (true, &["busy", "busy"][..], "retry"),
@@ -340,6 +402,10 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                 login.clone()
             },
         );
+        if outcome == "outage" {
+            // Two replacements have already disconnected in quick succession.
+            recovery.attempts = 2;
+        }
         recovery.observed_idle = Some(idle);
         let mut worker_replies = Replies {
             idle: Some(recovery),
@@ -355,13 +421,16 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
             run_worker(commands, &mut worker_requests, &mut worker_replies, &events).await;
         });
         let budget = std::time::Duration::from_secs(if outcome == "slow-history" { 2 } else { 8 });
-        let result = handle
-            .resume_disconnected_thread(
-                "t".into(),
-                /*require_history*/ false,
-                tokio::time::Instant::now() + budget,
-            )
-            .await;
+        let restore = || {
+            handle.resume_disconnected_thread("t".into(), /*require_history*/ false, budget)
+        };
+        if outcome == "outage" {
+            let Err(crate::TypedRequestError::Transport { source, .. }) = restore().await else {
+                panic!("expected a retryable attach failure");
+            };
+            assert_eq!(source.kind(), std::io::ErrorKind::ConnectionAborted);
+        }
+        let result = restore().await;
         if outcome == "pat" || statuses.last() == Some(&"7") {
             let Err(crate::TypedRequestError::Server { source, .. }) = result else {
                 panic!("expected recovery to reject this authentication mode or access denial");
@@ -453,10 +522,10 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                         .all(|request| !request.url.path().ends_with("/ListItems"))
                 );
             } else if outcome == "slow-history" {
-                let Err(crate::TypedRequestError::Server { source, .. }) = history else {
-                    panic!("expected the recovery deadline to withhold the page");
+                let Err(crate::TypedRequestError::Transport { source, .. }) = history else {
+                    panic!("expected the request timeout to withhold the page");
                 };
-                assert_eq!(source, idle::recovery_error(idle::RECOVERY_TIMEOUT));
+                assert_eq!(source.kind(), std::io::ErrorKind::TimedOut);
             } else {
                 assert_eq!(
                     history?,
@@ -490,7 +559,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                         .resume_disconnected_thread(
                             "t".into(),
                             /*require_history*/ true,
-                            tokio::time::Instant::now() + std::time::Duration::from_secs(8),
+                            std::time::Duration::from_secs(8),
                         )
                         .await?;
                     assert_eq!(settings.as_ref(), Some(cached.as_ref()));
@@ -506,7 +575,10 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                 assert!(client.next_event().now_or_never().is_none());
             } else {
                 // The wiremock response is finite: it must never ACK a live installation.
-                assert!(release.install().await.is_err());
+                assert_eq!(
+                    release.install().await.unwrap_err().kind(),
+                    std::io::ErrorKind::ConnectionAborted,
+                );
                 assert!(client.next_event().now_or_never().is_none());
             }
         }
@@ -722,6 +794,160 @@ async fn failed_replacement_keeps_old_thread_until_new_attachment_succeeds() -> 
     Ok(())
 }
 
+async fn native_reply_events() -> Result<(Box<cloud::TranscriptEvent>, cloud::Event)> {
+    let server = MockServer::start().await;
+    // Native Attach frames for thread t: reply i receives "d", then turn u completes.
+    let frames = [
+        b"\0\0\0\0\x13\x0a\x11\x82\x02\x0e\x12\x0c\x0a\x01d\x12\x01i\x1a\x01t\x22\x01u".as_slice(),
+        b"\0\0\0\0\x11\x0a\x0f\xba\x01\x0c\x12\x0a\x0a\x01t\x12\x05\x22\x01u\x40\x01",
+    ]
+    .concat();
+    Mock::given(method("POST"))
+        .and(path(
+            "/oaiproto.codex_app_server_backend.ThreadService/Attach",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(frames, "application/grpc"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let native = cloud::Client::new(
+        &codex_http_client::HttpClientFactory::new(
+            codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+        ),
+        &server.uri(),
+        cloud::Credentials::new("synthetic-bearer", "synthetic-account")?,
+    )?;
+    let mut stream = native.attach("t").await?;
+    let cloud::Event::Transcript(delta) = stream.next().await.expect("native text delta")? else {
+        panic!("expected native transcript");
+    };
+    let done = stream.next().await.expect("native turn completion")?;
+    Ok((delta, done))
+}
+
+#[tokio::test]
+async fn outgoing_burst_retains_only_live_native_replies() -> Result<()> {
+    let (delta, _) = native_reply_events().await?;
+    let idle = b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01t";
+    for same_backend in [true, false] {
+        for live in [true, false] {
+            let (output, mut events) = mpsc::unbounded_channel();
+            let mut replies = Replies::default();
+            let (input, receiver) = futures::channel::mpsc::unbounded();
+            replies.install("t", receiver.boxed(), /*first_event*/ None, &output);
+            // These frames are ready when navigation commits. The producer stays open.
+            for _ in 0..PREPARED_EVENT_LIMIT {
+                input.unbounded_send(Ok(cloud::Event::Notification(idle.as_slice().into())))?;
+            }
+            if live {
+                input.unbounded_send(Ok(cloud::Event::Transcript(delta.clone())))?;
+            }
+            if same_backend {
+                replies.install_replacement("other", (stream::pending().boxed(), None), &output);
+            }
+            let (identified, observer) = oneshot::channel();
+            replies.retain_for_navigation("t", &output, identified);
+            while replies.next_event(&output).now_or_never().is_some() {}
+
+            let turn = observer.now_or_never().expect("probe settled").ok();
+            let mut text = String::new();
+            while let Ok(event) = events.try_recv() {
+                if let AppServerEvent::ServerNotification(notification) = event
+                    && let protocol::ServerNotification::AgentMessageDelta(delta) = *notification
+                {
+                    text.push_str(&delta.delta);
+                }
+            }
+            let expected = if live {
+                (Some("u"), true, "d")
+            } else {
+                (None, false, "")
+            };
+            assert_eq!(
+                (turn.as_deref(), !input.is_closed(), text.as_str()),
+                expected,
+                "same_backend={same_backend}, live={live}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retained_native_reply_continues_across_selection_until_its_turn_finishes() -> Result<()> {
+    let (delta, done) = native_reply_events().await?;
+    let (mut client, _, output) = CloudClient::channel(/*capacity*/ 1);
+    let mut replies = Replies::default();
+    let (input, receiver) = futures::channel::mpsc::unbounded();
+    replies
+        .replace("t", async { Ok(receiver.boxed()) }, &output)
+        .await?;
+    // Navigation sees the pending active status before any transcript frame.
+    let active = b"\x1a\x0d\x12\x0b\x0a\x06\x22\x04\x0a\x02\x08\x01\x12\x01t";
+    input.unbounded_send(Ok(cloud::Event::Notification(active.as_slice().into())))?;
+    assert!(replies.retain_for_navigation("t", &output, oneshot::channel().0));
+    let _ = client.next_event().await;
+    replies
+        .replace("other", async { Ok(stream::pending().boxed()) }, &output)
+        .await?;
+    assert!(replies.retain_for_navigation("t", &output, oneshot::channel().0));
+    input.unbounded_send(Ok(cloud::Event::Transcript(delta)))?;
+    replies.next_event(&output).await;
+    let Some(AppServerEvent::ServerNotification(notification)) = client.next_event().await else {
+        panic!("expected the retained thread's delta");
+    };
+    let protocol::ServerNotification::AgentMessageDelta(delta) = *notification else {
+        panic!("expected retained delta");
+    };
+    assert_eq!(
+        delta,
+        protocol::AgentMessageDeltaNotification {
+            thread_id: "t".into(),
+            turn_id: "u".into(),
+            item_id: "i".into(),
+            delta: "d".into(),
+        }
+    );
+    replies.admit_turn("other", &output)?;
+    assert!(replies.admit_turn("t", &output).is_err());
+    let idle = b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01t";
+    input.unbounded_send(Ok(cloud::Event::Notification(idle.as_slice().into())))?;
+    replies.next_event(&output).await;
+    let _ = client.next_event().await;
+    replies
+        .replace(
+            "t",
+            async { panic!("return must reuse the retained stream") },
+            &output,
+        )
+        .await?;
+    replies.admit_turn("t", &output)?;
+    replies
+        .replace("other", async { Ok(stream::pending().boxed()) }, &output)
+        .await?;
+    input.unbounded_send(Ok(done))?;
+    drop(input);
+    assert!(
+        replies
+            .replace(
+                "t",
+                async { panic!("probe must inspect the retained stream") },
+                &output
+            )
+            .await
+            .is_err()
+    );
+    // The failed promotion must not discard the parked turn's completion.
+    replies.next_event(&output).await;
+    assert!(
+        matches!(client.next_event().await, Some(AppServerEvent::ServerNotification(n))
+        if matches!(*n, protocol::ServerNotification::TurnCompleted(ref turn) if turn.thread_id == "t" && turn.turn.id == "u"))
+    );
+    assert!(!replies.retain_for_navigation("t", &output, oneshot::channel().0));
+    replies.admit_turn("other", &output)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()> {
     let server = MockServer::start().await;
@@ -751,7 +977,7 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
         .insert_header("grpc-status", "0")
         .set_body_raw(partial_page, "application/grpc");
     let add = ResponseTemplate::new(503);
-    for (rpc, response, count) in [("ListItems", list, 8), ("AddUserMessage", add, 4)] {
+    for (rpc, response, count) in [("ListItems", list, 12), ("AddUserMessage", add, 6)] {
         let path_name = format!("/oaiproto.codex_app_server_backend.ThreadService/{rpc}");
         Mock::given(method("POST"))
             .and(path(path_name))
@@ -762,7 +988,16 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
     }
     let waiting = b"\x1a\x0d\x12\x0b\x0a\x06\x22\x04\x0a\x02\x08\x01\x12\x01b";
     let idle = b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01b";
-    for outcome in ["eof", "burst", "shutdown", "abandon", "reused", "stale"] {
+    for outcome in [
+        "eof",
+        "burst",
+        "shutdown",
+        "abandon",
+        "reused",
+        "stale",
+        "parked",
+        "parked_eof",
+    ] {
         let (mut client, commands, output) = CloudClient::channel(/*capacity*/ 1);
         let (scoped, history, _) = CloudClient::channel(/*capacity*/ 1);
         let mut requests = requests::Requests {
@@ -788,17 +1023,43 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
             rx.recv().await.map(|event| (event, rx))
         });
         let reused = matches!(outcome, "reused" | "stale");
-        let first = cloud::Event::ServerRequest(Default::default());
+        let reservation = Arc::new(());
+        let opened = if matches!(outcome, "parked" | "parked_eof") {
+            // The stream already belongs to b when the history read starts.
+            replies.parked.push_back(parked::Reply {
+                attachment: Attachment {
+                    turn: Some(RunningTurn {
+                        turn_id: Some("u".into()),
+                    }),
+                    identified: Vec::new(),
+                    thread_id: "b".into(),
+                    stream: stream.boxed(),
+                },
+                reservation: Arc::downgrade(&reservation),
+                checking: false,
+                thread: None,
+                status: None,
+            });
+            None
+        } else {
+            (!reused).then(|| {
+                (
+                    stream.boxed(),
+                    Some(cloud::Event::ServerRequest(Default::default())),
+                )
+            })
+        };
         let candidate = PreparedResume {
             settings: settings(if reused { "a" } else { "b" })?,
-            opened: (!reused).then(|| (stream.boxed(), Some(first))),
+            opened,
             history,
             generation: replies.generation - u64::from(outcome == "stale"),
+            reservation,
             canceled_recovery: None,
             warning: None,
         };
         // The EOF case closes after a second, distinguishable buffered event.
-        let incoming = (outcome != "eof").then_some(incoming);
+        let incoming = (!matches!(outcome, "eof" | "parked_eof")).then_some(incoming);
         let drive = async {
             let handle = scoped.request_handle();
             let page = |cursor: Option<&str>| {
@@ -829,16 +1090,34 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
                 incoming.as_ref().unwrap().closed().await;
             } else if outcome != "shutdown" {
                 let commit = handle.commit_prepared_resume().await;
-                assert_eq!(commit.is_ok(), matches!(outcome, "burst" | "reused"));
+                assert_eq!(
+                    commit.ok(),
+                    match outcome {
+                        "burst" => Some(false),
+                        "reused" | "parked" => Some(true),
+                        _ => None,
+                    }
+                );
                 if outcome == "eof" {
                     assert!(client.next_event().now_or_never().is_none());
                 }
             }
+            if outcome == "parked" {
+                // The parked stream's idle event follows the committed history boundary.
+                while !matches!(
+                    client.next_event().await,
+                    Some(AppServerEvent::CloudInventoryChanged(Some(_)))
+                ) {}
+            }
             if outcome == "burst" {
                 // One partial-history warning plus the entire live burst, including its unread tail.
                 for _ in 0..PREPARED_EVENT_LIMIT + 2 {
+                    let mut event = client.next_event().await;
+                    while matches!(event, Some(AppServerEvent::CloudInventoryChanged(Some(_)))) {
+                        event = client.next_event().await;
+                    }
                     assert!(
-                        matches!(client.next_event().await, Some(AppServerEvent::ServerNotification(notification))
+                        matches!(event, Some(AppServerEvent::ServerNotification(notification))
                         if matches!(*notification, protocol::ServerNotification::Warning(_)))
                     );
                 }
@@ -858,7 +1137,7 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
         })
         .await?;
         observed?;
-        let committed = outcome == "burst";
+        let committed = matches!(outcome, "burst" | "parked");
         assert_eq!(
             requests.loaded.unwrap().thread.id,
             if committed { "b" } else { "a" }
@@ -870,7 +1149,7 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
         assert_eq!(
             requests.warned_partial_history.as_deref(),
             match outcome {
-                "burst" => Some("b"),
+                "burst" | "parked" => Some("b"),
                 "reused" => None,
                 _ => Some("a"),
             }
@@ -911,11 +1190,8 @@ async fn successful_reopen_supersedes_only_earlier_losses_for_that_thread() -> R
             panic!("expected a thread stream disconnect");
         };
         assert_eq!(
-            *error,
-            cloud_error(
-                expected,
-                "Cloud stream ended. Reopen the conversation to reconnect."
-            )
+            (error.thread_id.as_str(), error.will_retry),
+            (expected, true)
         );
     }
     assert!(client.next_event().await.is_none());
@@ -954,6 +1230,8 @@ async fn accepted_idle_reconnect_reports_changed_login() -> Result<()> {
     let mut replies = Replies {
         idle: Some(recovery),
         active: Some(Attachment {
+            turn: None,
+            identified: Vec::new(),
             thread_id: "t".into(),
             stream: stream::empty().boxed(),
         }),
@@ -978,16 +1256,65 @@ async fn accepted_idle_reconnect_reports_changed_login() -> Result<()> {
             "Your cloud sign-in changed or expired. Sign in again to access this conversation."
         )
     );
+
+    Arc::make_mut(&mut replies.idle.as_mut().unwrap().login).mode =
+        codex_protocol::auth::AuthMode::PersonalAccessToken;
+    replies.active = Some(Attachment {
+        turn: None,
+        identified: Vec::new(),
+        thread_id: "t".into(),
+        stream: stream::empty().boxed(),
+    });
+    replies.forward_next(&output).await;
+    let Some(AppServerEvent::ThreadStreamDisconnected(error)) = client.next_event().await else {
+        panic!("expected the PAT stream loss");
+    };
+    assert_eq!(
+        *error,
+        cloud_error(
+            "t",
+            "Cloud stream ended. Reopen the conversation to reconnect."
+        )
+    );
+    assert!(!handle.reconnect_idle_thread("t"));
     Ok(())
 }
 
 #[tokio::test]
-async fn attachment_status_follows_its_server_notifications() -> Result<()> {
-    let (output, mut events) = mpsc::unbounded_channel();
+async fn idle_releases_reply_parked_on_status_alone() -> Result<()> {
+    let (output, _events) = mpsc::unbounded_channel();
     let mut replies = Replies::default();
-    let notifications: [&[u8]; 3] = [
+    let (input, receiver) = futures::channel::mpsc::unbounded();
+    let active = b"\x1a\x0d\x12\x0b\x0a\x06\x22\x04\x0a\x02\x08\x01\x12\x01t";
+    input.unbounded_send(Ok(cloud::Event::Notification(active.as_slice().into())))?;
+    replies
+        .replace("t", async { Ok(receiver.boxed()) }, &output)
+        .await?;
+    replies
+        .replace("other", async { Ok(stream::pending().boxed()) }, &output)
+        .await?;
+    let idle = b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01t";
+    input.unbounded_send(Ok(cloud::Event::Notification(idle.as_slice().into())))?;
+    replies.next_event(&output).await;
+    assert!(input.is_closed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn attachment_tracks_its_status_and_reports_account_inventory_changes() -> Result<()> {
+    let (output, mut events) = mpsc::unbounded_channel();
+    let (client, _commands, _events) = CloudClient::channel(/*capacity*/ 1);
+    let handle = client.request_handle();
+    let mut replies = Replies {
+        attached: handle.attached.clone(),
+        ..Default::default()
+    };
+    let notifications: [&[u8]; 6] = [
         b"\x1a\x0d\x12\x0b\x0a\x06\x22\x04\x0a\x02\x08\x01\x12\x01t", // t is waiting
+        b"\xaa\x01\x0c\x12\x0a\x0a\x01x\x12\x05\x22\x01u\x40\x04",    // x starts a turn
         b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01x",                 // x is idle
+        b"\x22\x05\x12\x03\x0a\x01x",                                 // x is archived
+        b"\x32\x05\x12\x03\x0a\x01x",                                 // x is unarchived
         b"\x1a\x09\x12\x07\x0a\x02\x12\x00\x12\x01t",                 // t is idle
     ];
     let stream = stream::iter(
@@ -1007,13 +1334,34 @@ async fn attachment_status_follows_its_server_notifications() -> Result<()> {
     let waiting = cloud::ThreadStatus::Active {
         active_flags: vec![cloud::ThreadActiveFlag::WaitingOnApproval],
     };
-    assert_eq!(replies.thread_status("t"), Some(&waiting));
-    replies.forward_next(&output).await;
-    assert_eq!(replies.thread_status("t"), Some(&waiting));
+    let waiting = serde_json::json!(waiting);
+    let status_change = |status: &Value| serde_json::json!({"method": "thread/status/changed", "params": {"threadId": "t", "status": status}});
+    for expected in [
+        status_change(&waiting),
+        Value::Null,
+        Value::Null,
+        serde_json::json!({"method": "thread/archived", "params": {"threadId": "x"}}),
+        serde_json::json!({"method": "thread/unarchived", "params": {"threadId": "x"}}),
+        status_change(&serde_json::json!(cloud::ThreadStatus::Idle)),
+    ] {
+        let AppServerEvent::CloudInventoryChanged(lifecycle) = events.try_recv()? else {
+            panic!("expected inventory change");
+        };
+        assert_eq!(serde_json::to_value(lifecycle)?, expected);
+        let status = expected.pointer("/params/status").unwrap_or(&waiting);
+        assert_eq!(&serde_json::to_value(replies.thread_status("t"))?, status);
+        assert_eq!(
+            replies
+                .active
+                .as_ref()
+                .is_some_and(|active| active.turn.is_some()),
+            status == &waiting
+        );
+        assert!(handle.has_attachment());
+        replies.forward_next(&output).await;
+    }
 
-    replies.forward_next(&output).await;
-    assert_eq!(replies.thread_status("t"), Some(&cloud::ThreadStatus::Idle));
-    replies.forward_next(&output).await;
+    assert!(!handle.has_attachment());
     assert_eq!(replies.thread_status("t"), Some(&cloud::ThreadStatus::Idle));
     let AppServerEvent::ThreadStreamDisconnected(error) = events.try_recv()? else {
         panic!("expected a Cloud stream loss");
@@ -1030,5 +1378,8 @@ async fn attachment_status_follows_its_server_notifications() -> Result<()> {
         .replace("t", async { Ok(stream::pending().boxed()) }, &output)
         .await?;
     assert_eq!(replies.thread_status("t"), None);
+    assert!(handle.has_attachment());
+    replies.detach("t");
+    assert!(!handle.has_attachment());
     Ok(())
 }

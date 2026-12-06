@@ -36,19 +36,25 @@ impl App {
             mut turn,
             prompt,
         } = retry;
-        if self.active_thread_id != Some(thread_id)
+        if self.active_thread_id() != Some(thread_id)
             || self.chat_widget.thread_id() != Some(thread_id)
             || self.primary_thread_id != Some(thread_id)
         {
             return;
         }
-        if !self.chat_widget.can_retry_safety_buffered_turn(&turn_id) {
+        if !self.chat_widget.can_retry_safety_buffered_turn(&turn_id)
+            || !self.chat_widget.can_retry_with_model(&model)
+        {
             return;
         }
 
         let retry_config = self.chat_widget.config_ref().clone();
         let input_state = self.chat_widget.capture_thread_input_state();
-        if self.pending_server_profiles.contains_key(&thread_id) {
+        if self
+            .threads
+            .pending_server_profiles
+            .contains_key(&thread_id)
+        {
             self.fail_safety_buffered_branch(
                 input_state,
                 prompt,
@@ -87,16 +93,7 @@ impl App {
                 .add_error_message(format!("Failed to retry with a faster model: {err}"));
             return;
         }
-        let daybreak_enabled = self.chat_widget.daybreak_enabled
-            && !self.chat_widget.side_conversation_active()
-            && !self.side_threads.contains_key(&thread_id);
-        let eligible_account = self.chat_widget.daybreak_account_eligible();
-        if let Err(message) = crate::daybreak::program_for_turn(
-            &self.chat_widget.model_catalog().models,
-            &model,
-            eligible_account,
-            daybreak_enabled,
-        ) {
+        if let Err(message) = self.daybreak_program_for_turn(thread_id, &model) {
             self.chat_widget.add_error_message(message);
             return;
         }

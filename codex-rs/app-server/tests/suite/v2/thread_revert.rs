@@ -25,6 +25,7 @@ use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadRevertParams;
 use codex_app_server_protocol::ThreadRevertResponse;
 use codex_app_server_protocol::ThreadRevertedNotification;
+use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadTurnsListParams;
@@ -306,11 +307,10 @@ async fn thread_revert_preserves_fork_cutoff_after_cold_resume() -> Result<()> {
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .find_map(|line| match line.item {
-                RolloutItem::EventMsg(EventMsg::TurnStarted(turn))
-                    if turn.turn_id == parent_turns[1] =>
-                {
-                    line.ordinal
-                }
+                RolloutItem::EventMsg {
+                    event: EventMsg::TurnStarted(turn),
+                    ..
+                } if turn.turn_id == parent_turns[1] => line.ordinal,
                 _ => None,
             })
             .expect("inherited turn start ordinal");
@@ -674,6 +674,13 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
     )
     .await??;
 
+    // Consume the switch to Plan so the next settings update must come from revert.
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_notification_message("thread/settings/updated"),
+    )
+    .await??;
+
     let ThreadRevertResponse {
         thread: reverted_thread,
         turns_backwards_cursor,
@@ -687,6 +694,13 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
             },
         })
         .await?;
+    let restored: ThreadSettingsUpdatedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/settings/updated"),
+    )
+    .await??;
+    assert_eq!(restored.thread_id, thread.id);
+
     let completed: TurnCompletedNotification = timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_notification("turn/completed"),
@@ -717,6 +731,11 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
         })
         .await?;
     assert_eq!(resumed.approval_policy, AskForApproval::Never);
+    assert_eq!(restored.thread_settings.effort, resumed.reasoning_effort);
+    assert_eq!(
+        Some(restored.thread_settings.collaboration_mode),
+        resumed.collaboration_mode
+    );
 
     mcp.start_turn_and_wait_for_completion(TurnStartParams {
         thread_id: thread.id,

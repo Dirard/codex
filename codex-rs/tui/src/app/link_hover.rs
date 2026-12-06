@@ -121,7 +121,11 @@ impl App {
         let view = if let Some(panes) = self.conversation_frame.side_pane()
             && panes.passive.contains((mouse.column, mouse.row).into())
         {
-            let passive = &self.side_companions.get(&panes.passive_thread)?.view;
+            let passive = &self
+                .threads
+                .side_companions
+                .get(&panes.passive_thread)?
+                .view;
             if passive.is_select_mode() {
                 return None;
             }
@@ -138,15 +142,17 @@ impl App {
         id: ThreadId,
         event: &TuiEvent,
     ) -> bool {
-        let Some(companion) = self.side_companions.get_mut(&id) else {
+        let Some(companion) = self.threads.side_companions.get_mut(&id) else {
             return false;
         };
         let view = &mut companion.view;
-        view.agent_links = self.transcript_view.agent_links;
-        view.mouse_scroll_speed = self.transcript_view.mouse_scroll_speed;
-        view.copy_on_select = self.transcript_view.copy_on_select;
-        view.copy_on_select_clear_selection = self.transcript_view.copy_on_select_clear_selection;
-        view.primary_selection = self.transcript_view.primary_selection;
+        let thread_view = self.thread_views.current();
+        view.agent_links = thread_view.transcript_view.agent_links;
+        view.mouse_scroll_speed = thread_view.transcript_view.mouse_scroll_speed;
+        view.copy_on_select = thread_view.transcript_view.copy_on_select;
+        view.copy_on_select_clear_selection =
+            thread_view.transcript_view.copy_on_select_clear_selection;
+        view.primary_selection = thread_view.transcript_view.primary_selection;
         let action = match event {
             TuiEvent::Mouse(mouse) => view.handle_mouse(*mouse, &companion.cells),
             TuiEvent::Key(key) if crate::text_selection::is_copy_key(*key) => view
@@ -187,10 +193,10 @@ impl App {
         let Some((id, area)) = self.passive_link_drag else {
             return Ok(false);
         };
-        if self.conversation_focus_available(tui) {
+        if self.conversation_focus_available(tui) && !crate::tui::mouse_capture_disabled() {
             match event {
                 TuiEvent::Draw => {
-                    if let Some(companion) = self.side_companions.get_mut(&id)
+                    if let Some(companion) = self.threads.side_companions.get_mut(&id)
                         && companion.view.tick_selection(&companion.cells)
                     {
                         tui.frame_requester()
@@ -204,6 +210,7 @@ impl App {
                 {
                     if !matches!(mouse.kind, ScrollUp | ScrollDown)
                         || !self
+                            .threads
                             .side_companions
                             .get(&id)
                             .is_some_and(SideCompanion::can_scroll_without_refresh)
@@ -226,7 +233,7 @@ impl App {
             }
         }
         self.passive_link_drag = None;
-        if let Some(companion) = self.side_companions.get_mut(&id) {
+        if let Some(companion) = self.threads.side_companions.get_mut(&id) {
             companion.view.end_drag();
         } else if self.current_displayed_thread_id() == Some(id) {
             self.transcript_view.end_drag();
@@ -235,6 +242,8 @@ impl App {
     }
 
     pub(super) fn refresh_link_hover(&self, tui: &mut Tui) -> std::io::Result<()> {
+        let viewport = tui.terminal.last_known_screen_size.into();
+        let mut sidebar_divider = false;
         let shape = if tui
             .link_hover
             .mouse
@@ -243,14 +252,25 @@ impl App {
             || self.overlay.is_some()
         {
             PointerShape::Default
+        } else if let Some(drag) = self.divider_drag {
+            sidebar_divider = !drag.is_center();
+            PointerShape::Resize
         } else if self.conversation_focus_available(tui)
-            && (self.divider_drag.is_some()
-                || tui.link_hover.mouse.is_some_and(|mouse| {
-                    self.conversation_frame
-                        .divider_area()
-                        .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
-                        && self.divider_is_settled(tui, tui.terminal.last_known_screen_size.into())
-                }))
+            && tui.link_hover.mouse.is_some_and(|mouse| {
+                self.conversation_frame
+                    .divider_area()
+                    .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+                    && self.divider_is_settled(tui, viewport)
+            })
+        {
+            sidebar_divider = true;
+            PointerShape::Resize
+        } else if self
+            .hover_pointer(tui, tui.link_hover.mouse)
+            .is_some_and(|mouse| {
+                self.center_divider_area(viewport)
+                    .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+            })
         {
             PointerShape::Resize
         } else if self.chat_widget.no_modal_or_popup_active()
@@ -263,7 +283,10 @@ impl App {
         } else {
             PointerShape::Default
         };
-        if (shape == PointerShape::Resize) != (tui.link_hover.shape == PointerShape::Resize) {
+        if sidebar_divider != tui.link_hover.sidebar_divider
+            || (shape == PointerShape::Resize) != (tui.link_hover.shape == PointerShape::Resize)
+        {
+            tui.link_hover.sidebar_divider = sidebar_divider;
             tui.frame_requester().schedule_frame();
         }
         tui.link_hover.shape = shape;
