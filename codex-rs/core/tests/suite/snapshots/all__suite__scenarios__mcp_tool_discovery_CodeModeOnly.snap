@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (3; hash=976e980cc6ca7335):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=971b67fc3aeab065
+  tools (3; hash=a55f329a84da53bc):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=90d2a6788723dba2
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (request) --
@@ -35,8 +35,8 @@ Settings:
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
-  tools (3; hash=fb1009bd98bd507d):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=3a32d01f1206cac7
+  tools (3; hash=4fe9d679dd73023e):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=f90c1745f118ccca
 -- request 2 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

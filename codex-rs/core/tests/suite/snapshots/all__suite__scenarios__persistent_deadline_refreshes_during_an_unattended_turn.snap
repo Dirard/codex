@@ -6,7 +6,7 @@ Scenario: Persistent renews the deadline at 12 and 24 hours without user input. 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=db7496de3eef848a):
+00:additional_tools/developer (4; hash=10ebb7d246919653):
         - namespace/functions; hash=0fd0b8b78d51899b
           - function/exec_command
           - function/write_stdin
@@ -17,7 +17,7 @@ Scenario: Persistent renews the deadline at 12 and 24 hours without user input. 
         - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
           - function/curr_time
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=0fedd908bc854590
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a7d8dd543be103c3
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents

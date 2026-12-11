@@ -6,15 +6,15 @@ Scenario: Astra loads the explicitly selected env-04 skill, reads Cloud instruct
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=0c8a10c1b39cf610):
-        - namespace/functions; hash=60b4e50db17ab603
+00:additional_tools/developer (3; hash=519b6a6ff40942a2):
+        - namespace/functions; hash=c7eb7665f1d03a28
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/list_agent_models
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=0fedd908bc854590
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a7d8dd543be103c3
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents

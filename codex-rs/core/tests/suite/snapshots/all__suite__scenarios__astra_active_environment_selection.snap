@@ -6,15 +6,15 @@ Scenario: Astra sees two environments with different permissions. One workspace 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=a01eeae050da634f):
-        - namespace/functions; hash=63c5d48fac420328
+00:additional_tools/developer (3; hash=9c08a52f2be6bfd9):
+        - namespace/functions; hash=7480008e5f0e31af
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/list_agent_models
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=0fedd908bc854590
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a7d8dd543be103c3
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
@@ -30,7 +30,7 @@ Scenario: Astra sees two environments with different permissions. One workspace 
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4851 TOKENS; hash=8cd8a6cfdac5de94>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]

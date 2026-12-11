@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (5; hash=9fc0630b25da3aed):
-        - namespace/functions: Use these tools to exercise the rmcp test server.; hash=b47bc1b43da77fb4
+00:additional_tools/developer (5; hash=111d4b3e89b91ba0):
+        - namespace/functions: Use these tools to exercise the rmcp test server.; hash=9a20986493c154bd
           - custom/exec
           - function/wait
           - function/exec_command
@@ -67,7 +67,7 @@ Settings:
     The following tools are no longer available. Do not call them:
     - tickets.close
 
-    The following tools are now deferred. Find them in ALL_TOOLS:
+    The following tools are now deferred. Find them in EXEC_TOOLS:
     - builds.status → builds__status
     - functions.echo → echo
     - message_user.request_user_input → message_user__request_user_input
