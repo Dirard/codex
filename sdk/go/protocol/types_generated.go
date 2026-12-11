@@ -805,6 +805,20 @@ func (v ClientRequest) ThreadSectionMoveParams() (ThreadSectionMoveParams, bool,
 	return params, true, nil
 }
 
+func (v ClientRequest) ThreadEnvironmentAttachParams() (ThreadEnvironmentAttachParams, bool, error) {
+	if v.Method != "thread/environment/attach" {
+		return ThreadEnvironmentAttachParams{}, false, nil
+	}
+	var params ThreadEnvironmentAttachParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
 func (v ClientRequest) ThreadSettingsUpdateParams() (ThreadSettingsUpdateParams, bool, error) {
 	if v.Method != "thread/settings/update" {
 		return ThreadSettingsUpdateParams{}, false, nil
@@ -1267,6 +1281,20 @@ func (v ClientRequest) ThreadTurnsListParams() (ThreadTurnsListParams, bool, err
 	return params, true, nil
 }
 
+func (v ClientRequest) ThreadMetadataListParams() (ThreadMetadataListParams, bool, error) {
+	if v.Method != "thread/metadata/list" {
+		return ThreadMetadataListParams{}, false, nil
+	}
+	var params ThreadMetadataListParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
 func (v ClientRequest) ThreadItemsListParams() (ThreadItemsListParams, bool, error) {
 	if v.Method != "thread/items/list" {
 		return ThreadItemsListParams{}, false, nil
@@ -1286,6 +1314,20 @@ func (v ClientRequest) ThreadItemsReadParams() (ThreadItemsReadParams, bool, err
 		return ThreadItemsReadParams{}, false, nil
 	}
 	var params ThreadItemsReadParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
+func (v ClientRequest) ThreadImagesReadParams() (ThreadImageReadParams, bool, error) {
+	if v.Method != "thread/images/read" {
+		return ThreadImageReadParams{}, false, nil
+	}
+	var params ThreadImageReadParams
 	if len(bytes.TrimSpace(v.Params)) == 0 {
 		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
 	}
@@ -1650,6 +1692,20 @@ func (v ClientRequest) FsCreateDirectoryParams() (FsCreateDirectoryParams, bool,
 		return FsCreateDirectoryParams{}, false, nil
 	}
 	var params FsCreateDirectoryParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
+func (v ClientRequest) FsCreateUniqueDirectoryParams() (FsCreateUniqueDirectoryParams, bool, error) {
+	if v.Method != "fs/createUniqueDirectory" {
+		return FsCreateUniqueDirectoryParams{}, false, nil
+	}
+	var params FsCreateUniqueDirectoryParams
 	if len(bytes.TrimSpace(v.Params)) == 0 {
 		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
 	}
@@ -2429,6 +2485,20 @@ func (v ClientRequest) AccountLoginCancelParams() (CancelLoginAccountParams, boo
 	return params, true, nil
 }
 
+func (v ClientRequest) AccountSessionAddParams() (AccountSessionsAddParams, bool, error) {
+	if v.Method != "accountSession/add" {
+		return AccountSessionsAddParams{}, false, nil
+	}
+	var params AccountSessionsAddParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
 func (v ClientRequest) AccountSessionListParams() (AccountSessionsListParams, bool, error) {
 	if v.Method != "accountSession/list" {
 		return AccountSessionsListParams{}, false, nil
@@ -2492,6 +2562,34 @@ func (v ClientRequest) AccountUsageReadParams() (NullableGetAccountTokenUsagePar
 	var params NullableGetAccountTokenUsageParams
 	if len(bytes.TrimSpace(v.Params)) == 0 {
 		return params, true, nil
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
+func (v ClientRequest) AccountVoiceSettingsReadParams() (NullableAccountVoiceSettingsReadParams, bool, error) {
+	if v.Method != "account/voiceSettings/read" {
+		return NullableAccountVoiceSettingsReadParams{}, false, nil
+	}
+	var params NullableAccountVoiceSettingsReadParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, nil
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
+func (v ClientRequest) AccountVoiceSettingsWriteParams() (AccountVoiceSettingsWriteParams, bool, error) {
+	if v.Method != "account/voiceSettings/write" {
+		return AccountVoiceSettingsWriteParams{}, false, nil
+	}
+	var params AccountVoiceSettingsWriteParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
 	}
 	if err := json.Unmarshal(v.Params, &params); err != nil {
 		return params, true, err
@@ -3007,13 +3105,36 @@ func (v *CommandExecutionRequestApprovalResponse) UnmarshalJSON(data []byte) err
 	return decodeObject(data, &commandExecutionRequestApprovalResponseSpec, (*wire)(v))
 }
 
+type DynamicToolCallContentItems struct {
+	ContentItems []DynamicToolCallOutputContentItem `json:"contentItems"`
+	Success      bool                               `json:"success"`
+}
+
+var dynamicToolCallContentItemsSpec = objectSpec{
+	fields: []objectField{
+		{name: "contentItems", flags: fieldRequired | fieldRejectNull},
+		{name: "success", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v DynamicToolCallContentItems) MarshalJSON() ([]byte, error) {
+	type wire DynamicToolCallContentItems
+	return json.Marshal(wire(v))
+}
+
+func (v *DynamicToolCallContentItems) UnmarshalJSON(data []byte) error {
+	type wire DynamicToolCallContentItems
+	return decodeObject(data, &dynamicToolCallContentItemsSpec, (*wire)(v))
+}
+
 type DynamicToolCallParams struct {
-	Arguments json.RawMessage  `json:"arguments"`
-	CallID    string           `json:"callId"`
-	Namespace Optional[string] `json:"namespace,omitzero"`
-	ThreadID  string           `json:"threadId"`
-	Tool      string           `json:"tool"`
-	TurnID    string           `json:"turnId"`
+	Arguments             json.RawMessage                   `json:"arguments"`
+	CallID                string                            `json:"callId"`
+	Namespace             Optional[string]                  `json:"namespace,omitzero"`
+	SupportedResultFormat Optional[DynamicToolResultFormat] `json:"supportedResultFormat,omitzero"`
+	ThreadID              string                            `json:"threadId"`
+	Tool                  string                            `json:"tool"`
+	TurnID                string                            `json:"turnId"`
 }
 
 var dynamicToolCallParamsSpec = objectSpec{
@@ -3021,6 +3142,7 @@ var dynamicToolCallParamsSpec = objectSpec{
 		{name: "arguments", flags: fieldRequired},
 		{name: "callId", flags: fieldRequired | fieldRejectNull},
 		{name: "namespace"},
+		{name: "supportedResultFormat"},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
 		{name: "tool", flags: fieldRequired | fieldRejectNull},
 		{name: "turnId", flags: fieldRequired | fieldRejectNull},
@@ -3037,27 +3159,13 @@ func (v *DynamicToolCallParams) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &dynamicToolCallParamsSpec, (*wire)(v))
 }
 
-type DynamicToolCallResponse struct {
-	ContentItems []DynamicToolCallOutputContentItem `json:"contentItems"`
-	Success      bool                               `json:"success"`
-}
+type DynamicToolCallResponse = json.RawMessage
 
-var dynamicToolCallResponseSpec = objectSpec{
-	fields: []objectField{
-		{name: "contentItems", flags: fieldRequired | fieldRejectNull},
-		{name: "success", flags: fieldRequired | fieldRejectNull},
-	},
-}
+type DynamicToolResultFormat string
 
-func (v DynamicToolCallResponse) MarshalJSON() ([]byte, error) {
-	type wire DynamicToolCallResponse
-	return json.Marshal(wire(v))
-}
-
-func (v *DynamicToolCallResponse) UnmarshalJSON(data []byte) error {
-	type wire DynamicToolCallResponse
-	return decodeObject(data, &dynamicToolCallResponseSpec, (*wire)(v))
-}
+const (
+	DynamicToolResultFormatStructuredContent DynamicToolResultFormat = "structuredContent"
+)
 
 type FileChange struct {
 	Content     OptionalNonNull[string] `json:"content,omitzero"`
@@ -5714,6 +5822,20 @@ func (v ServerNotification) ThreadTokenUsageUpdatedParams() (ThreadTokenUsageUpd
 	return params, true, nil
 }
 
+func (v ServerNotification) ThreadSampleTextDeltaParams() (ThreadSampleTextDeltaNotification, bool, error) {
+	if v.Method != "thread/sample/textDelta" {
+		return ThreadSampleTextDeltaNotification{}, false, nil
+	}
+	var params ThreadSampleTextDeltaNotification
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
 func (v ServerNotification) TurnStartedParams() (TurnStartedNotification, bool, error) {
 	if v.Method != "turn/started" {
 		return TurnStartedNotification{}, false, nil
@@ -7144,16 +7266,22 @@ func (v *AccountSession) UnmarshalJSON(data []byte) error {
 }
 
 type AccountSessionWorkspace struct {
-	AccountID string                                `json:"accountId"`
-	ImageURL  Optional[string]                      `json:"imageUrl,omitzero"`
-	Kind      Optional[AccountSessionWorkspaceKind] `json:"kind,omitzero"`
-	Name      Optional[string]                      `json:"name,omitzero"`
+	AccountID                   string                                `json:"accountId"`
+	CanAccessWithSession        Optional[bool]                        `json:"canAccessWithSession,omitzero"`
+	ImageURL                    Optional[string]                      `json:"imageUrl,omitzero"`
+	IsDeactivated               OptionalNonNull[bool]                 `json:"isDeactivated,omitzero"`
+	IsFedrampCompliantWorkspace OptionalNonNull[bool]                 `json:"isFedrampCompliantWorkspace,omitzero"`
+	Kind                        Optional[AccountSessionWorkspaceKind] `json:"kind,omitzero"`
+	Name                        Optional[string]                      `json:"name,omitzero"`
 }
 
 var accountSessionWorkspaceSpec = objectSpec{
 	fields: []objectField{
 		{name: "accountId", flags: fieldRequired | fieldRejectNull},
+		{name: "canAccessWithSession"},
 		{name: "imageUrl"},
+		{name: "isDeactivated", flags: fieldNonNullOptional},
+		{name: "isFedrampCompliantWorkspace", flags: fieldNonNullOptional},
 		{name: "kind"},
 		{name: "name"},
 	},
@@ -7176,6 +7304,48 @@ const (
 	AccountSessionWorkspaceKindWorkspace AccountSessionWorkspaceKind = "workspace"
 )
 
+type AccountSessionsAddParams struct {
+	SwitchToAddedAccount OptionalNonNull[bool] `json:"switchToAddedAccount,omitzero"`
+}
+
+var accountSessionsAddParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "switchToAddedAccount", flags: fieldNonNullOptional},
+	},
+}
+
+func (v AccountSessionsAddParams) MarshalJSON() ([]byte, error) {
+	type wire AccountSessionsAddParams
+	return json.Marshal(wire(v))
+}
+
+func (v *AccountSessionsAddParams) UnmarshalJSON(data []byte) error {
+	type wire AccountSessionsAddParams
+	return decodeObject(data, &accountSessionsAddParamsSpec, (*wire)(v))
+}
+
+type AccountSessionsAddResponse struct {
+	AuthURL string `json:"authUrl"`
+	LoginID string `json:"loginId"`
+}
+
+var accountSessionsAddResponseSpec = objectSpec{
+	fields: []objectField{
+		{name: "authUrl", flags: fieldRequired | fieldRejectNull},
+		{name: "loginId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v AccountSessionsAddResponse) MarshalJSON() ([]byte, error) {
+	type wire AccountSessionsAddResponse
+	return json.Marshal(wire(v))
+}
+
+func (v *AccountSessionsAddResponse) UnmarshalJSON(data []byte) error {
+	type wire AccountSessionsAddResponse
+	return decodeObject(data, &accountSessionsAddResponseSpec, (*wire)(v))
+}
+
 type AccountSessionsListParams struct {
 	RefreshWorkspaceMetadata OptionalNonNull[bool] `json:"refreshWorkspaceMetadata,omitzero"`
 }
@@ -7197,14 +7367,16 @@ func (v *AccountSessionsListParams) UnmarshalJSON(data []byte) error {
 }
 
 type AccountSessionsResponse struct {
-	ActiveSessionID Optional[string] `json:"activeSessionId,omitzero"`
-	Sessions        []AccountSession `json:"sessions"`
+	ActiveSessionID                 Optional[string]      `json:"activeSessionId,omitzero"`
+	Sessions                        []AccountSession      `json:"sessions"`
+	SupportsChatgptAccountSwitching OptionalNonNull[bool] `json:"supportsChatgptAccountSwitching,omitzero"`
 }
 
 var accountSessionsResponseSpec = objectSpec{
 	fields: []objectField{
 		{name: "activeSessionId"},
 		{name: "sessions", flags: fieldRequired | fieldRejectNull},
+		{name: "supportsChatgptAccountSwitching", flags: fieldNonNullOptional},
 	},
 }
 
@@ -7323,6 +7495,117 @@ func (v AccountUpdatedNotification) MarshalJSON() ([]byte, error) {
 func (v *AccountUpdatedNotification) UnmarshalJSON(data []byte) error {
 	type wire AccountUpdatedNotification
 	return decodeObject(data, &accountUpdatedNotificationSpec, (*wire)(v))
+}
+
+type AccountVoiceOption struct {
+	Accent      Optional[string] `json:"accent,omitzero"`
+	Description Optional[string] `json:"description,omitzero"`
+	Name        string           `json:"name"`
+	PreviewURL  Optional[string] `json:"previewUrl,omitzero"`
+	Voice       string           `json:"voice"`
+}
+
+var accountVoiceOptionSpec = objectSpec{
+	fields: []objectField{
+		{name: "accent"},
+		{name: "description"},
+		{name: "name", flags: fieldRequired | fieldRejectNull},
+		{name: "previewUrl"},
+		{name: "voice", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v AccountVoiceOption) MarshalJSON() ([]byte, error) {
+	type wire AccountVoiceOption
+	return json.Marshal(wire(v))
+}
+
+func (v *AccountVoiceOption) UnmarshalJSON(data []byte) error {
+	type wire AccountVoiceOption
+	return decodeObject(data, &accountVoiceOptionSpec, (*wire)(v))
+}
+
+type AccountVoiceSettingsReadParams struct {
+	SpokenLanguage Optional[string] `json:"spokenLanguage,omitzero"`
+}
+
+var accountVoiceSettingsReadParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "spokenLanguage"},
+	},
+}
+
+func (v AccountVoiceSettingsReadParams) MarshalJSON() ([]byte, error) {
+	type wire AccountVoiceSettingsReadParams
+	return json.Marshal(wire(v))
+}
+
+func (v *AccountVoiceSettingsReadParams) UnmarshalJSON(data []byte) error {
+	type wire AccountVoiceSettingsReadParams
+	return decodeObject(data, &accountVoiceSettingsReadParamsSpec, (*wire)(v))
+}
+
+type AccountVoiceSettingsReadResponse struct {
+	Selected string               `json:"selected"`
+	Voices   []AccountVoiceOption `json:"voices"`
+}
+
+var accountVoiceSettingsReadResponseSpec = objectSpec{
+	fields: []objectField{
+		{name: "selected", flags: fieldRequired | fieldRejectNull},
+		{name: "voices", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v AccountVoiceSettingsReadResponse) MarshalJSON() ([]byte, error) {
+	type wire AccountVoiceSettingsReadResponse
+	return json.Marshal(wire(v))
+}
+
+func (v *AccountVoiceSettingsReadResponse) UnmarshalJSON(data []byte) error {
+	type wire AccountVoiceSettingsReadResponse
+	return decodeObject(data, &accountVoiceSettingsReadResponseSpec, (*wire)(v))
+}
+
+type AccountVoiceSettingsWriteParams struct {
+	Voice string `json:"voice"`
+}
+
+var accountVoiceSettingsWriteParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "voice", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v AccountVoiceSettingsWriteParams) MarshalJSON() ([]byte, error) {
+	type wire AccountVoiceSettingsWriteParams
+	return json.Marshal(wire(v))
+}
+
+func (v *AccountVoiceSettingsWriteParams) UnmarshalJSON(data []byte) error {
+	type wire AccountVoiceSettingsWriteParams
+	return decodeObject(data, &accountVoiceSettingsWriteParamsSpec, (*wire)(v))
+}
+
+type AccountVoiceSettingsWriteResponse map[string]json.RawMessage
+
+func (v AccountVoiceSettingsWriteResponse) MarshalJSON() ([]byte, error) {
+	if v == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(map[string]json.RawMessage(v))
+}
+
+func (v *AccountVoiceSettingsWriteResponse) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = AccountVoiceSettingsWriteResponse(raw)
+	return nil
 }
 
 type ActivePermissionProfile struct {
@@ -7738,14 +8021,16 @@ func (v *AgentMessageInputContent) UnmarshalJSON(data []byte) error {
 }
 
 type AgentMessageModeration struct {
-	Display   Optional[AgentMessageDisplay] `json:"display,omitzero"`
-	Moderated bool                          `json:"moderated"`
+	Display                Optional[AgentMessageDisplay]     `json:"display,omitzero"`
+	Moderated              bool                              `json:"moderated"`
+	PromptWellbeingResults Optional[[]PromptWellbeingResult] `json:"promptWellbeingResults,omitzero"`
 }
 
 var agentMessageModerationSpec = objectSpec{
 	fields: []objectField{
 		{name: "display"},
 		{name: "moderated", flags: fieldRequired | fieldRejectNull},
+		{name: "promptWellbeingResults"},
 	},
 }
 
@@ -8852,6 +9137,44 @@ func (v *AutoReviewRequirements) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &autoReviewRequirementsSpec, (*wire)(v))
 }
 
+type AutomationDeleteStatus string
+
+const (
+	AutomationDeleteStatusDeleted  AutomationDeleteStatus = "deleted"
+	AutomationDeleteStatusNotFound AutomationDeleteStatus = "not_found"
+)
+
+type AutomationKind string
+
+const (
+	AutomationKindCron      AutomationKind = "cron"
+	AutomationKindHeartbeat AutomationKind = "heartbeat"
+)
+
+type AutomationSnapshot struct {
+	Kind  AutomationKind `json:"kind"`
+	Name  string         `json:"name"`
+	Rrule string         `json:"rrule"`
+}
+
+var automationSnapshotSpec = objectSpec{
+	fields: []objectField{
+		{name: "kind", flags: fieldRequired | fieldRejectNull},
+		{name: "name", flags: fieldRequired | fieldRejectNull},
+		{name: "rrule", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v AutomationSnapshot) MarshalJSON() ([]byte, error) {
+	type wire AutomationSnapshot
+	return json.Marshal(wire(v))
+}
+
+func (v *AutomationSnapshot) UnmarshalJSON(data []byte) error {
+	type wire AutomationSnapshot
+	return decodeObject(data, &automationSnapshotSpec, (*wire)(v))
+}
+
 type AwsCredentialType string
 
 const (
@@ -9163,6 +9486,64 @@ func (v *BlockReason) UnmarshalJSON(data []byte) error {
 	case "cyber":
 	default:
 		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
+type BrowserHistory struct {
+	BrowserID string `json:"browser_id"`
+	Provider  string `json:"provider"`
+}
+
+var browserHistorySpec = objectSpec{
+	fields: []objectField{
+		{name: "browser_id", flags: fieldRequired | fieldRejectNull},
+		{name: "provider", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v BrowserHistory) MarshalJSON() ([]byte, error) {
+	type wire BrowserHistory
+	return json.Marshal(wire(v))
+}
+
+func (v *BrowserHistory) UnmarshalJSON(data []byte) error {
+	type wire BrowserHistory
+	return decodeObject(data, &browserHistorySpec, (*wire)(v))
+}
+
+type BrowserTab struct {
+	FaviconURL Optional[string] `json:"faviconUrl,omitzero"`
+	ID         uint64           `json:"id"`
+	Title      Optional[string] `json:"title,omitzero"`
+	URL        Optional[string] `json:"url,omitzero"`
+}
+
+var browserTabSpec = objectSpec{
+	fields: []objectField{
+		{name: "faviconUrl"},
+		{name: "id", flags: fieldRequired | fieldRejectNull},
+		{name: "title"},
+		{name: "url"},
+	},
+}
+
+func (v BrowserTab) MarshalJSON() ([]byte, error) {
+	type wire BrowserTab
+	return json.Marshal(wire(v))
+}
+
+func (v *BrowserTab) UnmarshalJSON(data []byte) error {
+	type wire BrowserTab
+	var s objectScan
+	if _, err := s.begin(data, &browserTabSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if v.ID < 0 {
+		return DecodeError{Field: "id", Reason: "below minimum 0"}
 	}
 	return nil
 }
@@ -9488,6 +9869,7 @@ var (
 	CodexErrorInfoApiKeySpendLimitExceeded       = CodexErrorInfo{StringValue: "apiKeySpendLimitExceeded"}
 	CodexErrorInfoProjectSpendLimitExceeded      = CodexErrorInfo{StringValue: "projectSpendLimitExceeded"}
 	CodexErrorInfoOrganizationSpendLimitExceeded = CodexErrorInfo{StringValue: "organizationSpendLimitExceeded"}
+	CodexErrorInfoGatewaySpendLimitExceeded      = CodexErrorInfo{StringValue: "gatewaySpendLimitExceeded"}
 	CodexErrorInfoRateLimitExceeded              = CodexErrorInfo{StringValue: "rateLimitExceeded"}
 	CodexErrorInfoFlexUnavailable                = CodexErrorInfo{StringValue: "flexUnavailable"}
 	CodexErrorInfoServerOverloaded               = CodexErrorInfo{StringValue: "serverOverloaded"}
@@ -9543,7 +9925,7 @@ func (v CodexErrorInfo) MarshalJSON() ([]byte, error) {
 			return nil, DecodeError{Field: "", Reason: "matches multiple oneOf variants"}
 		}
 		switch v.StringValue {
-		case "contextWindowExceeded", "sessionBudgetExceeded", "usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "rateLimitExceeded", "flexUnavailable", "serverOverloaded", "modelNotFound", "policyCapacityUnavailable", "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation", "tooManyDenials", "internalServerError", "unauthorized", "badRequest", "threadRollbackFailed", "sandboxError", "other", "inferenceHookDenied":
+		case "contextWindowExceeded", "sessionBudgetExceeded", "usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded", "rateLimitExceeded", "flexUnavailable", "serverOverloaded", "modelNotFound", "policyCapacityUnavailable", "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation", "tooManyDenials", "internalServerError", "unauthorized", "badRequest", "threadRollbackFailed", "sandboxError", "other", "inferenceHookDenied":
 			return json.Marshal(v.StringValue)
 		default:
 			return nil, DecodeError{Field: "", Reason: fmt.Sprintf("unsupported CodexErrorInfo string value %q", v.StringValue)}
@@ -9609,7 +9991,7 @@ func (v *CodexErrorInfo) UnmarshalJSON(data []byte) error {
 	var stringValue string
 	if err := json.Unmarshal(trimmed, &stringValue); err == nil {
 		switch stringValue {
-		case "contextWindowExceeded", "sessionBudgetExceeded", "usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "rateLimitExceeded", "flexUnavailable", "serverOverloaded", "modelNotFound", "policyCapacityUnavailable", "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation", "tooManyDenials", "internalServerError", "unauthorized", "badRequest", "threadRollbackFailed", "sandboxError", "other", "inferenceHookDenied":
+		case "contextWindowExceeded", "sessionBudgetExceeded", "usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded", "rateLimitExceeded", "flexUnavailable", "serverOverloaded", "modelNotFound", "policyCapacityUnavailable", "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation", "tooManyDenials", "internalServerError", "unauthorized", "badRequest", "threadRollbackFailed", "sandboxError", "other", "inferenceHookDenied":
 			*v = CodexErrorInfo{StringValue: stringValue}
 		default:
 			*v = CodexErrorInfo{RawJSON: append(json.RawMessage(nil), data...)}
@@ -10285,6 +10667,80 @@ func (v *CommandMigration) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &commandMigrationSpec, (*wire)(v))
 }
 
+type ComputerUseApp struct {
+	AppID       OptionalNonNull[string] `json:"appId,omitzero"`
+	DisplayName OptionalNonNull[string] `json:"displayName,omitzero"`
+	Kind        string                  `json:"kind"`
+	RawJSON     json.RawMessage         `json:"-"`
+}
+
+var computerUseAppSpec = objectSpec{
+	fields: []objectField{
+		{name: "appId", flags: fieldNonNullOptional},
+		{name: "displayName", flags: fieldNonNullOptional},
+		{name: "kind", flags: fieldRequired | fieldRejectNull},
+	},
+	tag:  2,
+	tags: []string{"appId", "displayName"},
+}
+
+func (v ComputerUseApp) MarshalJSON() ([]byte, error) {
+	switch v.Kind {
+	case "appId":
+		if !v.AppID.IsSet() {
+			return nil, DecodeError{Field: "appId", Reason: "missing required field for kind appId"}
+		}
+	case "displayName":
+		if !v.DisplayName.IsSet() {
+			return nil, DecodeError{Field: "displayName", Reason: "missing required field for kind displayName"}
+		}
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "kind", Reason: fmt.Sprintf("unsupported discriminator value %q", v.Kind)}
+	}
+	type wire ComputerUseApp
+	return json.Marshal(wire(v))
+}
+
+func (v *ComputerUseApp) UnmarshalJSON(data []byte) error {
+	type wire ComputerUseApp
+	var s objectScan
+	known, err := s.begin(data, &computerUseAppSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.Kind = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	v.RawJSON = nil
+	switch v.Kind {
+	case "appId":
+		if !s.has("appId") {
+			return DecodeError{Field: "appId", Reason: "missing required field for kind appId"}
+		}
+		if s.isNull("appId") {
+			return DecodeError{Field: "appId", Reason: "cannot be null"}
+		}
+	case "displayName":
+		if !s.has("displayName") {
+			return DecodeError{Field: "displayName", Reason: "missing required field for kind displayName"}
+		}
+		if s.isNull("displayName") {
+			return DecodeError{Field: "displayName", Reason: "cannot be null"}
+		}
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
 type ComputerUseConfig struct {
 	DefaultAppAccess Optional[AllowDenyRequirement]     `json:"default_app_access,omitzero"`
 	Macos            Optional[ComputerUseMacosConfig]   `json:"macos,omitzero"`
@@ -10479,7 +10935,6 @@ type Config struct {
 	ApprovalsReviewer               Optional[ApprovalsReviewer]          `json:"approvals_reviewer,omitzero"`
 	Apps                            Optional[AppsConfig]                 `json:"apps,omitzero"`
 	BrowserUse                      Optional[BrowserUseConfig]           `json:"browser_use,omitzero"`
-	ClientSearchProvider            Optional[WebSearchProvider]          `json:"client_search_provider,omitzero"`
 	CompactPrompt                   Optional[string]                     `json:"compact_prompt,omitzero"`
 	ComputerUse                     Optional[ComputerUseConfig]          `json:"computer_use,omitzero"`
 	Desktop                         Optional[map[string]json.RawMessage] `json:"desktop,omitzero"`
@@ -10511,7 +10966,6 @@ var configSpec = objectSpec{
 		{name: "approvals_reviewer"},
 		{name: "apps", defaultJSON: "null"},
 		{name: "browser_use"},
-		{name: "client_search_provider"},
 		{name: "compact_prompt"},
 		{name: "computer_use"},
 		{name: "desktop"},
@@ -10555,9 +11009,6 @@ func (v Config) MarshalJSON() ([]byte, error) {
 	}
 	if v.BrowserUse.IsSet() {
 		out["browser_use"] = v.BrowserUse
-	}
-	if v.ClientSearchProvider.IsSet() {
-		out["client_search_provider"] = v.ClientSearchProvider
 	}
 	if v.CompactPrompt.IsSet() {
 		out["compact_prompt"] = v.CompactPrompt
@@ -10960,12 +11411,14 @@ type ConfigRequirements struct {
 	AdditionalDeveloperInstructions      Optional[string]                         `json:"additionalDeveloperInstructions,omitzero"`
 	AllowAppshots                        Optional[bool]                           `json:"allowAppshots,omitzero"`
 	AllowBrowserAndComputerUse           Optional[bool]                           `json:"allowBrowserAndComputerUse,omitzero"`
+	AllowLocal                           OptionalNonNull[bool]                    `json:"allowLocal,omitzero"`
 	AllowLoginShell                      Optional[bool]                           `json:"allowLoginShell,omitzero"`
 	AllowManagedHooksOnly                Optional[bool]                           `json:"allowManagedHooksOnly,omitzero"`
 	AllowRemoteControl                   Optional[bool]                           `json:"allowRemoteControl,omitzero"`
 	AllowedApprovalPolicies              Optional[[]AskForApproval]               `json:"allowedApprovalPolicies,omitzero"`
 	AllowedApprovalsReviewers            Optional[[]ApprovalsReviewer]            `json:"allowedApprovalsReviewers,omitzero"`
 	AllowedLoginMethods                  Optional[[]ForcedLoginMethod]            `json:"allowedLoginMethods,omitzero"`
+	AllowedModelProviders                Optional[[]string]                       `json:"allowedModelProviders,omitzero"`
 	AllowedPermissionProfiles            Optional[map[string]bool]                `json:"allowedPermissionProfiles,omitzero"`
 	AllowedSandboxModes                  Optional[[]SandboxMode]                  `json:"allowedSandboxModes,omitzero"`
 	AllowedWebSearchModes                Optional[[]WebSearchMode]                `json:"allowedWebSearchModes,omitzero"`
@@ -10998,12 +11451,14 @@ var configRequirementsSpec = objectSpec{
 		{name: "additionalDeveloperInstructions"},
 		{name: "allowAppshots"},
 		{name: "allowBrowserAndComputerUse"},
+		{name: "allowLocal", flags: fieldNonNullOptional},
 		{name: "allowLoginShell"},
 		{name: "allowManagedHooksOnly"},
 		{name: "allowRemoteControl"},
 		{name: "allowedApprovalPolicies"},
 		{name: "allowedApprovalsReviewers"},
 		{name: "allowedLoginMethods"},
+		{name: "allowedModelProviders"},
 		{name: "allowedPermissionProfiles"},
 		{name: "allowedSandboxModes"},
 		{name: "allowedWebSearchModes"},
@@ -11167,12 +11622,21 @@ func (v *ConfigurationReasoning) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &configurationReasoningSpec, (*wire)(v))
 }
 
+type ConfiguredHookFailurePolicy string
+
+const (
+	ConfiguredHookFailurePolicyContinueValue ConfiguredHookFailurePolicy = "continue"
+	ConfiguredHookFailurePolicyBlock         ConfiguredHookFailurePolicy = "block"
+)
+
 type ConfiguredHookHandler struct {
 	AdditionalContextLimit Optional[uint64]                            `json:"additionalContextLimit,omitzero"`
 	Async                  OptionalNonNull[bool]                       `json:"async,omitzero"`
 	Command                OptionalNonNull[string]                     `json:"command,omitzero"`
 	CommandWindows         Optional[string]                            `json:"commandWindows,omitzero"`
+	IncludeWorkspaceRoots  OptionalNonNull[bool]                       `json:"includeWorkspaceRoots,omitzero"`
 	Input                  OptionalNonNull[map[string]json.RawMessage] `json:"input,omitzero"`
+	OnFailure              Optional[ConfiguredHookFailurePolicy]       `json:"onFailure,omitzero"`
 	Server                 OptionalNonNull[string]                     `json:"server,omitzero"`
 	StatusMessage          Optional[string]                            `json:"statusMessage,omitzero"`
 	TimeoutSec             Optional[uint64]                            `json:"timeoutSec,omitzero"`
@@ -11187,14 +11651,16 @@ var configuredHookHandlerSpec = objectSpec{
 		{name: "async", flags: fieldNonNullOptional},
 		{name: "command", flags: fieldNonNullOptional},
 		{name: "commandWindows"},
+		{name: "includeWorkspaceRoots", flags: fieldNonNullOptional},
 		{name: "input", flags: fieldNonNullOptional},
+		{name: "onFailure"},
 		{name: "server", flags: fieldNonNullOptional},
 		{name: "statusMessage"},
 		{name: "timeoutSec"},
 		{name: "tool", flags: fieldNonNullOptional},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  9,
+	tag:  11,
 	tags: []string{"command", "mcp_tool", "prompt", "agent"},
 }
 
@@ -11581,6 +12047,69 @@ const (
 	DaybreakAvailabilityDefaultValue        DaybreakAvailability = "default"
 )
 
+type DeferredImageInput struct {
+	Detail    Optional[ImageDetail]           `json:"detail,omitzero"`
+	ImageRef  OptionalNonNull[ThreadImageRef] `json:"imageRef,omitzero"`
+	TypeValue string                          `json:"type"`
+	RawJSON   json.RawMessage                 `json:"-"`
+}
+
+var deferredImageInputSpec = objectSpec{
+	fields: []objectField{
+		{name: "detail"},
+		{name: "imageRef", flags: fieldNonNullOptional},
+		{name: "type", flags: fieldRequired | fieldRejectNull},
+	},
+	tag:  2,
+	tags: []string{"image"},
+}
+
+func (v DeferredImageInput) MarshalJSON() ([]byte, error) {
+	switch v.TypeValue {
+	case "image":
+		if !v.ImageRef.IsSet() {
+			return nil, DecodeError{Field: "imageRef", Reason: "missing required field for type image"}
+		}
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "type", Reason: fmt.Sprintf("unsupported discriminator value %q", v.TypeValue)}
+	}
+	type wire DeferredImageInput
+	return json.Marshal(wire(v))
+}
+
+func (v *DeferredImageInput) UnmarshalJSON(data []byte) error {
+	type wire DeferredImageInput
+	var s objectScan
+	known, err := s.begin(data, &deferredImageInputSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.TypeValue = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	v.RawJSON = nil
+	switch v.TypeValue {
+	case "image":
+		if !s.has("imageRef") {
+			return DecodeError{Field: "imageRef", Reason: "missing required field for type image"}
+		}
+		if s.isNull("imageRef") {
+			return DecodeError{Field: "imageRef", Reason: "cannot be null"}
+		}
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
 type DeprecationNoticeNotification struct {
 	Details Optional[string] `json:"details,omitzero"`
 	Summary string           `json:"summary"`
@@ -11709,6 +12238,7 @@ type DynamicToolNamespaceTool struct {
 	Description  OptionalNonNull[string] `json:"description,omitzero"`
 	InputSchema  json.RawMessage         `json:"inputSchema,omitempty"`
 	Name         OptionalNonNull[string] `json:"name,omitzero"`
+	OutputSchema json.RawMessage         `json:"outputSchema,omitempty"`
 	TypeValue    string                  `json:"type"`
 	RawJSON      json.RawMessage         `json:"-"`
 }
@@ -11719,9 +12249,10 @@ var dynamicToolNamespaceToolSpec = objectSpec{
 		{name: "description", flags: fieldNonNullOptional},
 		{name: "inputSchema"},
 		{name: "name", flags: fieldNonNullOptional},
+		{name: "outputSchema"},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  4,
+	tag:  5,
 	tags: []string{"function"},
 }
 
@@ -11791,6 +12322,7 @@ type DynamicToolSpec struct {
 	Description  OptionalNonNull[string]                     `json:"description,omitzero"`
 	InputSchema  json.RawMessage                             `json:"inputSchema,omitempty"`
 	Name         OptionalNonNull[string]                     `json:"name,omitzero"`
+	OutputSchema json.RawMessage                             `json:"outputSchema,omitempty"`
 	Tools        OptionalNonNull[[]DynamicToolNamespaceTool] `json:"tools,omitzero"`
 	TypeValue    string                                      `json:"type"`
 	RawJSON      json.RawMessage                             `json:"-"`
@@ -11802,10 +12334,11 @@ var dynamicToolSpecSpec = objectSpec{
 		{name: "description", flags: fieldNonNullOptional},
 		{name: "inputSchema"},
 		{name: "name", flags: fieldNonNullOptional},
+		{name: "outputSchema"},
 		{name: "tools", flags: fieldNonNullOptional},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  5,
+	tag:  6,
 	tags: []string{"function", "namespace"},
 }
 
@@ -13313,6 +13846,52 @@ func (v *FsCreateDirectoryResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type FsCreateUniqueDirectoryParams struct {
+	Path                   string             `json:"path"`
+	ResolveSymlinksThrough Optional[string]   `json:"resolveSymlinksThrough,omitzero"`
+	Subdirectories         Optional[[]string] `json:"subdirectories,omitzero"`
+}
+
+var fsCreateUniqueDirectoryParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "path", flags: fieldRequired | fieldRejectNull},
+		{name: "resolveSymlinksThrough"},
+		{name: "subdirectories"},
+	},
+}
+
+func (v FsCreateUniqueDirectoryParams) MarshalJSON() ([]byte, error) {
+	type wire FsCreateUniqueDirectoryParams
+	return json.Marshal(wire(v))
+}
+
+func (v *FsCreateUniqueDirectoryParams) UnmarshalJSON(data []byte) error {
+	type wire FsCreateUniqueDirectoryParams
+	return decodeObject(data, &fsCreateUniqueDirectoryParamsSpec, (*wire)(v))
+}
+
+type FsCreateUniqueDirectoryResponse struct {
+	Path                  AbsolutePathBuf `json:"path"`
+	SubdirectoriesCreated bool            `json:"subdirectoriesCreated"`
+}
+
+var fsCreateUniqueDirectoryResponseSpec = objectSpec{
+	fields: []objectField{
+		{name: "path", flags: fieldRequired | fieldRejectNull},
+		{name: "subdirectoriesCreated", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v FsCreateUniqueDirectoryResponse) MarshalJSON() ([]byte, error) {
+	type wire FsCreateUniqueDirectoryResponse
+	return json.Marshal(wire(v))
+}
+
+func (v *FsCreateUniqueDirectoryResponse) UnmarshalJSON(data []byte) error {
+	type wire FsCreateUniqueDirectoryResponse
+	return decodeObject(data, &fsCreateUniqueDirectoryResponseSpec, (*wire)(v))
+}
+
 type FsGetMetadataParams struct {
 	Path AbsolutePathBuf `json:"path"`
 }
@@ -13948,14 +14527,16 @@ func (v *GatewayOAuthChangedNotification) UnmarshalJSON(data []byte) error {
 }
 
 type GatewayOAuthLoginParams struct {
-	DeviceAuth    OptionalNonNull[bool] `json:"deviceAuth,omitzero"`
-	ModelProvider Optional[string]      `json:"modelProvider,omitzero"`
+	DeviceAuth    OptionalNonNull[bool]        `json:"deviceAuth,omitzero"`
+	ModelProvider Optional[string]             `json:"modelProvider,omitzero"`
+	Target        Optional[GatewayOAuthTarget] `json:"target,omitzero"`
 }
 
 var gatewayOAuthLoginParamsSpec = objectSpec{
 	fields: []objectField{
 		{name: "deviceAuth", flags: fieldNonNullOptional},
 		{name: "modelProvider"},
+		{name: "target"},
 	},
 }
 
@@ -14072,6 +14653,56 @@ const (
 	GatewayOAuthStatusFailed    GatewayOAuthStatus = "failed"
 )
 
+type GatewayOAuthTarget struct {
+	Kind    string          `json:"kind"`
+	RawJSON json.RawMessage `json:"-"`
+}
+
+var gatewayOAuthTargetSpec = objectSpec{
+	fields: []objectField{
+		{name: "kind", flags: fieldRequired | fieldRejectNull},
+	},
+	tag:  0,
+	tags: []string{"configServer"},
+}
+
+func (v GatewayOAuthTarget) MarshalJSON() ([]byte, error) {
+	switch v.Kind {
+	case "configServer":
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "kind", Reason: fmt.Sprintf("unsupported discriminator value %q", v.Kind)}
+	}
+	type wire GatewayOAuthTarget
+	return json.Marshal(wire(v))
+}
+
+func (v *GatewayOAuthTarget) UnmarshalJSON(data []byte) error {
+	type wire GatewayOAuthTarget
+	var s objectScan
+	known, err := s.begin(data, &gatewayOAuthTargetSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.Kind = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	v.RawJSON = nil
+	switch v.Kind {
+	case "configServer":
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
 type GcpProviderID string
 
 const (
@@ -14148,12 +14779,14 @@ func (v *GetAccountParams) UnmarshalJSON(data []byte) error {
 type GetAccountRateLimitsParams struct {
 	ExcludeResetCreditDetails OptionalNonNull[bool] `json:"excludeResetCreditDetails,omitzero"`
 	SupportsLunaReserve       OptionalNonNull[bool] `json:"supportsLunaReserve,omitzero"`
+	ThreadID                  Optional[string]      `json:"threadId,omitzero"`
 }
 
 var getAccountRateLimitsParamsSpec = objectSpec{
 	fields: []objectField{
 		{name: "excludeResetCreditDetails", flags: fieldNonNullOptional, defaultJSON: "false"},
 		{name: "supportsLunaReserve", flags: fieldNonNullOptional, defaultJSON: "false"},
+		{name: "threadId"},
 	},
 }
 
@@ -14681,6 +15314,147 @@ const (
 	GuardianRiskLevelHigh     GuardianRiskLevel = "high"
 	GuardianRiskLevelCritical GuardianRiskLevel = "critical"
 )
+
+type GuardianRootEvidence struct {
+	Messages                []GuardianRootEvidenceMessage `json:"messages"`
+	MissingAssistantContext bool                          `json:"missingAssistantContext"`
+	MissingUserInstructions bool                          `json:"missingUserInstructions"`
+}
+
+var guardianRootEvidenceSpec = objectSpec{
+	fields: []objectField{
+		{name: "messages", flags: fieldRequired | fieldRejectNull},
+		{name: "missingAssistantContext", flags: fieldRequired | fieldRejectNull},
+		{name: "missingUserInstructions", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v GuardianRootEvidence) MarshalJSON() ([]byte, error) {
+	type wire GuardianRootEvidence
+	return json.Marshal(wire(v))
+}
+
+func (v *GuardianRootEvidence) UnmarshalJSON(data []byte) error {
+	type wire GuardianRootEvidence
+	return decodeObject(data, &guardianRootEvidenceSpec, (*wire)(v))
+}
+
+type GuardianRootEvidenceMessage struct {
+	Role    OptionalNonNull[string] `json:"role,omitzero"`
+	Text    OptionalNonNull[string] `json:"text,omitzero"`
+	RawJSON json.RawMessage         `json:"-"`
+}
+
+var guardianRootEvidenceMessageSpec = objectSpec{
+	fields: []objectField{
+		{name: "role", flags: fieldNonNullOptional},
+		{name: "text", flags: fieldNonNullOptional},
+	},
+}
+
+func (v GuardianRootEvidenceMessage) MarshalJSON() ([]byte, error) {
+	out := map[string]any{}
+	if v.Role.IsSet() {
+		out["role"] = v.Role
+	}
+	if v.Text.IsSet() {
+		out["text"] = v.Text
+	}
+	untaggedOneOfMatches := 0
+	untaggedOneOfKnownVariantMatches := false
+	untaggedOneOfVariant0Matches := true
+	untaggedOneOfVariant0ConstMatches := true
+	if _, ok := out["role"]; !ok {
+		untaggedOneOfVariant0Matches = false
+	}
+	if _, ok := out["text"]; !ok {
+		untaggedOneOfVariant0Matches = false
+	}
+	if rawValue, ok := out["role"]; !ok {
+		untaggedOneOfVariant0Matches = false
+		untaggedOneOfVariant0ConstMatches = false
+	} else if rawJSON, err := json.Marshal(rawValue); err != nil || !bytes.Equal(bytes.TrimSpace(rawJSON), []byte("\"user\"")) {
+		untaggedOneOfVariant0Matches = false
+		untaggedOneOfVariant0ConstMatches = false
+	}
+	if untaggedOneOfVariant0ConstMatches {
+		untaggedOneOfKnownVariantMatches = true
+	}
+	if untaggedOneOfVariant0Matches {
+		untaggedOneOfMatches++
+	}
+	untaggedOneOfVariant1Matches := true
+	untaggedOneOfVariant1ConstMatches := true
+	if _, ok := out["role"]; !ok {
+		untaggedOneOfVariant1Matches = false
+	}
+	if _, ok := out["text"]; !ok {
+		untaggedOneOfVariant1Matches = false
+	}
+	if rawValue, ok := out["role"]; !ok {
+		untaggedOneOfVariant1Matches = false
+		untaggedOneOfVariant1ConstMatches = false
+	} else if rawJSON, err := json.Marshal(rawValue); err != nil || !bytes.Equal(bytes.TrimSpace(rawJSON), []byte("\"assistant\"")) {
+		untaggedOneOfVariant1Matches = false
+		untaggedOneOfVariant1ConstMatches = false
+	}
+	if untaggedOneOfVariant1ConstMatches {
+		untaggedOneOfKnownVariantMatches = true
+	}
+	if untaggedOneOfVariant1Matches {
+		untaggedOneOfMatches++
+	}
+	if untaggedOneOfMatches == 0 {
+		if !untaggedOneOfKnownVariantMatches && len(bytes.TrimSpace(v.RawJSON)) > 0 {
+			if !json.Valid(v.RawJSON) {
+				return nil, fmt.Errorf("invalid GuardianRootEvidenceMessage raw fallback")
+			}
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "", Reason: "does not match any oneOf variant"}
+	}
+	if untaggedOneOfMatches > 1 {
+		return nil, DecodeError{Field: "", Reason: "matches multiple oneOf variants"}
+	}
+	return json.Marshal(out)
+}
+
+func (v *GuardianRootEvidenceMessage) UnmarshalJSON(data []byte) error {
+	type wire GuardianRootEvidenceMessage
+	var s objectScan
+	if _, err := s.begin(data, &guardianRootEvidenceMessageSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	untaggedOneOfMatches := 0
+	untaggedOneOfKnownVariantMatches := false
+	if s.rawEquals("role", "\"user\"") {
+		untaggedOneOfKnownVariantMatches = true
+	}
+	if s.nonNull("role") && s.nonNull("text") && s.rawEquals("role", "\"user\"") {
+		untaggedOneOfMatches++
+	}
+	if s.rawEquals("role", "\"assistant\"") {
+		untaggedOneOfKnownVariantMatches = true
+	}
+	if s.nonNull("role") && s.nonNull("text") && s.rawEquals("role", "\"assistant\"") {
+		untaggedOneOfMatches++
+	}
+	if untaggedOneOfMatches == 0 {
+		if !untaggedOneOfKnownVariantMatches {
+			v.RawJSON = append(v.RawJSON[:0], data...)
+			return nil
+		}
+		return DecodeError{Field: "", Reason: "does not match any oneOf variant"}
+	}
+	if untaggedOneOfMatches > 1 {
+		return DecodeError{Field: "", Reason: "matches multiple oneOf variants"}
+	}
+	v.RawJSON = nil
+	return nil
+}
 
 type GuardianUserAuthorization string
 
@@ -15376,8 +16150,8 @@ func (v *ImageGenerationFailure) UnmarshalJSON(data []byte) error {
 }
 
 type ImageGenerationInputImage struct {
-	Path   AbsolutePathBuf `json:"path"`
-	Sha256 string          `json:"sha256"`
+	Path   LegacyAppPathString `json:"path"`
+	Sha256 string              `json:"sha256"`
 }
 
 var imageGenerationInputImageSpec = objectSpec{
@@ -15608,6 +16382,7 @@ func (v *ItemStartedNotification) UnmarshalJSON(data []byte) error {
 type LegacyAppPathString string
 
 type ListMcpServerStatusParams struct {
+	ConnectorID   Optional[string]                `json:"connectorId,omitzero"`
 	Cursor        Optional[string]                `json:"cursor,omitzero"`
 	Detail        Optional[McpServerStatusDetail] `json:"detail,omitzero"`
 	EnvironmentID Optional[string]                `json:"environmentId,omitzero"`
@@ -15618,6 +16393,7 @@ type ListMcpServerStatusParams struct {
 
 var listMcpServerStatusParamsSpec = objectSpec{
 	fields: []objectField{
+		{name: "connectorId"},
 		{name: "cursor"},
 		{name: "detail"},
 		{name: "environmentId"},
@@ -16746,6 +17522,7 @@ type McpServerStatus struct {
 	AuthStatus         McpAuthStatus                       `json:"authStatus"`
 	EnvironmentID      Optional[string]                    `json:"environmentId,omitzero"`
 	HttpOrigin         Optional[string]                    `json:"httpOrigin,omitzero"`
+	HttpURL            Optional[string]                    `json:"httpUrl,omitzero"`
 	Name               string                              `json:"name"`
 	PluginID           Optional[string]                    `json:"pluginId,omitzero"`
 	ResourceTemplates  []ResourceTemplate                  `json:"resourceTemplates"`
@@ -16763,6 +17540,7 @@ var mcpServerStatusSpec = objectSpec{
 		{name: "authStatus", flags: fieldRequired | fieldRejectNull},
 		{name: "environmentId"},
 		{name: "httpOrigin"},
+		{name: "httpUrl"},
 		{name: "name", flags: fieldRequired | fieldRejectNull},
 		{name: "pluginId"},
 		{name: "resourceTemplates", flags: fieldRequired | fieldRejectNull},
@@ -16794,6 +17572,7 @@ const (
 )
 
 type McpServerStatusUpdatedNotification struct {
+	DurationMs    Optional[uint64]                        `json:"durationMs,omitzero"`
 	EnvironmentID Optional[string]                        `json:"environmentId,omitzero"`
 	Error         Optional[string]                        `json:"error,omitzero"`
 	FailureReason Optional[McpServerStartupFailureReason] `json:"failureReason,omitzero"`
@@ -16804,6 +17583,7 @@ type McpServerStatusUpdatedNotification struct {
 
 var mcpServerStatusUpdatedNotificationSpec = objectSpec{
 	fields: []objectField{
+		{name: "durationMs"},
 		{name: "environmentId"},
 		{name: "error"},
 		{name: "failureReason"},
@@ -16820,7 +17600,19 @@ func (v McpServerStatusUpdatedNotification) MarshalJSON() ([]byte, error) {
 
 func (v *McpServerStatusUpdatedNotification) UnmarshalJSON(data []byte) error {
 	type wire McpServerStatusUpdatedNotification
-	return decodeObject(data, &mcpServerStatusUpdatedNotificationSpec, (*wire)(v))
+	var s objectScan
+	if _, err := s.begin(data, &mcpServerStatusUpdatedNotificationSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueDurationMs, ok := v.DurationMs.Value(); ok {
+		if valueDurationMs < 0 {
+			return DecodeError{Field: "durationMs", Reason: "below minimum 0"}
+		}
+	}
+	return nil
 }
 
 type McpServerToolCallParams struct {
@@ -18066,6 +18858,8 @@ const (
 	NonSteerableTurnKindCompact NonSteerableTurnKind = "compact"
 )
 
+type NullableAccountVoiceSettingsReadParams = Optional[AccountVoiceSettingsReadParams]
+
 type NullableGatewayOAuthLoginParams = Optional[GatewayOAuthLoginParams]
 
 type NullableGatewayOAuthReadParams = Optional[GatewayOAuthReadParams]
@@ -18088,6 +18882,7 @@ type OtelExporter struct {
 var (
 	OtelExporterNone    = OtelExporter{StringValue: "none"}
 	OtelExporterStatsig = OtelExporter{StringValue: "statsig"}
+	OtelExporterGateway = OtelExporter{StringValue: "gateway"}
 )
 
 func (v OtelExporter) IsSet() bool {
@@ -18115,7 +18910,7 @@ func (v OtelExporter) MarshalJSON() ([]byte, error) {
 			return nil, DecodeError{Field: "", Reason: "matches multiple oneOf variants"}
 		}
 		switch v.StringValue {
-		case "none", "statsig":
+		case "none", "statsig", "gateway":
 			return json.Marshal(v.StringValue)
 		default:
 			return nil, DecodeError{Field: "", Reason: fmt.Sprintf("unsupported OtelExporter string value %q", v.StringValue)}
@@ -18160,7 +18955,7 @@ func (v *OtelExporter) UnmarshalJSON(data []byte) error {
 	var stringValue string
 	if err := json.Unmarshal(trimmed, &stringValue); err == nil {
 		switch stringValue {
-		case "none", "statsig":
+		case "none", "statsig", "gateway":
 			*v = OtelExporter{StringValue: stringValue}
 		default:
 			*v = OtelExporter{RawJSON: append(json.RawMessage(nil), data...)}
@@ -18617,6 +19412,9 @@ const (
 	PlanTypeSelfServeBusinessUsageBased PlanType = "self_serve_business_usage_based"
 	PlanTypeBusiness                    PlanType = "business"
 	PlanTypeEnt26                       PlanType = "ent26"
+	PlanTypeHcConsumption               PlanType = "hc_consumption"
+	PlanTypeLaw                         PlanType = "law"
+	PlanTypeFinserv                     PlanType = "finserv"
 	PlanTypeEnterpriseCbpAutomation     PlanType = "enterprise_cbp_automation"
 	PlanTypeEnterpriseCbpUsageBased     PlanType = "enterprise_cbp_usage_based"
 	PlanTypeEnterprise                  PlanType = "enterprise"
@@ -20550,6 +21348,30 @@ func (v ProjectUpdateResponse) MarshalJSON() ([]byte, error) {
 func (v *ProjectUpdateResponse) UnmarshalJSON(data []byte) error {
 	type wire ProjectUpdateResponse
 	return decodeObject(data, &projectUpdateResponseSpec, (*wire)(v))
+}
+
+type PromptWellbeingResult struct {
+	InputItemID string             `json:"inputItemId"`
+	Labels      []string           `json:"labels"`
+	Scores      map[string]float64 `json:"scores"`
+}
+
+var promptWellbeingResultSpec = objectSpec{
+	fields: []objectField{
+		{name: "inputItemId", flags: fieldRequired | fieldRejectNull},
+		{name: "labels", flags: fieldRequired | fieldRejectNull},
+		{name: "scores", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v PromptWellbeingResult) MarshalJSON() ([]byte, error) {
+	type wire PromptWellbeingResult
+	return json.Marshal(wire(v))
+}
+
+func (v *PromptWellbeingResult) UnmarshalJSON(data []byte) error {
+	type wire PromptWellbeingResult
+	return decodeObject(data, &promptWellbeingResultSpec, (*wire)(v))
 }
 
 type ProviderSettings struct {
@@ -23024,6 +23846,194 @@ func (v *Settings) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &settingsSpec, (*wire)(v))
 }
 
+type SiteAutomation struct {
+	DisplaySchedule Optional[string]   `json:"display_schedule,omitzero"`
+	ID              string             `json:"id"`
+	IsEnabled       bool               `json:"is_enabled"`
+	NextRunTimes    Optional[[]string] `json:"next_run_times,omitzero"`
+	Schedule        string             `json:"schedule"`
+	Title           string             `json:"title"`
+}
+
+var siteAutomationSpec = objectSpec{
+	fields: []objectField{
+		{name: "display_schedule"},
+		{name: "id", flags: fieldRequired | fieldRejectNull},
+		{name: "is_enabled", flags: fieldRequired | fieldRejectNull},
+		{name: "next_run_times"},
+		{name: "schedule", flags: fieldRequired | fieldRejectNull},
+		{name: "title", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v SiteAutomation) MarshalJSON() ([]byte, error) {
+	type wire SiteAutomation
+	return json.Marshal(wire(v))
+}
+
+func (v *SiteAutomation) UnmarshalJSON(data []byte) error {
+	type wire SiteAutomation
+	return decodeObject(data, &siteAutomationSpec, (*wire)(v))
+}
+
+type SiteMcpConnection map[string]json.RawMessage
+
+func (v SiteMcpConnection) MarshalJSON() ([]byte, error) {
+	if v == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(map[string]json.RawMessage(v))
+}
+
+func (v *SiteMcpConnection) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = SiteMcpConnection(raw)
+	return nil
+}
+
+type SitePublication struct {
+	CurrentLiveURL     Optional[string]            `json:"current_live_url,omitzero"`
+	CurrentPreviewURL  Optional[string]            `json:"current_preview_url,omitzero"`
+	DeploymentURL      Optional[string]            `json:"deployment_url,omitzero"`
+	Error              Optional[bool]              `json:"error,omitzero"`
+	HasMcp             Optional[bool]              `json:"has_mcp,omitzero"`
+	ID                 Optional[string]            `json:"id,omitzero"`
+	IsAsyncPublication Optional[bool]              `json:"is_async_publication,omitzero"`
+	IsCurrent          Optional[bool]              `json:"is_current,omitzero"`
+	Kind               Optional[string]            `json:"kind,omitzero"`
+	McpConnection      Optional[SiteMcpConnection] `json:"mcp_connection,omitzero"`
+	ProjectID          Optional[string]            `json:"project_id,omitzero"`
+	Slug               Optional[string]            `json:"slug,omitzero"`
+	Status             Optional[string]            `json:"status,omitzero"`
+	Title              Optional[string]            `json:"title,omitzero"`
+	TypeValue          Optional[string]            `json:"type,omitzero"`
+	UpdatedAt          Optional[string]            `json:"updated_at,omitzero"`
+	URL                Optional[string]            `json:"url,omitzero"`
+	VersionID          Optional[string]            `json:"version_id,omitzero"`
+}
+
+var sitePublicationSpec = objectSpec{
+	fields: []objectField{
+		{name: "current_live_url"},
+		{name: "current_preview_url"},
+		{name: "deployment_url"},
+		{name: "error"},
+		{name: "has_mcp"},
+		{name: "id"},
+		{name: "is_async_publication"},
+		{name: "is_current"},
+		{name: "kind"},
+		{name: "mcp_connection"},
+		{name: "project_id"},
+		{name: "slug"},
+		{name: "status"},
+		{name: "title"},
+		{name: "type"},
+		{name: "updated_at"},
+		{name: "url"},
+		{name: "version_id"},
+	},
+}
+
+func (v SitePublication) MarshalJSON() ([]byte, error) {
+	type wire SitePublication
+	return json.Marshal(wire(v))
+}
+
+func (v *SitePublication) UnmarshalJSON(data []byte) error {
+	type wire SitePublication
+	return decodeObject(data, &sitePublicationSpec, (*wire)(v))
+}
+
+type SiteReceipt struct {
+	CurrentLiveURL     Optional[string]            `json:"current_live_url,omitzero"`
+	CurrentPreviewURL  Optional[string]            `json:"current_preview_url,omitzero"`
+	Deployment         Optional[SitePublication]   `json:"deployment,omitzero"`
+	DeploymentURL      Optional[string]            `json:"deployment_url,omitzero"`
+	Error              Optional[bool]              `json:"error,omitzero"`
+	HasMcp             Optional[bool]              `json:"has_mcp,omitzero"`
+	ID                 Optional[string]            `json:"id,omitzero"`
+	IsAsyncPublication Optional[bool]              `json:"is_async_publication,omitzero"`
+	IsCurrent          Optional[bool]              `json:"is_current,omitzero"`
+	Kind               Optional[string]            `json:"kind,omitzero"`
+	McpConnection      Optional[SiteMcpConnection] `json:"mcp_connection,omitzero"`
+	ProjectID          Optional[string]            `json:"project_id,omitzero"`
+	ScheduleSuggestion json.RawMessage             `json:"schedule_suggestion,omitempty"`
+	Slug               Optional[string]            `json:"slug,omitzero"`
+	Status             Optional[string]            `json:"status,omitzero"`
+	Title              Optional[string]            `json:"title,omitzero"`
+	TypeValue          Optional[string]            `json:"type,omitzero"`
+	UpdatedAt          Optional[string]            `json:"updated_at,omitzero"`
+	URL                Optional[string]            `json:"url,omitzero"`
+	VersionID          Optional[string]            `json:"version_id,omitzero"`
+}
+
+var siteReceiptSpec = objectSpec{
+	fields: []objectField{
+		{name: "current_live_url"},
+		{name: "current_preview_url"},
+		{name: "deployment"},
+		{name: "deployment_url"},
+		{name: "error"},
+		{name: "has_mcp"},
+		{name: "id"},
+		{name: "is_async_publication"},
+		{name: "is_current"},
+		{name: "kind"},
+		{name: "mcp_connection"},
+		{name: "project_id"},
+		{name: "schedule_suggestion", flags: fieldRejectNull},
+		{name: "slug"},
+		{name: "status"},
+		{name: "title"},
+		{name: "type"},
+		{name: "updated_at"},
+		{name: "url"},
+		{name: "version_id"},
+	},
+}
+
+func (v SiteReceipt) MarshalJSON() ([]byte, error) {
+	if bytes.Equal(v.ScheduleSuggestion, []byte("null")) {
+		return nil, DecodeError{Field: "schedule_suggestion", Reason: "cannot be null"}
+	}
+	type wire SiteReceipt
+	return json.Marshal(wire(v))
+}
+
+func (v *SiteReceipt) UnmarshalJSON(data []byte) error {
+	type wire SiteReceipt
+	return decodeObject(data, &siteReceiptSpec, (*wire)(v))
+}
+
+type SiteScheduleSuggestion struct {
+	Schedule Optional[string] `json:"schedule,omitzero"`
+	Title    string           `json:"title"`
+}
+
+var siteScheduleSuggestionSpec = objectSpec{
+	fields: []objectField{
+		{name: "schedule"},
+		{name: "title", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v SiteScheduleSuggestion) MarshalJSON() ([]byte, error) {
+	type wire SiteScheduleSuggestion
+	return json.Marshal(wire(v))
+}
+
+func (v *SiteScheduleSuggestion) UnmarshalJSON(data []byte) error {
+	type wire SiteScheduleSuggestion
+	return decodeObject(data, &siteScheduleSuggestionSpec, (*wire)(v))
+}
+
 type SkillDependencies struct {
 	Tools []SkillToolDependency `json:"tools"`
 }
@@ -23416,10 +24426,11 @@ const (
 )
 
 type SpendControlLimitSnapshot struct {
-	Limit            string `json:"limit"`
-	RemainingPercent int32  `json:"remainingPercent"`
-	ResetsAt         int64  `json:"resetsAt"`
-	Used             string `json:"used"`
+	Limit            string                            `json:"limit"`
+	RemainingPercent int32                             `json:"remainingPercent"`
+	ResetsAt         int64                             `json:"resetsAt"`
+	Unit             OptionalNonNull[SpendControlUnit] `json:"unit,omitzero"`
+	Used             string                            `json:"used"`
 }
 
 var spendControlLimitSnapshotSpec = objectSpec{
@@ -23427,6 +24438,7 @@ var spendControlLimitSnapshotSpec = objectSpec{
 		{name: "limit", flags: fieldRequired | fieldRejectNull},
 		{name: "remainingPercent", flags: fieldRequired | fieldRejectNull},
 		{name: "resetsAt", flags: fieldRequired | fieldRejectNull},
+		{name: "unit", flags: fieldNonNullOptional},
 		{name: "used", flags: fieldRequired | fieldRejectNull},
 	},
 }
@@ -23439,6 +24451,37 @@ func (v SpendControlLimitSnapshot) MarshalJSON() ([]byte, error) {
 func (v *SpendControlLimitSnapshot) UnmarshalJSON(data []byte) error {
 	type wire SpendControlLimitSnapshot
 	return decodeObject(data, &spendControlLimitSnapshotSpec, (*wire)(v))
+}
+
+type SpendControlUnit string
+
+const (
+	SpendControlUnitCredit SpendControlUnit = "credit"
+	SpendControlUnitUsd    SpendControlUnit = "usd"
+)
+
+type StartupGatewayOAuthChangedNotification struct {
+	AuthURL string             `json:"authUrl"`
+	Status  GatewayOAuthStatus `json:"status"`
+	Target  GatewayOAuthTarget `json:"target"`
+}
+
+var startupGatewayOAuthChangedNotificationSpec = objectSpec{
+	fields: []objectField{
+		{name: "authUrl", flags: fieldRequired | fieldRejectNull},
+		{name: "status", flags: fieldRequired | fieldRejectNull},
+		{name: "target", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v StartupGatewayOAuthChangedNotification) MarshalJSON() ([]byte, error) {
+	type wire StartupGatewayOAuthChangedNotification
+	return json.Marshal(wire(v))
+}
+
+func (v *StartupGatewayOAuthChangedNotification) UnmarshalJSON(data []byte) error {
+	type wire StartupGatewayOAuthChangedNotification
+	return decodeObject(data, &startupGatewayOAuthChangedNotificationSpec, (*wire)(v))
 }
 
 type StrictReviewRequiredNotification struct {
@@ -23723,39 +24766,40 @@ func (v *TextRange) UnmarshalJSON(data []byte) error {
 }
 
 type Thread struct {
-	AgentNickname        Optional[string]                   `json:"agentNickname,omitzero"`
-	AgentRole            Optional[string]                   `json:"agentRole,omitzero"`
-	AttachedToThreadID   Optional[string]                   `json:"attachedToThreadId,omitzero"`
-	CanAcceptDirectInput Optional[bool]                     `json:"canAcceptDirectInput,omitzero"`
-	CliVersion           string                             `json:"cliVersion"`
-	CreatedAt            int64                              `json:"createdAt"`
-	Cwd                  AbsolutePathBuf                    `json:"cwd"`
-	DaybreakEnabled      Optional[bool]                     `json:"daybreakEnabled,omitzero"`
-	Environments         Optional[[]ThreadEnvironment]      `json:"environments,omitzero"`
-	Ephemeral            bool                               `json:"ephemeral"`
-	Extra                Optional[ThreadExtra]              `json:"extra,omitzero"`
-	ForkedFromID         Optional[string]                   `json:"forkedFromId,omitzero"`
-	GitInfo              Optional[GitInfo]                  `json:"gitInfo,omitzero"`
-	HistoryMode          OptionalNonNull[ThreadHistoryMode] `json:"historyMode,omitzero"`
-	ID                   string                             `json:"id"`
-	Model                Optional[string]                   `json:"model,omitzero"`
-	ModelProvider        string                             `json:"modelProvider"`
-	Name                 Optional[string]                   `json:"name,omitzero"`
-	Originator           Optional[string]                   `json:"originator,omitzero"`
-	ParentThreadID       Optional[string]                   `json:"parentThreadId,omitzero"`
-	Path                 Optional[string]                   `json:"path,omitzero"`
-	Preview              string                             `json:"preview"`
-	ProjectID            Optional[string]                   `json:"projectId,omitzero"`
-	ReasoningEffort      Optional[ReasoningEffort]          `json:"reasoningEffort,omitzero"`
-	RecencyAt            Optional[int64]                    `json:"recencyAt,omitzero"`
-	Section              Optional[ThreadSection]            `json:"section,omitzero"`
-	SectionEnteredAt     Optional[int64]                    `json:"sectionEnteredAt,omitzero"`
-	SessionID            string                             `json:"sessionId"`
-	Source               SessionSource                      `json:"source"`
-	Status               ThreadStatus                       `json:"status"`
-	ThreadSource         Optional[ThreadSource]             `json:"threadSource,omitzero"`
-	Turns                []Turn                             `json:"turns"`
-	UpdatedAt            int64                              `json:"updatedAt"`
+	AgentNickname                      Optional[string]                   `json:"agentNickname,omitzero"`
+	AgentRole                          Optional[string]                   `json:"agentRole,omitzero"`
+	AttachedToThreadID                 Optional[string]                   `json:"attachedToThreadId,omitzero"`
+	CanAcceptDirectInput               Optional[bool]                     `json:"canAcceptDirectInput,omitzero"`
+	CliVersion                         string                             `json:"cliVersion"`
+	CreatedAt                          int64                              `json:"createdAt"`
+	Cwd                                AbsolutePathBuf                    `json:"cwd"`
+	DaybreakEnabled                    Optional[bool]                     `json:"daybreakEnabled,omitzero"`
+	DaybreakProgramPropagationEnrolled Optional[bool]                     `json:"daybreakProgramPropagationEnrolled,omitzero"`
+	Environments                       Optional[[]ThreadEnvironment]      `json:"environments,omitzero"`
+	Ephemeral                          bool                               `json:"ephemeral"`
+	Extra                              Optional[ThreadExtra]              `json:"extra,omitzero"`
+	ForkedFromID                       Optional[string]                   `json:"forkedFromId,omitzero"`
+	GitInfo                            Optional[GitInfo]                  `json:"gitInfo,omitzero"`
+	HistoryMode                        OptionalNonNull[ThreadHistoryMode] `json:"historyMode,omitzero"`
+	ID                                 string                             `json:"id"`
+	Model                              Optional[string]                   `json:"model,omitzero"`
+	ModelProvider                      string                             `json:"modelProvider"`
+	Name                               Optional[string]                   `json:"name,omitzero"`
+	Originator                         Optional[string]                   `json:"originator,omitzero"`
+	ParentThreadID                     Optional[string]                   `json:"parentThreadId,omitzero"`
+	Path                               Optional[string]                   `json:"path,omitzero"`
+	Preview                            string                             `json:"preview"`
+	ProjectID                          Optional[string]                   `json:"projectId,omitzero"`
+	ReasoningEffort                    Optional[ReasoningEffort]          `json:"reasoningEffort,omitzero"`
+	RecencyAt                          Optional[int64]                    `json:"recencyAt,omitzero"`
+	Section                            Optional[ThreadSection]            `json:"section,omitzero"`
+	SectionEnteredAt                   Optional[int64]                    `json:"sectionEnteredAt,omitzero"`
+	SessionID                          string                             `json:"sessionId"`
+	Source                             SessionSource                      `json:"source"`
+	Status                             ThreadStatus                       `json:"status"`
+	ThreadSource                       Optional[ThreadSource]             `json:"threadSource,omitzero"`
+	Turns                              []Turn                             `json:"turns"`
+	UpdatedAt                          int64                              `json:"updatedAt"`
 }
 
 var threadSpec = objectSpec{
@@ -23768,6 +24812,7 @@ var threadSpec = objectSpec{
 		{name: "createdAt", flags: fieldRequired | fieldRejectNull},
 		{name: "cwd", flags: fieldRequired | fieldRejectNull},
 		{name: "daybreakEnabled"},
+		{name: "daybreakProgramPropagationEnrolled"},
 		{name: "environments"},
 		{name: "ephemeral", flags: fieldRequired | fieldRejectNull},
 		{name: "extra"},
@@ -24594,11 +25639,13 @@ func (v *ThreadDecrementElicitationResponse) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadDeleteParams struct {
-	ThreadID string `json:"threadId"`
+	SavedSideChatIDs Optional[[]string] `json:"savedSideChatIds,omitzero"`
+	ThreadID         string             `json:"threadId"`
 }
 
 var threadDeleteParamsSpec = objectSpec{
 	fields: []objectField{
+		{name: "savedSideChatIds"},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
 	},
 }
@@ -24678,6 +25725,53 @@ func (v *ThreadEnvironment) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &threadEnvironmentSpec, (*wire)(v))
 }
 
+type ThreadEnvironmentAttachParams struct {
+	Cwd           LegacyAppPathString `json:"cwd"`
+	EnvironmentID string              `json:"environmentId"`
+	ThreadID      string              `json:"threadId"`
+	TurnID        string              `json:"turnId"`
+}
+
+var threadEnvironmentAttachParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "cwd", flags: fieldRequired | fieldRejectNull},
+		{name: "environmentId", flags: fieldRequired | fieldRejectNull},
+		{name: "threadId", flags: fieldRequired | fieldRejectNull},
+		{name: "turnId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadEnvironmentAttachParams) MarshalJSON() ([]byte, error) {
+	type wire ThreadEnvironmentAttachParams
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadEnvironmentAttachParams) UnmarshalJSON(data []byte) error {
+	type wire ThreadEnvironmentAttachParams
+	return decodeObject(data, &threadEnvironmentAttachParamsSpec, (*wire)(v))
+}
+
+type ThreadEnvironmentAttachResponse map[string]json.RawMessage
+
+func (v ThreadEnvironmentAttachResponse) MarshalJSON() ([]byte, error) {
+	if v == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(map[string]json.RawMessage(v))
+}
+
+func (v *ThreadEnvironmentAttachResponse) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = ThreadEnvironmentAttachResponse(raw)
+	return nil
+}
+
 type ThreadExtra struct {
 	AgentWorktree Optional[ThreadAgentWorktree] `json:"agentWorktree,omitzero"`
 }
@@ -24722,6 +25816,7 @@ type ThreadForkParams struct {
 	ServiceTier                      Optional[string]                     `json:"serviceTier,omitzero"`
 	ThreadID                         string                               `json:"threadId"`
 	ThreadSource                     Optional[ThreadSource]               `json:"threadSource,omitzero"`
+	UseSearchMcp                     Optional[bool]                       `json:"useSearchMcp,omitzero"`
 }
 
 var threadForkParamsSpec = objectSpec{
@@ -24749,6 +25844,7 @@ var threadForkParamsSpec = objectSpec{
 		{name: "serviceTier"},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
 		{name: "threadSource"},
+		{name: "useSearchMcp"},
 	},
 }
 
@@ -25064,12 +26160,16 @@ func (v *ThreadGuardianAssessment) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadGuardianReviewParams struct {
-	ThreadID string `json:"threadId"`
+	RootEvidence Optional[GuardianRootEvidence] `json:"rootEvidence,omitzero"`
+	ThreadID     string                         `json:"threadId"`
+	ToolCall     ResponseItem                   `json:"toolCall"`
 }
 
 var threadGuardianReviewParamsSpec = objectSpec{
 	fields: []objectField{
+		{name: "rootEvidence"},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
+		{name: "toolCall", flags: fieldRequired | fieldRejectNull},
 	},
 }
 
@@ -25084,14 +26184,16 @@ func (v *ThreadGuardianReviewParams) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadGuardianReviewResponse struct {
-	Assessment Optional[ThreadGuardianAssessment] `json:"assessment,omitzero"`
-	CallID     string                             `json:"callId"`
+	Assessment       ThreadGuardianAssessment `json:"assessment"`
+	CallID           string                   `json:"callId"`
+	UsedRootEvidence OptionalNonNull[bool]    `json:"usedRootEvidence,omitzero"`
 }
 
 var threadGuardianReviewResponseSpec = objectSpec{
 	fields: []objectField{
-		{name: "assessment"},
+		{name: "assessment", flags: fieldRequired | fieldRejectNull},
 		{name: "callId", flags: fieldRequired | fieldRejectNull},
+		{name: "usedRootEvidence", flags: fieldNonNullOptional},
 	},
 }
 
@@ -25113,6 +26215,96 @@ const (
 )
 
 type ThreadID string
+
+type ThreadImageReadParams struct {
+	Index     uint32           `json:"index"`
+	ItemID    string           `json:"itemId"`
+	SourceKey Optional[string] `json:"sourceKey,omitzero"`
+	ThreadID  string           `json:"threadId"`
+	TurnID    string           `json:"turnId"`
+}
+
+var threadImageReadParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "index", flags: fieldRequired | fieldRejectNull},
+		{name: "itemId", flags: fieldRequired | fieldRejectNull},
+		{name: "sourceKey"},
+		{name: "threadId", flags: fieldRequired | fieldRejectNull},
+		{name: "turnId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadImageReadParams) MarshalJSON() ([]byte, error) {
+	type wire ThreadImageReadParams
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadImageReadParams) UnmarshalJSON(data []byte) error {
+	type wire ThreadImageReadParams
+	var s objectScan
+	if _, err := s.begin(data, &threadImageReadParamsSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if v.Index < 0 {
+		return DecodeError{Field: "index", Reason: "below minimum 0"}
+	}
+	return nil
+}
+
+type ThreadImageReadResponse = json.RawMessage
+
+type ThreadImageRef struct {
+	Height    Optional[uint32] `json:"height,omitzero"`
+	Index     uint32           `json:"index"`
+	ItemID    string           `json:"itemId"`
+	SourceKey Optional[string] `json:"sourceKey,omitzero"`
+	TurnID    string           `json:"turnId"`
+	Width     Optional[uint32] `json:"width,omitzero"`
+}
+
+var threadImageRefSpec = objectSpec{
+	fields: []objectField{
+		{name: "height"},
+		{name: "index", flags: fieldRequired | fieldRejectNull},
+		{name: "itemId", flags: fieldRequired | fieldRejectNull},
+		{name: "sourceKey"},
+		{name: "turnId", flags: fieldRequired | fieldRejectNull},
+		{name: "width"},
+	},
+}
+
+func (v ThreadImageRef) MarshalJSON() ([]byte, error) {
+	type wire ThreadImageRef
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadImageRef) UnmarshalJSON(data []byte) error {
+	type wire ThreadImageRef
+	var s objectScan
+	if _, err := s.begin(data, &threadImageRefSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueHeight, ok := v.Height.Value(); ok {
+		if valueHeight < 0 {
+			return DecodeError{Field: "height", Reason: "below minimum 0"}
+		}
+	}
+	if v.Index < 0 {
+		return DecodeError{Field: "index", Reason: "below minimum 0"}
+	}
+	if valueWidth, ok := v.Width.Value(); ok {
+		if valueWidth < 0 {
+			return DecodeError{Field: "width", Reason: "below minimum 0"}
+		}
+	}
+	return nil
+}
 
 type ThreadIncrementElicitationParams struct {
 	ThreadID string `json:"threadId"`
@@ -25225,6 +26417,7 @@ type ThreadItem struct {
 	Fragments             OptionalNonNull[[]HookPromptFragment]        `json:"fragments,omitzero"`
 	GenerationID          Optional[string]                             `json:"generationId,omitzero"`
 	ID                    OptionalNonNull[string]                      `json:"id,omitzero"`
+	ImageMetadata         OptionalNonNull[map[string]json.RawMessage]  `json:"imageMetadata,omitzero"`
 	InputImages           OptionalNonNull[[]ImageGenerationInputImage] `json:"inputImages,omitzero"`
 	Kind                  OptionalNonNull[SubAgentActivityKind]        `json:"kind,omitzero"`
 	McpAppResourceUri     Optional[string]                             `json:"mcpAppResourceUri,omitzero"`
@@ -25294,6 +26487,7 @@ var threadItemSpec = objectSpec{
 		{name: "fragments", flags: fieldNonNullOptional},
 		{name: "generationId"},
 		{name: "id", flags: fieldNonNullOptional},
+		{name: "imageMetadata", flags: fieldNonNullOptional},
 		{name: "inputImages", flags: fieldNonNullOptional},
 		{name: "kind", flags: fieldNonNullOptional},
 		{name: "mcpAppResourceUri"},
@@ -25334,7 +26528,7 @@ var threadItemSpec = objectSpec{
 		{name: "transparentBackground"},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  63,
+	tag:  64,
 	tags: []string{"userMessage", "hookPrompt", "agentMessage", "functionCallOutput", "plan", "reasoning", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "subAgentActivity", "webSearch", "imageView", "sleep", "imageGeneration", "workflow", "enteredReviewMode", "exitedReviewMode", "contextCompaction"},
 }
 
@@ -26107,6 +27301,7 @@ func (v *ThreadItemsListCursor) UnmarshalJSON(data []byte) error {
 
 type ThreadItemsListParams struct {
 	Cursor        Optional[ThreadItemsListCursor]    `json:"cursor,omitzero"`
+	DeferImages   OptionalNonNull[bool]              `json:"deferImages,omitzero"`
 	DeferOutput   Optional[ThreadItemOutputDeferral] `json:"deferOutput,omitzero"`
 	Limit         Optional[uint32]                   `json:"limit,omitzero"`
 	SortDirection Optional[SortDirection]            `json:"sortDirection,omitzero"`
@@ -26117,6 +27312,7 @@ type ThreadItemsListParams struct {
 var threadItemsListParamsSpec = objectSpec{
 	fields: []objectField{
 		{name: "cursor"},
+		{name: "deferImages", flags: fieldNonNullOptional},
 		{name: "deferOutput"},
 		{name: "limit"},
 		{name: "sortDirection"},
@@ -26149,7 +27345,7 @@ func (v *ThreadItemsListParams) UnmarshalJSON(data []byte) error {
 
 type ThreadItemsListResponse struct {
 	BackwardsCursor Optional[string]  `json:"backwardsCursor,omitzero"`
-	Data            []ThreadItemEntry `json:"data"`
+	Data            []ThreadListEntry `json:"data"`
 	NextCursor      Optional[string]  `json:"nextCursor,omitzero"`
 }
 
@@ -26216,6 +27412,107 @@ func (v *ThreadItemsReadResponse) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadListCwdFilter = json.RawMessage
+
+type ThreadListEntry struct {
+	CompletedAtMs  Optional[int64]       `json:"completedAtMs,omitzero"`
+	Item           ThreadListItem        `json:"item"`
+	OutputDeferred OptionalNonNull[bool] `json:"outputDeferred,omitzero"`
+	StartedAtMs    Optional[int64]       `json:"startedAtMs,omitzero"`
+	TurnID         string                `json:"turnId"`
+}
+
+var threadListEntrySpec = objectSpec{
+	fields: []objectField{
+		{name: "completedAtMs"},
+		{name: "item", flags: fieldRequired | fieldRejectNull},
+		{name: "outputDeferred", flags: fieldNonNullOptional},
+		{name: "startedAtMs"},
+		{name: "turnId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadListEntry) MarshalJSON() ([]byte, error) {
+	type wire ThreadListEntry
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadListEntry) UnmarshalJSON(data []byte) error {
+	type wire ThreadListEntry
+	return decodeObject(data, &threadListEntrySpec, (*wire)(v))
+}
+
+type ThreadListInput struct {
+	userInput          *UserInput
+	deferredImageInput *DeferredImageInput
+	RawJSON            json.RawMessage
+}
+
+func NewThreadListInputUserInput(value UserInput) ThreadListInput {
+	return ThreadListInput{userInput: &value}
+}
+
+func (v ThreadListInput) UserInput() (UserInput, bool) {
+	if v.userInput == nil {
+		return UserInput{}, false
+	}
+	return *v.userInput, true
+}
+
+func NewThreadListInputDeferredImageInput(value DeferredImageInput) ThreadListInput {
+	return ThreadListInput{deferredImageInput: &value}
+}
+
+func (v ThreadListInput) DeferredImageInput() (DeferredImageInput, bool) {
+	if v.deferredImageInput == nil {
+		return DeferredImageInput{}, false
+	}
+	return *v.deferredImageInput, true
+}
+
+func (v ThreadListInput) MarshalJSON() ([]byte, error) {
+	switch {
+	case v.userInput != nil:
+		return json.Marshal(v.userInput)
+	case v.deferredImageInput != nil:
+		return json.Marshal(v.deferredImageInput)
+	case len(bytes.TrimSpace(v.RawJSON)) > 0:
+		if !json.Valid(v.RawJSON) {
+			return nil, fmt.Errorf("invalid ThreadListInput raw fallback")
+		}
+		return append([]byte(nil), v.RawJSON...), nil
+	default:
+		return nil, DecodeError{Field: "", Reason: "empty ThreadListInput"}
+	}
+}
+
+func (v *ThreadListInput) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	{
+		var value UserInput
+		if err := json.Unmarshal(data, &value); err == nil {
+			*v = ThreadListInput{userInput: &value}
+			return nil
+		}
+	}
+	{
+		var value DeferredImageInput
+		if err := json.Unmarshal(data, &value); err == nil {
+			*v = ThreadListInput{deferredImageInput: &value}
+			return nil
+		}
+	}
+	*v = ThreadListInput{RawJSON: append([]byte(nil), trimmed...)}
+	return nil
+}
+
+type ThreadListItem = json.RawMessage
 
 type ThreadListParams struct {
 	AncestorThreadID       Optional[string]              `json:"ancestorThreadId,omitzero"`
@@ -26313,6 +27610,46 @@ func (v ThreadListResponse) MarshalJSON() ([]byte, error) {
 func (v *ThreadListResponse) UnmarshalJSON(data []byte) error {
 	type wire ThreadListResponse
 	return decodeObject(data, &threadListResponseSpec, (*wire)(v))
+}
+
+type ThreadListTurn struct {
+	ClientTurnID Optional[string]                 `json:"clientTurnId,omitzero"`
+	CompletedAt  Optional[int64]                  `json:"completedAt,omitzero"`
+	DurationMs   Optional[int64]                  `json:"durationMs,omitzero"`
+	Error        Optional[TurnError]              `json:"error,omitzero"`
+	ID           string                           `json:"id"`
+	Items        []ThreadListItem                 `json:"items"`
+	ItemsView    OptionalNonNull[TurnItemsView]   `json:"itemsView,omitzero"`
+	Metadata     Optional[ThreadTurnMetadataPage] `json:"metadata,omitzero"`
+	RootTurnID   Optional[string]                 `json:"rootTurnId,omitzero"`
+	StartedAt    Optional[int64]                  `json:"startedAt,omitzero"`
+	Status       TurnStatus                       `json:"status"`
+}
+
+var threadListTurnSpec = objectSpec{
+	fields: []objectField{
+		{name: "clientTurnId"},
+		{name: "completedAt"},
+		{name: "durationMs"},
+		{name: "error"},
+		{name: "id", flags: fieldRequired | fieldRejectNull},
+		{name: "items", flags: fieldRequired | fieldRejectNull},
+		{name: "itemsView", flags: fieldNonNullOptional},
+		{name: "metadata"},
+		{name: "rootTurnId"},
+		{name: "startedAt"},
+		{name: "status", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadListTurn) MarshalJSON() ([]byte, error) {
+	type wire ThreadListTurn
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadListTurn) UnmarshalJSON(data []byte) error {
+	type wire ThreadListTurn
+	return decodeObject(data, &threadListTurnSpec, (*wire)(v))
 }
 
 type ThreadLoadedListParams struct {
@@ -26574,6 +27911,32 @@ func (v *ThreadMemoryReadResponse) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &threadMemoryReadResponseSpec, (*wire)(v))
 }
 
+type ThreadMetadataEntry struct {
+	FirstSeenOrdinal int64                    `json:"firstSeenOrdinal"`
+	Record           ThreadTurnMetadataRecord `json:"record"`
+	SourceItemID     Optional[string]         `json:"sourceItemId,omitzero"`
+	TurnID           string                   `json:"turnId"`
+}
+
+var threadMetadataEntrySpec = objectSpec{
+	fields: []objectField{
+		{name: "firstSeenOrdinal", flags: fieldRequired | fieldRejectNull},
+		{name: "record", flags: fieldRequired | fieldRejectNull},
+		{name: "sourceItemId"},
+		{name: "turnId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadMetadataEntry) MarshalJSON() ([]byte, error) {
+	type wire ThreadMetadataEntry
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadMetadataEntry) UnmarshalJSON(data []byte) error {
+	type wire ThreadMetadataEntry
+	return decodeObject(data, &threadMetadataEntrySpec, (*wire)(v))
+}
+
 type ThreadMetadataGitInfoUpdateParams struct {
 	Branch    Optional[string] `json:"branch,omitzero"`
 	OriginURL Optional[string] `json:"originUrl,omitzero"`
@@ -26596,6 +27959,68 @@ func (v ThreadMetadataGitInfoUpdateParams) MarshalJSON() ([]byte, error) {
 func (v *ThreadMetadataGitInfoUpdateParams) UnmarshalJSON(data []byte) error {
 	type wire ThreadMetadataGitInfoUpdateParams
 	return decodeObject(data, &threadMetadataGitInfoUpdateParamsSpec, (*wire)(v))
+}
+
+type ThreadMetadataListParams struct {
+	Cursor   Optional[string] `json:"cursor,omitzero"`
+	Limit    Optional[uint32] `json:"limit,omitzero"`
+	ThreadID string           `json:"threadId"`
+	TurnID   Optional[string] `json:"turnId,omitzero"`
+}
+
+var threadMetadataListParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "cursor"},
+		{name: "limit"},
+		{name: "threadId", flags: fieldRequired | fieldRejectNull},
+		{name: "turnId"},
+	},
+}
+
+func (v ThreadMetadataListParams) MarshalJSON() ([]byte, error) {
+	type wire ThreadMetadataListParams
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadMetadataListParams) UnmarshalJSON(data []byte) error {
+	type wire ThreadMetadataListParams
+	var s objectScan
+	if _, err := s.begin(data, &threadMetadataListParamsSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueLimit, ok := v.Limit.Value(); ok {
+		if valueLimit < 0 {
+			return DecodeError{Field: "limit", Reason: "below minimum 0"}
+		}
+	}
+	return nil
+}
+
+type ThreadMetadataListResponse struct {
+	Data               []ThreadMetadataEntry `json:"data"`
+	NextCursor         Optional[string]      `json:"nextCursor,omitzero"`
+	UnavailableTurnIDs []string              `json:"unavailableTurnIds"`
+}
+
+var threadMetadataListResponseSpec = objectSpec{
+	fields: []objectField{
+		{name: "data", flags: fieldRequired | fieldRejectNull},
+		{name: "nextCursor"},
+		{name: "unavailableTurnIds", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadMetadataListResponse) MarshalJSON() ([]byte, error) {
+	type wire ThreadMetadataListResponse
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadMetadataListResponse) UnmarshalJSON(data []byte) error {
+	type wire ThreadMetadataListResponse
+	return decodeObject(data, &threadMetadataListResponseSpec, (*wire)(v))
 }
 
 type ThreadMetadataUpdateParams struct {
@@ -28375,7 +29800,6 @@ type ThreadRealtimeStartParams struct {
 	ThreadID                            string                                 `json:"threadId"`
 	Transport                           Optional[ThreadRealtimeStartTransport] `json:"transport,omitzero"`
 	Version                             Optional[RealtimeConversationVersion]  `json:"version,omitzero"`
-	Voice                               Optional[RealtimeVoice]                `json:"voice,omitzero"`
 	VoiceSessionID                      Optional[string]                       `json:"voiceSessionId,omitzero"`
 }
 
@@ -28400,7 +29824,6 @@ var threadRealtimeStartParamsSpec = objectSpec{
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
 		{name: "transport"},
 		{name: "version"},
-		{name: "voice"},
 		{name: "voiceSessionId"},
 	},
 }
@@ -28712,6 +30135,7 @@ type ThreadResumeParams struct {
 	Sandbox               Optional[SandboxMode]                        `json:"sandbox,omitzero"`
 	ServiceTier           Optional[string]                             `json:"serviceTier,omitzero"`
 	ThreadID              string                                       `json:"threadId"`
+	UseSearchMcp          Optional[bool]                               `json:"useSearchMcp,omitzero"`
 }
 
 var threadResumeParamsSpec = objectSpec{
@@ -28735,6 +30159,7 @@ var threadResumeParamsSpec = objectSpec{
 		{name: "sandbox"},
 		{name: "serviceTier"},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
+		{name: "useSearchMcp"},
 	},
 }
 
@@ -28778,6 +30203,7 @@ type ThreadResumeResponse struct {
 	InitialTurnsPage        Optional[TurnsPage]                    `json:"initialTurnsPage,omitzero"`
 	InstructionSources      OptionalNonNull[[]LegacyAppPathString] `json:"instructionSources,omitzero"`
 	ItemsBackwardsCursor    Optional[string]                       `json:"itemsBackwardsCursor,omitzero"`
+	ItemsRevision           Optional[string]                       `json:"itemsRevision,omitzero"`
 	Model                   string                                 `json:"model"`
 	ModelProvider           string                                 `json:"modelProvider"`
 	MultiAgentMode          OptionalNonNull[MultiAgentMode]        `json:"multiAgentMode,omitzero"`
@@ -28800,6 +30226,7 @@ var threadResumeResponseSpec = objectSpec{
 		{name: "initialTurnsPage", defaultJSON: "null"},
 		{name: "instructionSources", flags: fieldNonNullOptional, defaultJSON: "[]"},
 		{name: "itemsBackwardsCursor"},
+		{name: "itemsRevision"},
 		{name: "model", flags: fieldRequired | fieldRejectNull},
 		{name: "modelProvider", flags: fieldRequired | fieldRejectNull},
 		{name: "multiAgentMode", flags: fieldNonNullOptional, defaultJSON: "\"explicitRequestOnly\""},
@@ -28938,6 +30365,7 @@ type ThreadSampleParams struct {
 	Model                      Optional[string]            `json:"model,omitzero"`
 	Prompt                     string                      `json:"prompt"`
 	ResponsesapiClientMetadata Optional[map[string]string] `json:"responsesapiClientMetadata,omitzero"`
+	Stream                     OptionalNonNull[bool]       `json:"stream,omitzero"`
 	ThreadID                   string                      `json:"threadId"`
 	ThreadSource               Optional[ThreadSource]      `json:"threadSource,omitzero"`
 	TurnTrigger                Optional[string]            `json:"turnTrigger,omitzero"`
@@ -28953,6 +30381,7 @@ var threadSampleParamsSpec = objectSpec{
 		{name: "model"},
 		{name: "prompt", flags: fieldRequired | fieldRejectNull},
 		{name: "responsesapiClientMetadata"},
+		{name: "stream", flags: fieldNonNullOptional},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
 		{name: "threadSource"},
 		{name: "turnTrigger"},
@@ -28997,6 +30426,28 @@ func (v ThreadSampleResponse) MarshalJSON() ([]byte, error) {
 func (v *ThreadSampleResponse) UnmarshalJSON(data []byte) error {
 	type wire ThreadSampleResponse
 	return decodeObject(data, &threadSampleResponseSpec, (*wire)(v))
+}
+
+type ThreadSampleTextDeltaNotification struct {
+	Delta     string    `json:"delta"`
+	RequestID RequestID `json:"requestId"`
+}
+
+var threadSampleTextDeltaNotificationSpec = objectSpec{
+	fields: []objectField{
+		{name: "delta", flags: fieldRequired | fieldRejectNull},
+		{name: "requestId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadSampleTextDeltaNotification) MarshalJSON() ([]byte, error) {
+	type wire ThreadSampleTextDeltaNotification
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadSampleTextDeltaNotification) UnmarshalJSON(data []byte) error {
+	type wire ThreadSampleTextDeltaNotification
+	return decodeObject(data, &threadSampleTextDeltaNotificationSpec, (*wire)(v))
 }
 
 type ThreadSearchCancelParams struct {
@@ -29837,33 +31288,35 @@ const (
 )
 
 type ThreadStartParams struct {
-	AllowProviderModelFallback OptionalNonNull[bool]                `json:"allowProviderModelFallback,omitzero"`
-	ApprovalPolicy             Optional[AskForApproval]             `json:"approvalPolicy,omitzero"`
-	ApprovalsReviewer          Optional[ApprovalsReviewer]          `json:"approvalsReviewer,omitzero"`
-	BaseInstructions           Optional[string]                     `json:"baseInstructions,omitzero"`
-	Config                     Optional[map[string]json.RawMessage] `json:"config,omitzero"`
-	Cwd                        Optional[string]                     `json:"cwd,omitzero"`
-	DaybreakEnabled            Optional[bool]                       `json:"daybreakEnabled,omitzero"`
-	DeveloperInstructions      Optional[string]                     `json:"developerInstructions,omitzero"`
-	DynamicTools               Optional[[]DynamicToolSpec]          `json:"dynamicTools,omitzero"`
-	Environments               Optional[[]TurnEnvironmentParams]    `json:"environments,omitzero"`
-	Ephemeral                  Optional[bool]                       `json:"ephemeral,omitzero"`
-	ExperimentalRawEvents      OptionalNonNull[bool]                `json:"experimentalRawEvents,omitzero"`
-	HistoryMode                Optional[ThreadHistoryMode]          `json:"historyMode,omitzero"`
-	MockExperimentalField      Optional[string]                     `json:"mockExperimentalField,omitzero"`
-	Model                      Optional[string]                     `json:"model,omitzero"`
-	ModelProvider              Optional[string]                     `json:"modelProvider,omitzero"`
-	MultiAgentMode             Optional[MultiAgentMode]             `json:"multiAgentMode,omitzero"`
-	Permissions                Optional[string]                     `json:"permissions,omitzero"`
-	Personality                Optional[Personality]                `json:"personality,omitzero"`
-	ProjectID                  Optional[string]                     `json:"projectId,omitzero"`
-	RuntimeWorkspaceRoots      Optional[[]AbsolutePathBuf]          `json:"runtimeWorkspaceRoots,omitzero"`
-	Sandbox                    Optional[SandboxMode]                `json:"sandbox,omitzero"`
-	SelectedCapabilityRoots    Optional[[]SelectedCapabilityRoot]   `json:"selectedCapabilityRoots,omitzero"`
-	ServiceName                Optional[string]                     `json:"serviceName,omitzero"`
-	ServiceTier                Optional[string]                     `json:"serviceTier,omitzero"`
-	SessionStartSource         Optional[ThreadStartSource]          `json:"sessionStartSource,omitzero"`
-	ThreadSource               Optional[ThreadSource]               `json:"threadSource,omitzero"`
+	AllowProviderModelFallback         OptionalNonNull[bool]                `json:"allowProviderModelFallback,omitzero"`
+	ApprovalPolicy                     Optional[AskForApproval]             `json:"approvalPolicy,omitzero"`
+	ApprovalsReviewer                  Optional[ApprovalsReviewer]          `json:"approvalsReviewer,omitzero"`
+	BaseInstructions                   Optional[string]                     `json:"baseInstructions,omitzero"`
+	Config                             Optional[map[string]json.RawMessage] `json:"config,omitzero"`
+	Cwd                                Optional[string]                     `json:"cwd,omitzero"`
+	DaybreakEnabled                    Optional[bool]                       `json:"daybreakEnabled,omitzero"`
+	DaybreakProgramPropagationEnrolled Optional[bool]                       `json:"daybreakProgramPropagationEnrolled,omitzero"`
+	DeveloperInstructions              Optional[string]                     `json:"developerInstructions,omitzero"`
+	DynamicTools                       Optional[[]DynamicToolSpec]          `json:"dynamicTools,omitzero"`
+	Environments                       Optional[[]TurnEnvironmentParams]    `json:"environments,omitzero"`
+	Ephemeral                          Optional[bool]                       `json:"ephemeral,omitzero"`
+	ExperimentalRawEvents              OptionalNonNull[bool]                `json:"experimentalRawEvents,omitzero"`
+	HistoryMode                        Optional[ThreadHistoryMode]          `json:"historyMode,omitzero"`
+	MockExperimentalField              Optional[string]                     `json:"mockExperimentalField,omitzero"`
+	Model                              Optional[string]                     `json:"model,omitzero"`
+	ModelProvider                      Optional[string]                     `json:"modelProvider,omitzero"`
+	MultiAgentMode                     Optional[MultiAgentMode]             `json:"multiAgentMode,omitzero"`
+	Permissions                        Optional[string]                     `json:"permissions,omitzero"`
+	Personality                        Optional[Personality]                `json:"personality,omitzero"`
+	ProjectID                          Optional[string]                     `json:"projectId,omitzero"`
+	RuntimeWorkspaceRoots              Optional[[]AbsolutePathBuf]          `json:"runtimeWorkspaceRoots,omitzero"`
+	Sandbox                            Optional[SandboxMode]                `json:"sandbox,omitzero"`
+	SelectedCapabilityRoots            Optional[[]SelectedCapabilityRoot]   `json:"selectedCapabilityRoots,omitzero"`
+	ServiceName                        Optional[string]                     `json:"serviceName,omitzero"`
+	ServiceTier                        Optional[string]                     `json:"serviceTier,omitzero"`
+	SessionStartSource                 Optional[ThreadStartSource]          `json:"sessionStartSource,omitzero"`
+	ThreadSource                       Optional[ThreadSource]               `json:"threadSource,omitzero"`
+	UseSearchMcp                       Optional[bool]                       `json:"useSearchMcp,omitzero"`
 }
 
 var threadStartParamsSpec = objectSpec{
@@ -29875,6 +31328,7 @@ var threadStartParamsSpec = objectSpec{
 		{name: "config"},
 		{name: "cwd"},
 		{name: "daybreakEnabled"},
+		{name: "daybreakProgramPropagationEnrolled"},
 		{name: "developerInstructions"},
 		{name: "dynamicTools", flags: fieldCustom, defaultJSON: "null"},
 		{name: "environments"},
@@ -29895,6 +31349,7 @@ var threadStartParamsSpec = objectSpec{
 		{name: "serviceTier"},
 		{name: "sessionStartSource"},
 		{name: "threadSource"},
+		{name: "useSearchMcp"},
 	},
 }
 
@@ -30375,8 +31830,865 @@ func (v *ThreadTokenUsageUpdatedNotification) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &threadTokenUsageUpdatedNotificationSpec, (*wire)(v))
 }
 
+type ThreadTurnAgentActivity struct {
+	AgentPath                 OptionalNonNull[string]               `json:"agentPath,omitzero"`
+	AgentThreadID             OptionalNonNull[string]               `json:"agentThreadId,omitzero"`
+	AssignmentPreview         Optional[string]                      `json:"assignmentPreview,omitzero"`
+	AssignmentPreviewDeferred OptionalNonNull[bool]                 `json:"assignmentPreviewDeferred,omitzero"`
+	Kind                      OptionalNonNull[SubAgentActivityKind] `json:"kind,omitzero"`
+	Model                     Optional[string]                      `json:"model,omitzero"`
+	ReceiverIndex             Optional[uint32]                      `json:"receiverIndex,omitzero"`
+	SenderThreadID            OptionalNonNull[string]               `json:"senderThreadId,omitzero"`
+	Status                    Optional[CollabAgentToolCallStatus]   `json:"status,omitzero"`
+	ThreadID                  OptionalNonNull[string]               `json:"threadId,omitzero"`
+	Tool                      OptionalNonNull[CollabAgentTool]      `json:"tool,omitzero"`
+	TypeValue                 string                                `json:"type"`
+	RawJSON                   json.RawMessage                       `json:"-"`
+}
+
+var threadTurnAgentActivitySpec = objectSpec{
+	fields: []objectField{
+		{name: "agentPath", flags: fieldNonNullOptional},
+		{name: "agentThreadId", flags: fieldNonNullOptional},
+		{name: "assignmentPreview"},
+		{name: "assignmentPreviewDeferred", flags: fieldNonNullOptional},
+		{name: "kind", flags: fieldNonNullOptional},
+		{name: "model"},
+		{name: "receiverIndex"},
+		{name: "senderThreadId", flags: fieldNonNullOptional},
+		{name: "status"},
+		{name: "threadId", flags: fieldNonNullOptional},
+		{name: "tool", flags: fieldNonNullOptional},
+		{name: "type", flags: fieldRequired | fieldRejectNull},
+	},
+	tag:  11,
+	tags: []string{"lifecycle", "collaboration", "participant"},
+}
+
+func (v ThreadTurnAgentActivity) MarshalJSON() ([]byte, error) {
+	switch v.TypeValue {
+	case "lifecycle":
+		if !v.AgentPath.IsSet() {
+			return nil, DecodeError{Field: "agentPath", Reason: "missing required field for type lifecycle"}
+		}
+		if !v.AgentThreadID.IsSet() {
+			return nil, DecodeError{Field: "agentThreadId", Reason: "missing required field for type lifecycle"}
+		}
+		if !v.Kind.IsSet() {
+			return nil, DecodeError{Field: "kind", Reason: "missing required field for type lifecycle"}
+		}
+	case "collaboration":
+		if !v.SenderThreadID.IsSet() {
+			return nil, DecodeError{Field: "senderThreadId", Reason: "missing required field for type collaboration"}
+		}
+		if !v.Status.IsSet() {
+			return nil, DecodeError{Field: "status", Reason: "missing required field for type collaboration"}
+		}
+		if v.Status.IsNull() {
+			return nil, DecodeError{Field: "status", Reason: "cannot be null"}
+		}
+		if !v.Tool.IsSet() {
+			return nil, DecodeError{Field: "tool", Reason: "missing required field for type collaboration"}
+		}
+	case "participant":
+		if !v.ThreadID.IsSet() {
+			return nil, DecodeError{Field: "threadId", Reason: "missing required field for type participant"}
+		}
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "type", Reason: fmt.Sprintf("unsupported discriminator value %q", v.TypeValue)}
+	}
+	type wire ThreadTurnAgentActivity
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnAgentActivity) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnAgentActivity
+	var s objectScan
+	known, err := s.begin(data, &threadTurnAgentActivitySpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.TypeValue = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueReceiverIndex, ok := v.ReceiverIndex.Value(); ok {
+		if valueReceiverIndex < 0 {
+			return DecodeError{Field: "receiverIndex", Reason: "below minimum 0"}
+		}
+	}
+	v.RawJSON = nil
+	switch v.TypeValue {
+	case "lifecycle":
+		if !s.has("agentPath") {
+			return DecodeError{Field: "agentPath", Reason: "missing required field for type lifecycle"}
+		}
+		if s.isNull("agentPath") {
+			return DecodeError{Field: "agentPath", Reason: "cannot be null"}
+		}
+		if !s.has("agentThreadId") {
+			return DecodeError{Field: "agentThreadId", Reason: "missing required field for type lifecycle"}
+		}
+		if s.isNull("agentThreadId") {
+			return DecodeError{Field: "agentThreadId", Reason: "cannot be null"}
+		}
+		if !s.has("kind") {
+			return DecodeError{Field: "kind", Reason: "missing required field for type lifecycle"}
+		}
+		if s.isNull("kind") {
+			return DecodeError{Field: "kind", Reason: "cannot be null"}
+		}
+	case "collaboration":
+		if !s.has("senderThreadId") {
+			return DecodeError{Field: "senderThreadId", Reason: "missing required field for type collaboration"}
+		}
+		if s.isNull("senderThreadId") {
+			return DecodeError{Field: "senderThreadId", Reason: "cannot be null"}
+		}
+		if !s.has("status") {
+			return DecodeError{Field: "status", Reason: "missing required field for type collaboration"}
+		}
+		if s.isNull("status") {
+			return DecodeError{Field: "status", Reason: "cannot be null"}
+		}
+		if !s.has("tool") {
+			return DecodeError{Field: "tool", Reason: "missing required field for type collaboration"}
+		}
+		if s.isNull("tool") {
+			return DecodeError{Field: "tool", Reason: "cannot be null"}
+		}
+	case "participant":
+		if !s.has("threadId") {
+			return DecodeError{Field: "threadId", Reason: "missing required field for type participant"}
+		}
+		if s.isNull("threadId") {
+			return DecodeError{Field: "threadId", Reason: "cannot be null"}
+		}
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
+type ThreadTurnMetadataExternalResource struct {
+	Activities []ThreadTurnMetadataResourceActivity `json:"activities"`
+	ID         string                               `json:"id"`
+	MimeType   Optional[string]                     `json:"mimeType,omitzero"`
+	Title      Optional[string]                     `json:"title,omitzero"`
+	URL        string                               `json:"url"`
+}
+
+var threadTurnMetadataExternalResourceSpec = objectSpec{
+	fields: []objectField{
+		{name: "activities", flags: fieldRequired | fieldRejectNull},
+		{name: "id", flags: fieldRequired | fieldRejectNull},
+		{name: "mimeType"},
+		{name: "title"},
+		{name: "url", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadTurnMetadataExternalResource) MarshalJSON() ([]byte, error) {
+	type wire ThreadTurnMetadataExternalResource
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnMetadataExternalResource) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnMetadataExternalResource
+	return decodeObject(data, &threadTurnMetadataExternalResourceSpec, (*wire)(v))
+}
+
+type ThreadTurnMetadataFileEdit struct {
+	Added     Optional[uint32]              `json:"added,omitzero"`
+	Path      LegacyAppPathString           `json:"path"`
+	Removed   Optional[uint32]              `json:"removed,omitzero"`
+	RenamedTo Optional[LegacyAppPathString] `json:"renamedTo,omitzero"`
+}
+
+var threadTurnMetadataFileEditSpec = objectSpec{
+	fields: []objectField{
+		{name: "added"},
+		{name: "path", flags: fieldRequired | fieldRejectNull},
+		{name: "removed"},
+		{name: "renamedTo"},
+	},
+}
+
+func (v ThreadTurnMetadataFileEdit) MarshalJSON() ([]byte, error) {
+	type wire ThreadTurnMetadataFileEdit
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnMetadataFileEdit) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnMetadataFileEdit
+	var s objectScan
+	if _, err := s.begin(data, &threadTurnMetadataFileEditSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueAdded, ok := v.Added.Value(); ok {
+		if valueAdded < 0 {
+			return DecodeError{Field: "added", Reason: "below minimum 0"}
+		}
+	}
+	if valueRemoved, ok := v.Removed.Value(); ok {
+		if valueRemoved < 0 {
+			return DecodeError{Field: "removed", Reason: "below minimum 0"}
+		}
+	}
+	return nil
+}
+
+type ThreadTurnMetadataPage struct {
+	Data       []ThreadMetadataEntry `json:"data"`
+	NextCursor Optional[string]      `json:"nextCursor,omitzero"`
+}
+
+var threadTurnMetadataPageSpec = objectSpec{
+	fields: []objectField{
+		{name: "data", flags: fieldRequired | fieldRejectNull},
+		{name: "nextCursor"},
+	},
+}
+
+func (v ThreadTurnMetadataPage) MarshalJSON() ([]byte, error) {
+	type wire ThreadTurnMetadataPage
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnMetadataPage) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnMetadataPage
+	return decodeObject(data, &threadTurnMetadataPageSpec, (*wire)(v))
+}
+
+type ThreadTurnMetadataRecord struct {
+	Activity                      OptionalNonNull[ThreadTurnAgentActivity]              `json:"activity,omitzero"`
+	AppContext                    Optional[McpToolCallAppContext]                       `json:"appContext,omitzero"`
+	Card                          Optional[ThreadTurnToolCard]                          `json:"card,omitzero"`
+	ClientID                      Optional[string]                                      `json:"clientId,omitzero"`
+	ContentIndex                  OptionalNonNull[uint32]                               `json:"contentIndex,omitzero"`
+	Cwd                           Optional[LegacyAppPathString]                         `json:"cwd,omitzero"`
+	Failure                       Optional[ImageGenerationFailure]                      `json:"failure,omitzero"`
+	FileID                        Optional[string]                                      `json:"fileId,omitzero"`
+	Files                         OptionalNonNull[[]ThreadTurnMetadataFileEdit]         `json:"files,omitzero"`
+	HasExplicitResourceActivities OptionalNonNull[bool]                                 `json:"hasExplicitResourceActivities,omitzero"`
+	HasPanoramaPrompt             Optional[bool]                                        `json:"hasPanoramaPrompt,omitzero"`
+	Input                         OptionalNonNull[UserInput]                            `json:"input,omitzero"`
+	Links                         OptionalNonNull[[]ThreadTurnSearchLink]               `json:"links,omitzero"`
+	Path                          OptionalNonNull[LegacyAppPathString]                  `json:"path,omitzero"`
+	PluginID                      Optional[string]                                      `json:"pluginId,omitzero"`
+	Providers                     Optional[[]ThreadTurnProviderCredit]                  `json:"providers,omitzero"`
+	Queries                       OptionalNonNull[[]string]                             `json:"queries,omitzero"`
+	Query                         Optional[string]                                      `json:"query,omitzero"`
+	RequiresFullItem              OptionalNonNull[bool]                                 `json:"requiresFullItem,omitzero"`
+	ResourceUri                   Optional[string]                                      `json:"resourceUri,omitzero"`
+	Resources                     OptionalNonNull[[]ThreadTurnMetadataExternalResource] `json:"resources,omitzero"`
+	SavedPath                     Optional[LegacyAppPathString]                         `json:"savedPath,omitzero"`
+	Server                        OptionalNonNull[string]                               `json:"server,omitzero"`
+	Status                        OptionalNonNull[string]                               `json:"status,omitzero"`
+	Tool                          OptionalNonNull[string]                               `json:"tool,omitzero"`
+	TransparentBackground         Optional[bool]                                        `json:"transparentBackground,omitzero"`
+	TypeValue                     string                                                `json:"type"`
+	ViewedURL                     Optional[string]                                      `json:"viewedUrl,omitzero"`
+	RawJSON                       json.RawMessage                                       `json:"-"`
+}
+
+var threadTurnMetadataRecordSpec = objectSpec{
+	fields: []objectField{
+		{name: "activity", flags: fieldNonNullOptional},
+		{name: "appContext"},
+		{name: "card"},
+		{name: "clientId"},
+		{name: "contentIndex", flags: fieldNonNullOptional},
+		{name: "cwd"},
+		{name: "failure"},
+		{name: "fileId"},
+		{name: "files", flags: fieldNonNullOptional},
+		{name: "hasExplicitResourceActivities", flags: fieldNonNullOptional},
+		{name: "hasPanoramaPrompt"},
+		{name: "input", flags: fieldNonNullOptional},
+		{name: "links", flags: fieldNonNullOptional},
+		{name: "path", flags: fieldNonNullOptional},
+		{name: "pluginId"},
+		{name: "providers"},
+		{name: "queries", flags: fieldNonNullOptional},
+		{name: "query"},
+		{name: "requiresFullItem", flags: fieldNonNullOptional},
+		{name: "resourceUri"},
+		{name: "resources", flags: fieldNonNullOptional},
+		{name: "savedPath"},
+		{name: "server", flags: fieldNonNullOptional},
+		{name: "status", flags: fieldNonNullOptional},
+		{name: "tool", flags: fieldNonNullOptional},
+		{name: "transparentBackground"},
+		{name: "type", flags: fieldRequired | fieldRejectNull},
+		{name: "viewedUrl"},
+	},
+	tag:  26,
+	tags: []string{"fileEdits", "toolCard", "mcpToolCall", "agent", "command", "reasoning", "commentary", "steer", "steerInlineImage", "attachment", "generatedImage", "webSearch"},
+}
+
+func (v ThreadTurnMetadataRecord) MarshalJSON() ([]byte, error) {
+	switch v.TypeValue {
+	case "fileEdits":
+		if !v.Files.IsSet() {
+			return nil, DecodeError{Field: "files", Reason: "missing required field for type fileEdits"}
+		}
+	case "toolCard":
+		if !v.Card.IsSet() {
+			return nil, DecodeError{Field: "card", Reason: "missing required field for type toolCard"}
+		}
+		if v.Card.IsNull() {
+			return nil, DecodeError{Field: "card", Reason: "cannot be null"}
+		}
+	case "mcpToolCall":
+		if !v.HasExplicitResourceActivities.IsSet() {
+			return nil, DecodeError{Field: "hasExplicitResourceActivities", Reason: "missing required field for type mcpToolCall"}
+		}
+		if !v.Resources.IsSet() {
+			return nil, DecodeError{Field: "resources", Reason: "missing required field for type mcpToolCall"}
+		}
+		if !v.Server.IsSet() {
+			return nil, DecodeError{Field: "server", Reason: "missing required field for type mcpToolCall"}
+		}
+		if !v.Tool.IsSet() {
+			return nil, DecodeError{Field: "tool", Reason: "missing required field for type mcpToolCall"}
+		}
+	case "agent":
+		if !v.Activity.IsSet() {
+			return nil, DecodeError{Field: "activity", Reason: "missing required field for type agent"}
+		}
+	case "command":
+	case "reasoning":
+	case "commentary":
+	case "steer":
+		if !v.ContentIndex.IsSet() {
+			return nil, DecodeError{Field: "contentIndex", Reason: "missing required field for type steer"}
+		}
+		if !v.Input.IsSet() {
+			return nil, DecodeError{Field: "input", Reason: "missing required field for type steer"}
+		}
+	case "steerInlineImage":
+		if !v.ContentIndex.IsSet() {
+			return nil, DecodeError{Field: "contentIndex", Reason: "missing required field for type steerInlineImage"}
+		}
+	case "attachment":
+		if !v.Path.IsSet() {
+			return nil, DecodeError{Field: "path", Reason: "missing required field for type attachment"}
+		}
+	case "generatedImage":
+		if !v.Status.IsSet() {
+			return nil, DecodeError{Field: "status", Reason: "missing required field for type generatedImage"}
+		}
+	case "webSearch":
+		if !v.Links.IsSet() {
+			return nil, DecodeError{Field: "links", Reason: "missing required field for type webSearch"}
+		}
+		if !v.Queries.IsSet() {
+			return nil, DecodeError{Field: "queries", Reason: "missing required field for type webSearch"}
+		}
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "type", Reason: fmt.Sprintf("unsupported discriminator value %q", v.TypeValue)}
+	}
+	type wire ThreadTurnMetadataRecord
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnMetadataRecord) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnMetadataRecord
+	var s objectScan
+	known, err := s.begin(data, &threadTurnMetadataRecordSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.TypeValue = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueContentIndex, ok := v.ContentIndex.Value(); ok {
+		if valueContentIndex < 0 {
+			return DecodeError{Field: "contentIndex", Reason: "below minimum 0"}
+		}
+	}
+	v.RawJSON = nil
+	switch v.TypeValue {
+	case "fileEdits":
+		if !s.has("files") {
+			return DecodeError{Field: "files", Reason: "missing required field for type fileEdits"}
+		}
+		if s.isNull("files") {
+			return DecodeError{Field: "files", Reason: "cannot be null"}
+		}
+	case "toolCard":
+		if !s.has("card") {
+			return DecodeError{Field: "card", Reason: "missing required field for type toolCard"}
+		}
+		if s.isNull("card") {
+			return DecodeError{Field: "card", Reason: "cannot be null"}
+		}
+	case "mcpToolCall":
+		if !s.has("hasExplicitResourceActivities") {
+			return DecodeError{Field: "hasExplicitResourceActivities", Reason: "missing required field for type mcpToolCall"}
+		}
+		if s.isNull("hasExplicitResourceActivities") {
+			return DecodeError{Field: "hasExplicitResourceActivities", Reason: "cannot be null"}
+		}
+		if !s.has("resources") {
+			return DecodeError{Field: "resources", Reason: "missing required field for type mcpToolCall"}
+		}
+		if s.isNull("resources") {
+			return DecodeError{Field: "resources", Reason: "cannot be null"}
+		}
+		if !s.has("server") {
+			return DecodeError{Field: "server", Reason: "missing required field for type mcpToolCall"}
+		}
+		if s.isNull("server") {
+			return DecodeError{Field: "server", Reason: "cannot be null"}
+		}
+		if !s.has("tool") {
+			return DecodeError{Field: "tool", Reason: "missing required field for type mcpToolCall"}
+		}
+		if s.isNull("tool") {
+			return DecodeError{Field: "tool", Reason: "cannot be null"}
+		}
+	case "agent":
+		if !s.has("activity") {
+			return DecodeError{Field: "activity", Reason: "missing required field for type agent"}
+		}
+		if s.isNull("activity") {
+			return DecodeError{Field: "activity", Reason: "cannot be null"}
+		}
+	case "command":
+	case "reasoning":
+	case "commentary":
+	case "steer":
+		if !s.has("contentIndex") {
+			return DecodeError{Field: "contentIndex", Reason: "missing required field for type steer"}
+		}
+		if s.isNull("contentIndex") {
+			return DecodeError{Field: "contentIndex", Reason: "cannot be null"}
+		}
+		if !s.has("input") {
+			return DecodeError{Field: "input", Reason: "missing required field for type steer"}
+		}
+		if s.isNull("input") {
+			return DecodeError{Field: "input", Reason: "cannot be null"}
+		}
+	case "steerInlineImage":
+		if !s.has("contentIndex") {
+			return DecodeError{Field: "contentIndex", Reason: "missing required field for type steerInlineImage"}
+		}
+		if s.isNull("contentIndex") {
+			return DecodeError{Field: "contentIndex", Reason: "cannot be null"}
+		}
+	case "attachment":
+		if !s.has("path") {
+			return DecodeError{Field: "path", Reason: "missing required field for type attachment"}
+		}
+		if s.isNull("path") {
+			return DecodeError{Field: "path", Reason: "cannot be null"}
+		}
+	case "generatedImage":
+		if !s.has("status") {
+			return DecodeError{Field: "status", Reason: "missing required field for type generatedImage"}
+		}
+		if s.isNull("status") {
+			return DecodeError{Field: "status", Reason: "cannot be null"}
+		}
+	case "webSearch":
+		if !s.has("links") {
+			return DecodeError{Field: "links", Reason: "missing required field for type webSearch"}
+		}
+		if s.isNull("links") {
+			return DecodeError{Field: "links", Reason: "cannot be null"}
+		}
+		if !s.has("queries") {
+			return DecodeError{Field: "queries", Reason: "missing required field for type webSearch"}
+		}
+		if s.isNull("queries") {
+			return DecodeError{Field: "queries", Reason: "cannot be null"}
+		}
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
+type ThreadTurnMetadataResourceActivity string
+
+const (
+	ThreadTurnMetadataResourceActivityRead    ThreadTurnMetadataResourceActivity = "read"
+	ThreadTurnMetadataResourceActivityCreated ThreadTurnMetadataResourceActivity = "created"
+	ThreadTurnMetadataResourceActivityUpdated ThreadTurnMetadataResourceActivity = "updated"
+)
+
+type ThreadTurnProviderCredit struct {
+	AccessMode   Optional[string]                   `json:"accessMode,omitzero"`
+	DelayMinutes Optional[uint32]                   `json:"delayMinutes,omitzero"`
+	Icons        Optional[[]ThreadTurnProviderIcon] `json:"icons,omitzero"`
+	ID           string                             `json:"id"`
+	Title        string                             `json:"title"`
+}
+
+var threadTurnProviderCreditSpec = objectSpec{
+	fields: []objectField{
+		{name: "accessMode"},
+		{name: "delayMinutes"},
+		{name: "icons"},
+		{name: "id", flags: fieldRequired | fieldRejectNull},
+		{name: "title", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadTurnProviderCredit) MarshalJSON() ([]byte, error) {
+	type wire ThreadTurnProviderCredit
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnProviderCredit) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnProviderCredit
+	var s objectScan
+	if _, err := s.begin(data, &threadTurnProviderCreditSpec); err != nil {
+		return err
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	if valueDelayMinutes, ok := v.DelayMinutes.Value(); ok {
+		if valueDelayMinutes < 0 {
+			return DecodeError{Field: "delayMinutes", Reason: "below minimum 0"}
+		}
+	}
+	return nil
+}
+
+type ThreadTurnProviderIcon struct {
+	Src   string           `json:"src"`
+	Theme Optional[string] `json:"theme,omitzero"`
+}
+
+var threadTurnProviderIconSpec = objectSpec{
+	fields: []objectField{
+		{name: "src", flags: fieldRequired | fieldRejectNull},
+		{name: "theme"},
+	},
+}
+
+func (v ThreadTurnProviderIcon) MarshalJSON() ([]byte, error) {
+	type wire ThreadTurnProviderIcon
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnProviderIcon) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnProviderIcon
+	return decodeObject(data, &threadTurnProviderIconSpec, (*wire)(v))
+}
+
+type ThreadTurnSearchLink struct {
+	Title Optional[string] `json:"title,omitzero"`
+	URL   string           `json:"url"`
+}
+
+var threadTurnSearchLinkSpec = objectSpec{
+	fields: []objectField{
+		{name: "title"},
+		{name: "url", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v ThreadTurnSearchLink) MarshalJSON() ([]byte, error) {
+	type wire ThreadTurnSearchLink
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnSearchLink) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnSearchLink
+	return decodeObject(data, &threadTurnSearchLinkSpec, (*wire)(v))
+}
+
+type ThreadTurnToolCard struct {
+	Access            OptionalNonNull[string]                             `json:"access,omitzero"`
+	Activity          OptionalNonNull[ThreadTurnMetadataResourceActivity] `json:"activity,omitzero"`
+	Automation        OptionalNonNull[SiteAutomation]                     `json:"automation,omitzero"`
+	AutomationID      OptionalNonNull[string]                             `json:"automationId,omitzero"`
+	ClientThreadID    Optional[string]                                    `json:"clientThreadId,omitzero"`
+	ComputerUseChrome OptionalNonNull[bool]                               `json:"computerUseChrome,omitzero"`
+	HostID            Optional[string]                                    `json:"hostId,omitzero"`
+	Kind              OptionalNonNull[string]                             `json:"kind,omitzero"`
+	MimeType          Optional[string]                                    `json:"mimeType,omitzero"`
+	Name              OptionalNonNull[string]                             `json:"name,omitzero"`
+	NetworkDomains    Optional[[]string]                                  `json:"networkDomains,omitzero"`
+	NetworkEnabled    OptionalNonNull[bool]                               `json:"networkEnabled,omitzero"`
+	PageID            OptionalNonNull[string]                             `json:"pageId,omitzero"`
+	PageURL           Optional[string]                                    `json:"pageUrl,omitzero"`
+	ProjectID         Optional[string]                                    `json:"projectId,omitzero"`
+	Receipt           OptionalNonNull[SiteReceipt]                        `json:"receipt,omitzero"`
+	Repositories      OptionalNonNull[[]string]                           `json:"repositories,omitzero"`
+	SecretNames       OptionalNonNull[[]string]                           `json:"secretNames,omitzero"`
+	Snapshot          Optional[AutomationSnapshot]                        `json:"snapshot,omitzero"`
+	Status            OptionalNonNull[AutomationDeleteStatus]             `json:"status,omitzero"`
+	Success           OptionalNonNull[bool]                               `json:"success,omitzero"`
+	Surface           Optional[ToolSurface]                               `json:"surface,omitzero"`
+	Target            Optional[string]                                    `json:"target,omitzero"`
+	ThreadID          Optional[string]                                    `json:"threadId,omitzero"`
+	Title             Optional[string]                                    `json:"title,omitzero"`
+	TypeValue         string                                              `json:"type"`
+	URLs              OptionalNonNull[[]string]                           `json:"urls,omitzero"`
+	RawJSON           json.RawMessage                                     `json:"-"`
+}
+
+var threadTurnToolCardSpec = objectSpec{
+	fields: []objectField{
+		{name: "access", flags: fieldNonNullOptional},
+		{name: "activity", flags: fieldNonNullOptional},
+		{name: "automation", flags: fieldNonNullOptional},
+		{name: "automationId", flags: fieldNonNullOptional},
+		{name: "clientThreadId"},
+		{name: "computerUseChrome", flags: fieldNonNullOptional},
+		{name: "hostId"},
+		{name: "kind", flags: fieldNonNullOptional},
+		{name: "mimeType"},
+		{name: "name", flags: fieldNonNullOptional},
+		{name: "networkDomains"},
+		{name: "networkEnabled", flags: fieldNonNullOptional},
+		{name: "pageId", flags: fieldNonNullOptional},
+		{name: "pageUrl"},
+		{name: "projectId"},
+		{name: "receipt", flags: fieldNonNullOptional},
+		{name: "repositories", flags: fieldNonNullOptional},
+		{name: "secretNames", flags: fieldNonNullOptional},
+		{name: "snapshot"},
+		{name: "status", flags: fieldNonNullOptional},
+		{name: "success", flags: fieldNonNullOptional},
+		{name: "surface"},
+		{name: "target"},
+		{name: "threadId"},
+		{name: "title"},
+		{name: "type", flags: fieldRequired | fieldRejectNull},
+		{name: "urls", flags: fieldNonNullOptional},
+	},
+	tag:  25,
+	tags: []string{"page", "drive", "siteSchedule", "site", "browserTool", "environmentReview", "createdTask", "automationView", "automationDelete", "environmentSetup"},
+}
+
+func (v ThreadTurnToolCard) MarshalJSON() ([]byte, error) {
+	switch v.TypeValue {
+	case "page":
+		if !v.Activity.IsSet() {
+			return nil, DecodeError{Field: "activity", Reason: "missing required field for type page"}
+		}
+		if !v.PageID.IsSet() {
+			return nil, DecodeError{Field: "pageId", Reason: "missing required field for type page"}
+		}
+	case "drive":
+		if !v.URLs.IsSet() {
+			return nil, DecodeError{Field: "urls", Reason: "missing required field for type drive"}
+		}
+	case "siteSchedule":
+		if !v.Automation.IsSet() {
+			return nil, DecodeError{Field: "automation", Reason: "missing required field for type siteSchedule"}
+		}
+	case "site":
+		if !v.Receipt.IsSet() {
+			return nil, DecodeError{Field: "receipt", Reason: "missing required field for type site"}
+		}
+	case "browserTool":
+		if !v.ComputerUseChrome.IsSet() {
+			return nil, DecodeError{Field: "computerUseChrome", Reason: "missing required field for type browserTool"}
+		}
+	case "environmentReview":
+	case "createdTask":
+		if !v.Kind.IsSet() {
+			return nil, DecodeError{Field: "kind", Reason: "missing required field for type createdTask"}
+		}
+	case "automationView":
+		if !v.AutomationID.IsSet() {
+			return nil, DecodeError{Field: "automationId", Reason: "missing required field for type automationView"}
+		}
+	case "automationDelete":
+		if !v.AutomationID.IsSet() {
+			return nil, DecodeError{Field: "automationId", Reason: "missing required field for type automationDelete"}
+		}
+		if !v.Status.IsSet() {
+			return nil, DecodeError{Field: "status", Reason: "missing required field for type automationDelete"}
+		}
+	case "environmentSetup":
+		if !v.Access.IsSet() {
+			return nil, DecodeError{Field: "access", Reason: "missing required field for type environmentSetup"}
+		}
+		if !v.Name.IsSet() {
+			return nil, DecodeError{Field: "name", Reason: "missing required field for type environmentSetup"}
+		}
+		if !v.NetworkEnabled.IsSet() {
+			return nil, DecodeError{Field: "networkEnabled", Reason: "missing required field for type environmentSetup"}
+		}
+		if !v.Repositories.IsSet() {
+			return nil, DecodeError{Field: "repositories", Reason: "missing required field for type environmentSetup"}
+		}
+		if !v.SecretNames.IsSet() {
+			return nil, DecodeError{Field: "secretNames", Reason: "missing required field for type environmentSetup"}
+		}
+		if !v.Success.IsSet() {
+			return nil, DecodeError{Field: "success", Reason: "missing required field for type environmentSetup"}
+		}
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "type", Reason: fmt.Sprintf("unsupported discriminator value %q", v.TypeValue)}
+	}
+	type wire ThreadTurnToolCard
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadTurnToolCard) UnmarshalJSON(data []byte) error {
+	type wire ThreadTurnToolCard
+	var s objectScan
+	known, err := s.begin(data, &threadTurnToolCardSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.TypeValue = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	v.RawJSON = nil
+	switch v.TypeValue {
+	case "page":
+		if !s.has("activity") {
+			return DecodeError{Field: "activity", Reason: "missing required field for type page"}
+		}
+		if s.isNull("activity") {
+			return DecodeError{Field: "activity", Reason: "cannot be null"}
+		}
+		if !s.has("pageId") {
+			return DecodeError{Field: "pageId", Reason: "missing required field for type page"}
+		}
+		if s.isNull("pageId") {
+			return DecodeError{Field: "pageId", Reason: "cannot be null"}
+		}
+	case "drive":
+		if !s.has("urls") {
+			return DecodeError{Field: "urls", Reason: "missing required field for type drive"}
+		}
+		if s.isNull("urls") {
+			return DecodeError{Field: "urls", Reason: "cannot be null"}
+		}
+	case "siteSchedule":
+		if !s.has("automation") {
+			return DecodeError{Field: "automation", Reason: "missing required field for type siteSchedule"}
+		}
+		if s.isNull("automation") {
+			return DecodeError{Field: "automation", Reason: "cannot be null"}
+		}
+	case "site":
+		if !s.has("receipt") {
+			return DecodeError{Field: "receipt", Reason: "missing required field for type site"}
+		}
+		if s.isNull("receipt") {
+			return DecodeError{Field: "receipt", Reason: "cannot be null"}
+		}
+	case "browserTool":
+		if !s.has("computerUseChrome") {
+			return DecodeError{Field: "computerUseChrome", Reason: "missing required field for type browserTool"}
+		}
+		if s.isNull("computerUseChrome") {
+			return DecodeError{Field: "computerUseChrome", Reason: "cannot be null"}
+		}
+	case "environmentReview":
+	case "createdTask":
+		if !s.has("kind") {
+			return DecodeError{Field: "kind", Reason: "missing required field for type createdTask"}
+		}
+		if s.isNull("kind") {
+			return DecodeError{Field: "kind", Reason: "cannot be null"}
+		}
+	case "automationView":
+		if !s.has("automationId") {
+			return DecodeError{Field: "automationId", Reason: "missing required field for type automationView"}
+		}
+		if s.isNull("automationId") {
+			return DecodeError{Field: "automationId", Reason: "cannot be null"}
+		}
+	case "automationDelete":
+		if !s.has("automationId") {
+			return DecodeError{Field: "automationId", Reason: "missing required field for type automationDelete"}
+		}
+		if s.isNull("automationId") {
+			return DecodeError{Field: "automationId", Reason: "cannot be null"}
+		}
+		if !s.has("status") {
+			return DecodeError{Field: "status", Reason: "missing required field for type automationDelete"}
+		}
+		if s.isNull("status") {
+			return DecodeError{Field: "status", Reason: "cannot be null"}
+		}
+	case "environmentSetup":
+		if !s.has("access") {
+			return DecodeError{Field: "access", Reason: "missing required field for type environmentSetup"}
+		}
+		if s.isNull("access") {
+			return DecodeError{Field: "access", Reason: "cannot be null"}
+		}
+		if !s.has("name") {
+			return DecodeError{Field: "name", Reason: "missing required field for type environmentSetup"}
+		}
+		if s.isNull("name") {
+			return DecodeError{Field: "name", Reason: "cannot be null"}
+		}
+		if !s.has("networkEnabled") {
+			return DecodeError{Field: "networkEnabled", Reason: "missing required field for type environmentSetup"}
+		}
+		if s.isNull("networkEnabled") {
+			return DecodeError{Field: "networkEnabled", Reason: "cannot be null"}
+		}
+		if !s.has("repositories") {
+			return DecodeError{Field: "repositories", Reason: "missing required field for type environmentSetup"}
+		}
+		if s.isNull("repositories") {
+			return DecodeError{Field: "repositories", Reason: "cannot be null"}
+		}
+		if !s.has("secretNames") {
+			return DecodeError{Field: "secretNames", Reason: "missing required field for type environmentSetup"}
+		}
+		if s.isNull("secretNames") {
+			return DecodeError{Field: "secretNames", Reason: "cannot be null"}
+		}
+		if !s.has("success") {
+			return DecodeError{Field: "success", Reason: "missing required field for type environmentSetup"}
+		}
+		if s.isNull("success") {
+			return DecodeError{Field: "success", Reason: "cannot be null"}
+		}
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
 type ThreadTurnsListParams struct {
 	Cursor        Optional[string]        `json:"cursor,omitzero"`
+	DeferImages   OptionalNonNull[bool]   `json:"deferImages,omitzero"`
 	ItemsView     Optional[TurnItemsView] `json:"itemsView,omitzero"`
 	Limit         Optional[uint32]        `json:"limit,omitzero"`
 	SortDirection Optional[SortDirection] `json:"sortDirection,omitzero"`
@@ -30386,6 +32698,7 @@ type ThreadTurnsListParams struct {
 var threadTurnsListParamsSpec = objectSpec{
 	fields: []objectField{
 		{name: "cursor"},
+		{name: "deferImages", flags: fieldNonNullOptional},
 		{name: "itemsView"},
 		{name: "limit"},
 		{name: "sortDirection"},
@@ -30417,7 +32730,8 @@ func (v *ThreadTurnsListParams) UnmarshalJSON(data []byte) error {
 
 type ThreadTurnsListResponse struct {
 	BackwardsCursor Optional[string] `json:"backwardsCursor,omitzero"`
-	Data            []Turn           `json:"data"`
+	Data            []ThreadListTurn `json:"data"`
+	ItemsRevision   Optional[string] `json:"itemsRevision,omitzero"`
 	NextCursor      Optional[string] `json:"nextCursor,omitzero"`
 }
 
@@ -30425,6 +32739,7 @@ var threadTurnsListResponseSpec = objectSpec{
 	fields: []objectField{
 		{name: "backwardsCursor"},
 		{name: "data", flags: fieldRequired | fieldRejectNull},
+		{name: "itemsRevision"},
 		{name: "nextCursor"},
 	},
 }
@@ -31149,6 +33464,76 @@ const (
 	ToolExposureSurfaceDirect   ToolExposureSurface = "direct"
 )
 
+type ToolSurface struct {
+	App                 Optional[ComputerUseApp] `json:"app,omitzero"`
+	Backend             Optional[string]         `json:"backend,omitzero"`
+	BrowserFamily       Optional[string]         `json:"browserFamily,omitzero"`
+	BrowserID           Optional[string]         `json:"browserId,omitzero"`
+	ExtensionInstanceID Optional[string]         `json:"extensionInstanceId,omitzero"`
+	History             Optional[BrowserHistory] `json:"history,omitzero"`
+	Kind                string                   `json:"kind"`
+	OpenTabs            Optional[[]BrowserTab]   `json:"openTabs,omitzero"`
+	SessionEnded        Optional[bool]           `json:"sessionEnded,omitzero"`
+	WebMcpCalls         Optional[[]WebMcpCall]   `json:"webMcpCalls,omitzero"`
+	RawJSON             json.RawMessage          `json:"-"`
+}
+
+var toolSurfaceSpec = objectSpec{
+	fields: []objectField{
+		{name: "app"},
+		{name: "backend"},
+		{name: "browserFamily"},
+		{name: "browserId"},
+		{name: "extensionInstanceId"},
+		{name: "history"},
+		{name: "kind", flags: fieldRequired | fieldRejectNull},
+		{name: "openTabs"},
+		{name: "sessionEnded"},
+		{name: "webMcpCalls"},
+	},
+	tag:  6,
+	tags: []string{"browserUse", "computerUse"},
+}
+
+func (v ToolSurface) MarshalJSON() ([]byte, error) {
+	switch v.Kind {
+	case "browserUse":
+	case "computerUse":
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "kind", Reason: fmt.Sprintf("unsupported discriminator value %q", v.Kind)}
+	}
+	type wire ToolSurface
+	return json.Marshal(wire(v))
+}
+
+func (v *ToolSurface) UnmarshalJSON(data []byte) error {
+	type wire ToolSurface
+	var s objectScan
+	known, err := s.begin(data, &toolSurfaceSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.Kind = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	v.RawJSON = nil
+	switch v.Kind {
+	case "browserUse":
+	case "computerUse":
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
+
 type ToolsV2 struct {
 	WebSearch Optional[WebSearchToolConfig] `json:"web_search,omitzero"`
 }
@@ -31177,19 +33562,21 @@ const (
 )
 
 type Turn struct {
-	CompletedAt Optional[int64]                `json:"completedAt,omitzero"`
-	DurationMs  Optional[int64]                `json:"durationMs,omitzero"`
-	Error       Optional[TurnError]            `json:"error,omitzero"`
-	ID          string                         `json:"id"`
-	Items       []ThreadItem                   `json:"items"`
-	ItemsView   OptionalNonNull[TurnItemsView] `json:"itemsView,omitzero"`
-	RootTurnID  Optional[string]               `json:"rootTurnId,omitzero"`
-	StartedAt   Optional[int64]                `json:"startedAt,omitzero"`
-	Status      TurnStatus                     `json:"status"`
+	ClientTurnID Optional[string]               `json:"clientTurnId,omitzero"`
+	CompletedAt  Optional[int64]                `json:"completedAt,omitzero"`
+	DurationMs   Optional[int64]                `json:"durationMs,omitzero"`
+	Error        Optional[TurnError]            `json:"error,omitzero"`
+	ID           string                         `json:"id"`
+	Items        []ThreadItem                   `json:"items"`
+	ItemsView    OptionalNonNull[TurnItemsView] `json:"itemsView,omitzero"`
+	RootTurnID   Optional[string]               `json:"rootTurnId,omitzero"`
+	StartedAt    Optional[int64]                `json:"startedAt,omitzero"`
+	Status       TurnStatus                     `json:"status"`
 }
 
 var turnSpec = objectSpec{
 	fields: []objectField{
+		{name: "clientTurnId"},
 		{name: "completedAt"},
 		{name: "durationMs"},
 		{name: "error"},
@@ -32296,6 +34683,41 @@ func (v *WarningNotification) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &warningNotificationSpec, (*wire)(v))
 }
 
+type WebMcpCall struct {
+	HasDetails     OptionalNonNull[bool] `json:"hasDetails,omitzero"`
+	Kind           WebMcpCallKind        `json:"kind"`
+	Name           string                `json:"name"`
+	SourceHostname Optional[string]      `json:"sourceHostname,omitzero"`
+	Title          Optional[string]      `json:"title,omitzero"`
+}
+
+var webMcpCallSpec = objectSpec{
+	fields: []objectField{
+		{name: "hasDetails", flags: fieldNonNullOptional},
+		{name: "kind", flags: fieldRequired | fieldRejectNull},
+		{name: "name", flags: fieldRequired | fieldRejectNull},
+		{name: "sourceHostname"},
+		{name: "title"},
+	},
+}
+
+func (v WebMcpCall) MarshalJSON() ([]byte, error) {
+	type wire WebMcpCall
+	return json.Marshal(wire(v))
+}
+
+func (v *WebMcpCall) UnmarshalJSON(data []byte) error {
+	type wire WebMcpCall
+	return decodeObject(data, &webMcpCallSpec, (*wire)(v))
+}
+
+type WebMcpCallKind string
+
+const (
+	WebMcpCallKindListTools  WebMcpCallKind = "listTools"
+	WebMcpCallKindInvokeTool WebMcpCallKind = "invokeTool"
+)
+
 type WebSearchAction struct {
 	Pattern   Optional[string]   `json:"pattern,omitzero"`
 	Queries   Optional[[]string] `json:"queries,omitzero"`
@@ -32401,13 +34823,6 @@ const (
 	WebSearchModeCached   WebSearchMode = "cached"
 	WebSearchModeIndexed  WebSearchMode = "indexed"
 	WebSearchModeLive     WebSearchMode = "live"
-)
-
-type WebSearchProvider string
-
-const (
-	WebSearchProviderStandalone WebSearchProvider = "standalone"
-	WebSearchProviderSearchMcp  WebSearchProvider = "search_mcp"
 )
 
 type WebSearchToolConfig struct {

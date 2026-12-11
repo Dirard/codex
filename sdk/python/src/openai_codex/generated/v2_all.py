@@ -3471,6 +3471,46 @@ class PathUri(RootModel[str]):
     root: str
 
 
+class PendingBackgroundTerminal(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    command: str
+    notify_on_exit: Annotated[
+        bool | None,
+        Field(
+            alias="notifyOnExit",
+            description="`notify_on_exit` is on: the terminal is awaited until it exits, not only while its output watch expects news.",
+        ),
+    ] = False
+    output_watch: Annotated[
+        str | None,
+        Field(
+            alias="outputWatch",
+            description="The pattern of the terminal's output watch, if one is on.",
+        ),
+    ] = None
+    output_watch_matched: Annotated[
+        bool | None,
+        Field(
+            alias="outputWatchMatched",
+            description="The output watch matched (or took over from a watch that did), so it is awaited only while matching lines keep coming.",
+        ),
+    ] = False
+    output_watch_wait_ms: Annotated[
+        int | None,
+        Field(
+            alias="outputWatchWaitMs",
+            description="How much longer, in milliseconds, the output watch keeps the terminal awaited without news: until its first matching line or, after one, until it goes quiet. Absent without a watch that is still awaited.",
+            ge=0,
+        ),
+    ] = None
+    process_id: Annotated[
+        str, Field(alias="processId", description="The `session_id` of the terminal.")
+    ]
+    running_for_ms: Annotated[int, Field(alias="runningForMs", ge=0)]
+
+
 class PermissionProfileListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -5673,6 +5713,12 @@ class ThreadActiveFlag(Enum):
     waiting_on_user_input = "waitingOnUserInput"
 
 
+class ThreadAgentWorktreeStatus(Enum):
+    changed = "changed"
+    clean = "clean"
+    removed = "removed"
+
+
 class ThreadApproveGuardianDeniedActionParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6355,6 +6401,26 @@ class ThreadLoadedListResponse(BaseModel):
             description="Opaque cursor to pass to the next call to continue after the last item. if None, there are no more items to return.",
         ),
     ] = None
+
+
+class ThreadLoop(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    ends_at: Annotated[int, Field(alias="endsAt", description="Unix time in seconds.")]
+    id: str
+    interval_seconds: Annotated[
+        int | None,
+        Field(
+            alias="intervalSeconds",
+            description="Null for a self-paced loop, whose next iteration the model schedules.",
+            ge=0,
+        ),
+    ] = None
+    iteration: Annotated[int, Field(description="Iterations started so far.", ge=0)]
+    max_iterations: Annotated[int, Field(alias="maxIterations", ge=0)]
+    prompt: Annotated[str, Field(description="The user's prompt each iteration runs.")]
+    started_at: Annotated[int, Field(alias="startedAt", description="Unix time in seconds.")]
 
 
 class ThreadMemoryMode(Enum):
@@ -7109,8 +7175,8 @@ class TurnStartedThreadTimelineEntry(BaseModel):
         populate_by_name=True,
     )
     position: Annotated[int, Field(ge=0)]
-    started_at: int | None = None
-    turn_id: str
+    started_at: Annotated[int | None, Field(alias="startedAt")] = None
+    turn_id: Annotated[str, Field(alias="turnId")]
     type: Annotated[Literal["turnStarted"], Field(title="TurnStartedThreadTimelineEntryType")]
 
 
@@ -7436,6 +7502,46 @@ class ThreadUsageBreakdownGroup(BaseModel):
     reasoning_effort: Annotated[str | None, Field(alias="reasoningEffort")] = None
     speed: str | None = None
     total_tokens: Annotated[int | None, Field(alias="totalTokens")] = None
+
+
+class ThreadWakeupCancelReason(Enum):
+    model = "model"
+    user = "user"
+    interrupt = "interrupt"
+    limit = "limit"
+    failures = "failures"
+    replaced = "replaced"
+    completed = "completed"
+    thread_closed = "threadClosed"
+
+
+class ThreadWakeupChain(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    ends_at: Annotated[
+        int | None,
+        Field(
+            alias="endsAt",
+            description="Unix time in seconds; null before the chain's first wakeup.",
+        ),
+    ] = None
+    fired: Annotated[int, Field(ge=0)]
+    max_wakeups: Annotated[int, Field(alias="maxWakeups", ge=0)]
+
+
+class ThreadWakeupChange(Enum):
+    scheduled = "scheduled"
+    replaced = "replaced"
+    fired = "fired"
+    cancelled = "cancelled"
+    loop_started = "loopStarted"
+    loop_ended = "loopEnded"
+
+
+class ThreadWakeupOrigin(Enum):
+    model = "model"
+    loop = "loop"
 
 
 class TokenUsageBreakdown(BaseModel):
@@ -7820,6 +7926,64 @@ class WindowsWorldWritableWarningNotification(BaseModel):
     extra_count: Annotated[int, Field(alias="extraCount", ge=0)]
     failed_scan: Annotated[bool, Field(alias="failedScan")]
     sample_paths: Annotated[list[str], Field(alias="samplePaths")]
+
+
+class WorkflowAgentCounts(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    awaiting_approval: Annotated[int, Field(alias="awaitingApproval", ge=0)]
+    completed: Annotated[int, Field(ge=0)]
+    null: Annotated[int, Field(description="Calls that resolved to null.", ge=0)]
+    queued: Annotated[int, Field(ge=0)]
+    running: Annotated[int, Field(ge=0)]
+
+
+class WorkflowAgentStateValue(Enum):
+    queued = "queued"
+    running = "running"
+    awaiting_approval = "awaitingApproval"
+    completed = "completed"
+
+
+class WorkflowAgentState(RootModel[WorkflowAgentStateValue | Literal["null"]]):
+    root: Annotated[
+        WorkflowAgentStateValue | Literal["null"], Field(description="State of one `agent()` call.")
+    ]
+
+
+class WorkflowPhase(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    finished: Annotated[int, Field(ge=0)]
+    started: Annotated[int, Field(ge=0)]
+    title: str
+
+
+class WorkflowResumeStats(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    from_: Annotated[str, Field(alias="from", description="Id of the run this one resumed.")]
+    served: Annotated[int, Field(description="Calls of this run answered from them.", ge=0)]
+    source_results: Annotated[
+        int,
+        Field(
+            alias="sourceResults",
+            description="Successful agent results in the source journal.",
+            ge=0,
+        ),
+    ]
+    unused: Annotated[int, Field(description="Source results no call of this run used yet.", ge=0)]
+
+
+class WorkflowRunStatus(Enum):
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+    cancelled = "cancelled"
+    interrupted = "interrupted"
 
 
 class WorkspaceMessageType(Enum):
@@ -11402,6 +11566,20 @@ class SubAgentSource(
     root: SubAgentSourceValue | ThreadSpawnSubAgentSource | OtherSubAgentSource
 
 
+class ThreadAgentWorktree(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    branch: Annotated[
+        str | None,
+        Field(
+            description="The agent branch that holds the agent's recorded changes; null until it exists."
+        ),
+    ] = None
+    path: Annotated[AbsolutePathBuf, Field(description="Root of the worktree.")]
+    status: ThreadAgentWorktreeStatus
+
+
 class ThreadForkParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11820,6 +11998,37 @@ class ResultThreadItem(BaseModel):
 
 
 ImageGenerationThreadItem = ResultThreadItem
+
+
+class WorkflowThreadItem(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    completed_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="completedAtMs",
+            description="Unix timestamp in milliseconds when the item completed, if recorded.",
+        ),
+    ] = None
+    id: str
+    name: str
+    notification: Annotated[
+        str | None,
+        Field(
+            description="Completion notification delivered to the model; set once the run is terminal."
+        ),
+    ] = None
+    run_id: Annotated[str, Field(alias="runId")]
+    started_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="startedAtMs",
+            description="Unix timestamp in milliseconds when the item started, if recorded.",
+        ),
+    ] = None
+    status: WorkflowRunStatus
+    type: Annotated[Literal["workflow"], Field(title="WorkflowThreadItemType")]
 
 
 class ThreadListParams(BaseModel):
@@ -12357,6 +12566,47 @@ class ThreadUsage(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class ThreadWakeup(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    delay_seconds: Annotated[
+        int, Field(alias="delaySeconds", description="The effective delay in seconds.", ge=0)
+    ]
+    due: Annotated[bool, Field(description="Due and waiting for the thread to become idle.")]
+    due_at: Annotated[int, Field(alias="dueAt", description="Unix time in seconds.")]
+    id: str
+    origin: ThreadWakeupOrigin
+    prompt: Annotated[str | None, Field(description="The model's note for the wakeup.")] = None
+    reason: Annotated[
+        str | None, Field(description="Model-authored; control characters are replaced.")
+    ] = None
+    requested_delay_seconds: Annotated[int, Field(alias="requestedDelaySeconds", ge=0)]
+    scheduled_in_turn_id: Annotated[str | None, Field(alias="scheduledInTurnId")] = None
+
+
+class ThreadWakeupState(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    chain: ThreadWakeupChain
+    loop: ThreadLoop | None = None
+    wakeup: ThreadWakeup | None = None
+
+
+class ThreadWakeupUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    cancel_reason: Annotated[ThreadWakeupCancelReason | None, Field(alias="cancelReason")] = None
+    change: ThreadWakeupChange
+    state: ThreadWakeupState
+    thread_id: Annotated[str, Field(alias="threadId")]
+    turn_id: Annotated[
+        str | None, Field(alias="turnId", description="The turn a `fired` change started.")
+    ] = None
+
+
 class ToolsV2(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12431,6 +12681,86 @@ class WindowsSandboxSetupCompletedNotification(BaseModel):
     error: str | None = None
     mode: WindowsSandboxSetupMode
     success: bool
+
+
+class WorkflowAgent(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    agent_path: Annotated[
+        str | None,
+        Field(alias="agentPath", description="Agent path of the child thread, once spawned."),
+    ] = None
+    cached: Annotated[
+        bool | None,
+        Field(
+            description="Answered from the journal of the resumed run without starting an agent; sent only when true."
+        ),
+    ] = None
+    cached_tokens: Annotated[int, Field(alias="cachedTokens", ge=0)]
+    charged_tokens: Annotated[int, Field(alias="chargedTokens", ge=0)]
+    label: str | None = None
+    phase: str | None = None
+    reason: Annotated[str | None, Field(description="Why the call resolved to null.")] = None
+    seq: Annotated[int, Field(description="Call number in the script, starting at 1.", ge=0)]
+    state: WorkflowAgentState
+    thread_id: Annotated[str | None, Field(alias="threadId")] = None
+
+
+class WorkflowRun(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    agent_counts: Annotated[
+        WorkflowAgentCounts,
+        Field(alias="agentCounts", description="`agent()` calls of the run by state."),
+    ]
+    agents: Annotated[
+        list[WorkflowAgent] | None,
+        Field(description="Every `agent()` call; returned only by `thread/workflow/read`."),
+    ] = None
+    budget_tokens: Annotated[int | None, Field(alias="budgetTokens", ge=0)] = None
+    cached_tokens: Annotated[int, Field(alias="cachedTokens", ge=0)]
+    charged_tokens: Annotated[
+        int,
+        Field(
+            alias="chargedTokens",
+            description="Non-cached input plus output tokens of the run's agents.",
+            ge=0,
+        ),
+    ]
+    current_phase: Annotated[str | None, Field(alias="currentPhase")] = None
+    description: str
+    error: str | None = None
+    finished_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="finishedAtMs",
+            description="Unix time in milliseconds; null while the run is active.",
+        ),
+    ] = None
+    logs_tail: Annotated[
+        list[str], Field(alias="logsTail", description="The last `log()` lines of the script.")
+    ]
+    name: str
+    null_reasons: Annotated[
+        dict[str, int],
+        Field(alias="nullReasons", description="Calls that resolved to null, by reason."),
+    ]
+    phases: list[WorkflowPhase]
+    result_preview: Annotated[str | None, Field(alias="resultPreview")] = None
+    resume: Annotated[
+        WorkflowResumeStats | None,
+        Field(
+            description="How a run started with `resume_from` used the journal of its source run; absent for other runs."
+        ),
+    ] = None
+    revision: Annotated[int, Field(ge=0)]
+    run_id: Annotated[str, Field(alias="runId")]
+    started_at_ms: Annotated[
+        int, Field(alias="startedAtMs", description="Unix time in milliseconds.")
+    ]
+    status: WorkflowRunStatus
 
 
 class WorkspaceMessage(BaseModel):
@@ -13279,6 +13609,23 @@ class ThreadGoalUpdatedServerNotification(BaseModel):
     params: ThreadGoalUpdatedNotification
 
 
+class ThreadWakeupUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/wakeup/updated"], Field(title="Thread/wakeup/updatedNotificationMethod")
+    ]
+    params: ThreadWakeupUpdatedNotification
+
+
 class ThreadSettingsUpdatedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13555,6 +13902,7 @@ class ThreadItem(
         | SleepThreadItem
         | FileIdThreadItem
         | ResultThreadItem
+        | WorkflowThreadItem
         | EnteredReviewModeThreadItem
         | ExitedReviewModeThreadItem
         | ContextCompactionThreadItem
@@ -13578,6 +13926,7 @@ class ThreadItem(
         | SleepThreadItem
         | FileIdThreadItem
         | ResultThreadItem
+        | WorkflowThreadItem
         | EnteredReviewModeThreadItem
         | ExitedReviewModeThreadItem
         | ContextCompactionThreadItem,
@@ -13652,13 +14001,13 @@ class TurnCompletedThreadTimelineEntry(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    completed_at: int | None = None
-    duration_ms: int | None = None
+    completed_at: Annotated[int | None, Field(alias="completedAt")] = None
+    duration_ms: Annotated[int | None, Field(alias="durationMs")] = None
     error: TurnError | None = None
     position: Annotated[int, Field(ge=0)]
-    started_at: int | None = None
+    started_at: Annotated[int | None, Field(alias="startedAt")] = None
     status: TurnStatus
-    turn_id: str
+    turn_id: Annotated[str, Field(alias="turnId")]
     type: Annotated[Literal["turnCompleted"], Field(title="TurnCompletedThreadTimelineEntryType")]
 
 
@@ -13731,6 +14080,14 @@ class ThreadTurnsListTurn(BaseModel):
         Field(alias="startedAt", description="Unix timestamp (in seconds) when the turn started."),
     ] = None
     status: TurnStatus
+
+
+class ThreadWorkflowUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    run: Annotated[WorkflowRun, Field(description="The run without `agents`.")]
+    thread_id: Annotated[str, Field(alias="threadId")]
 
 
 class BrowserUseToolSurface(BaseModel):
@@ -14248,6 +14605,23 @@ class ReviewStartResponse(BaseModel):
         str, Field(alias="reviewThreadId", description="The thread id supplied to `review/start`.")
     ]
     turn: Turn
+
+
+class ThreadWorkflowUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/workflow/updated"], Field(title="Thread/workflow/updatedNotificationMethod")
+    ]
+    params: ThreadWorkflowUpdatedNotification
 
 
 class TurnStartedServerNotification(BaseModel):
@@ -15451,6 +15825,8 @@ class ServerNotification(
         | ThreadPredictionUpdatedServerNotification
         | ThreadGoalClearedServerNotification
         | ThreadQueueChangedServerNotification
+        | ThreadWorkflowUpdatedServerNotification
+        | ThreadWakeupUpdatedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
         | ThreadEnvironmentConnectedServerNotification
@@ -15542,6 +15918,8 @@ class ServerNotification(
         | ThreadPredictionUpdatedServerNotification
         | ThreadGoalClearedServerNotification
         | ThreadQueueChangedServerNotification
+        | ThreadWorkflowUpdatedServerNotification
+        | ThreadWakeupUpdatedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
         | ThreadEnvironmentConnectedServerNotification

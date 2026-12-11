@@ -262,6 +262,12 @@ func (c RawClient) ThreadSectionMove(ctx context.Context, params ThreadSectionMo
 	return result, err
 }
 
+func (c RawClient) ThreadEnvironmentAttach(ctx context.Context, params ThreadEnvironmentAttachParams) (ThreadEnvironmentAttachResponse, error) {
+	var result ThreadEnvironmentAttachResponse
+	err := c.sender.Call(ctx, "thread/environment/attach", params, &result, MethodMetadataByMethod["thread/environment/attach"])
+	return result, err
+}
+
 func (c RawClient) ThreadSettingsUpdate(ctx context.Context, params ThreadSettingsUpdateParams) (ThreadSettingsUpdateResponse, error) {
 	var result ThreadSettingsUpdateResponse
 	err := c.sender.Call(ctx, "thread/settings/update", params, &result, MethodMetadataByMethod["thread/settings/update"])
@@ -472,6 +478,12 @@ func (c RawClient) ThreadTurnsList(ctx context.Context, params ThreadTurnsListPa
 	return result, err
 }
 
+func (c RawClient) ThreadMetadataList(ctx context.Context, params ThreadMetadataListParams) (ThreadMetadataListResponse, error) {
+	var result ThreadMetadataListResponse
+	err := c.sender.Call(ctx, "thread/metadata/list", params, &result, MethodMetadataByMethod["thread/metadata/list"])
+	return result, err
+}
+
 func (c RawClient) ThreadItemsList(ctx context.Context, params ThreadItemsListParams) (ThreadItemsListResponse, error) {
 	var result ThreadItemsListResponse
 	err := c.sender.Call(ctx, "thread/items/list", params, &result, MethodMetadataByMethod["thread/items/list"])
@@ -481,6 +493,12 @@ func (c RawClient) ThreadItemsList(ctx context.Context, params ThreadItemsListPa
 func (c RawClient) ThreadItemsRead(ctx context.Context, params ThreadItemsReadParams) (ThreadItemsReadResponse, error) {
 	var result ThreadItemsReadResponse
 	err := c.sender.Call(ctx, "thread/items/read", params, &result, MethodMetadataByMethod["thread/items/read"])
+	return result, err
+}
+
+func (c RawClient) ThreadImagesRead(ctx context.Context, params ThreadImageReadParams) (ThreadImageReadResponse, error) {
+	var result ThreadImageReadResponse
+	err := c.sender.Call(ctx, "thread/images/read", params, &result, MethodMetadataByMethod["thread/images/read"])
 	return result, err
 }
 
@@ -637,6 +655,12 @@ func (c RawClient) FsWriteFile(ctx context.Context, params FsWriteFileParams) (F
 func (c RawClient) FsCreateDirectory(ctx context.Context, params FsCreateDirectoryParams) (FsCreateDirectoryResponse, error) {
 	var result FsCreateDirectoryResponse
 	err := c.sender.Call(ctx, "fs/createDirectory", params, &result, MethodMetadataByMethod["fs/createDirectory"])
+	return result, err
+}
+
+func (c RawClient) FsCreateUniqueDirectory(ctx context.Context, params FsCreateUniqueDirectoryParams) (FsCreateUniqueDirectoryResponse, error) {
+	var result FsCreateUniqueDirectoryResponse
+	err := c.sender.Call(ctx, "fs/createUniqueDirectory", params, &result, MethodMetadataByMethod["fs/createUniqueDirectory"])
 	return result, err
 }
 
@@ -1010,6 +1034,12 @@ func (c RawClient) AccountLoginCancel(ctx context.Context, params CancelLoginAcc
 	return result, err
 }
 
+func (c RawClient) AccountSessionAdd(ctx context.Context, params AccountSessionsAddParams) (AccountSessionsAddResponse, error) {
+	var result AccountSessionsAddResponse
+	err := c.sender.Call(ctx, "accountSession/add", params, &result, MethodMetadataByMethod["accountSession/add"])
+	return result, err
+}
+
 func (c RawClient) AccountSessionList(ctx context.Context, params AccountSessionsListParams) (AccountSessionsResponse, error) {
 	var result AccountSessionsResponse
 	err := c.sender.Call(ctx, "accountSession/list", params, &result, MethodMetadataByMethod["accountSession/list"])
@@ -1063,6 +1093,22 @@ func (c RawClient) AccountUsageRead(ctx context.Context, params NullableGetAccou
 		callParams = params
 	}
 	err := c.sender.Call(ctx, "account/usage/read", callParams, &result, MethodMetadataByMethod["account/usage/read"])
+	return result, err
+}
+
+func (c RawClient) AccountVoiceSettingsRead(ctx context.Context, params NullableAccountVoiceSettingsReadParams) (AccountVoiceSettingsReadResponse, error) {
+	var result AccountVoiceSettingsReadResponse
+	var callParams any
+	if params.IsSet() {
+		callParams = params
+	}
+	err := c.sender.Call(ctx, "account/voiceSettings/read", callParams, &result, MethodMetadataByMethod["account/voiceSettings/read"])
+	return result, err
+}
+
+func (c RawClient) AccountVoiceSettingsWrite(ctx context.Context, params AccountVoiceSettingsWriteParams) (AccountVoiceSettingsWriteResponse, error) {
+	var result AccountVoiceSettingsWriteResponse
+	err := c.sender.Call(ctx, "account/voiceSettings/write", params, &result, MethodMetadataByMethod["account/voiceSettings/write"])
 	return result, err
 }
 
