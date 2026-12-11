@@ -64,12 +64,14 @@ pub(crate) use managed_developer_instructions::ManagedDeveloperInstructions;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructionsState;
 pub(crate) use managed_developer_instructions::validate_managed_developer_instructions;
 pub(crate) use model::ModelInstructionsState;
+pub(crate) use model_catalog::ModelCatalogChange;
 pub(crate) use model_catalog::ModelCatalogState;
 pub(crate) use multi_agent_mode::MultiAgentModeState;
 pub(crate) use multi_agent_usage_hint::MultiAgentUsageHintState;
 pub(crate) use permissions::PermissionDescription;
 pub(crate) use permissions::PermissionsState;
 pub(crate) use persistent_mode::PersistentModeState;
+pub(crate) use persistent_mode::PersistentTurnBudgetState;
 pub(crate) use plugins_instructions::PluginsInstructionsState;
 pub(crate) use realtime::RealtimeState;
 pub(crate) use tools::NamespaceFormat;
@@ -176,6 +178,10 @@ pub(crate) fn split_prefix_updates(
 }
 
 trait ErasedWorldStateSection: Send + Sync {
+    fn is_window_prefix(&self) -> bool {
+        false
+    }
+
     fn include_in_full_context(&self) -> bool {
         true
     }
@@ -278,6 +284,10 @@ impl<S: WorldStateSection> ErasedWorldStateSection for S {
 struct ExtensionWorldStateSection(WorldStateSectionContribution);
 
 impl ErasedWorldStateSection for ExtensionWorldStateSection {
+    fn is_window_prefix(&self) -> bool {
+        self.0.is_window_prefix()
+    }
+
     fn include_in_full_context(&self) -> bool {
         self.0.include_in_full_context()
     }
@@ -439,10 +449,14 @@ pub(crate) trait WorldStateSection: Send + Sync + 'static {
 pub(crate) struct WorldStateHash(String);
 
 impl WorldStateHash {
+    fn from_text(text: &str) -> Self {
+        Self(format!("{:x}", Sha1::digest(text.as_bytes())))
+    }
+
     pub(crate) fn from_json(value: &Value) -> Self {
         let mut value = value.clone();
         value.sort_all_objects();
-        Self(format!("{:x}", Sha1::digest(value.to_string().as_bytes())))
+        Self::from_text(&value.to_string())
     }
 
     pub(crate) fn from_fragment(fragment: &(impl ContextualUserFragment + ?Sized)) -> Self {
@@ -515,7 +529,7 @@ impl WorldStateSnapshot {
         self.sections.into_iter().collect()
     }
 
-    fn section(&self, id: &str) -> Option<&Value> {
+    pub(crate) fn section(&self, id: &str) -> Option<&Value> {
         if self.invalidated_sections.contains(id) {
             return None;
         }
@@ -623,6 +637,12 @@ impl WorldState {
             WorldStateUpdateContent::Environment(environment) => !environment.is_empty(),
             WorldStateUpdateContent::Fragment(_) | WorldStateUpdateContent::Item(_) => true,
         });
+    }
+
+    pub(crate) fn window_prefix_ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.sections
+            .iter()
+            .filter_map(|(id, section)| section.is_window_prefix().then_some(*id))
     }
 
     pub(crate) fn full_context_excluded_section_ids(

@@ -36,6 +36,12 @@ impl App {
         self.finish_stream_reflow(tui, reflow)
     }
 
+    pub(super) fn prepend_older_transcript_cells(&mut self, cells: Vec<Arc<dyn HistoryCell>>) {
+        self.thread_views
+            .current_mut()
+            .prepend_older_transcript_cells(cells, self.overlay.as_mut());
+    }
+
     pub(super) fn join_older_activity_group(&mut self, boundary: usize, turns: &[Turn]) {
         self.thread_views.current_mut().join_older_activity_group(
             boundary,
@@ -57,13 +63,57 @@ impl super::thread_views::ThreadView {
 }
 
 impl App {
+    fn set_test_displayed_thread(&mut self, thread_id: ThreadId) {
+        if self.active_thread_id().is_none() {
+            self.bind_thread_view(Some(thread_id));
+            self.thread_views.detach();
+        }
+    }
+
+    pub(super) fn visible_sidebar_tab(&self) -> Option<crate::sidebar_tab_strip::SidebarTab> {
+        self.sidebar()?.visible_content()?.tab()
+    }
+
+    pub(super) async fn open_preview(
+        &mut self,
+        tui: &mut tui::Tui,
+        server: &mut AppServerSession,
+        name: &str,
+    ) -> Result<crate::sidebar_tab_strip::SidebarTab> {
+        let source = self
+            .current_displayed_thread_id()
+            .expect("displayed thread");
+        let path = codex_utils_path_uri::PathUri::from_abs_path(&self.config.cwd.join(name));
+        boxed_future!(self.open_resolved_document(
+            tui,
+            server,
+            source,
+            codex_app_server_client::AppServerPath::from_app_server(name),
+            path,
+            /*location*/ None,
+            /*focus*/ true,
+        ))
+        .await?;
+        Ok(self.visible_sidebar_tab().expect("focused document"))
+    }
+
     pub(super) fn configure_test_thread(&mut self, thread_id: ThreadId) {
         let session = super::tests::test_thread_session(thread_id, self.config.cwd.to_path_buf());
+        self.configure_test_session(session);
+    }
+
+    pub(super) fn configure_test_session(&mut self, session: ThreadSessionState) {
+        self.set_test_displayed_thread(session.thread_id);
         self.chat_widget.handle_thread_session(session);
     }
 
     pub(super) fn configure_test_thread_quiet(&mut self, thread_id: ThreadId) {
         let session = super::tests::test_thread_session(thread_id, self.config.cwd.to_path_buf());
+        self.configure_test_session_quiet(session);
+    }
+
+    pub(super) fn configure_test_session_quiet(&mut self, session: ThreadSessionState) {
+        self.set_test_displayed_thread(session.thread_id);
         self.chat_widget.handle_thread_session_quiet(session);
     }
 }
@@ -154,7 +204,6 @@ pub(crate) async fn make_test_app() -> Box<App> {
         feedback_audience: FeedbackAudience::External,
         environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
         app_server_target: crate::AppServerTarget::Embedded,
-        app_server_backend_id: None,
         pending_right_click_paste: None,
         right_click_paste_environment: super::right_click_paste::PasteEnvironment {
             platform_default: true,
@@ -183,7 +232,6 @@ pub(crate) async fn make_test_app() -> Box<App> {
         sidebar_press: None,
         primary_thread_id: None,
         last_subagent_backfill_attempt: None,
-        primary_session_configured: None,
         pending_primary_events: VecDeque::new(),
         dynamic_tool_status_updates: tokio::sync::broadcast::channel(/*capacity*/ 64).0,
         pending_startup_thread_start: false,

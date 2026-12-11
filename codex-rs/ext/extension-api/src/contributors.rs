@@ -132,16 +132,19 @@ pub trait ContextContributor: Send + Sync {
         std::any::type_name::<Self>()
     }
 
-    /// Returns thread-scoped context using the supplied extension state.
+    /// Contributes thread context when building a fresh window, including after compaction.
+    /// Use the prepared step for decisions that must agree with its tools and World State.
     fn contribute_thread_context<'a>(
         &'a self,
         session_store: &'a ExtensionData,
         thread_store: &'a ExtensionData,
+        step_store: &'a ExtensionData,
     ) -> ExtensionFuture<'a, Vec<PromptFragment>> {
         Box::pin(async move {
             let _self = self;
             let _session_store = session_store;
             let _thread_store = thread_store;
+            let _step_store = step_store;
             Vec::new()
         })
     }
@@ -525,7 +528,7 @@ pub trait ToolLifecycleContributor: Send + Sync {
     fn on_tool_timing(&self, _input: ToolTimingInput<'_>) {}
 
     /// Observe the exec that yielded a cell and the wait that collected its terminal result
-    /// or found the cell unavailable.
+    /// or found the cell unavailable. An uncollected closure reports the original exec.
     /// `call_id` identifies that dispatch. `cell_id` stays the same across waits.
     fn on_code_mode_cell_timing(
         &self,

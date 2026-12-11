@@ -3,8 +3,10 @@ use super::sidebar::PaneFocus;
 use super::sidebar::SidebarContent;
 use super::*;
 use crate::backend_id::BackendId;
+use crate::backend_id::ThreadKey;
 use crate::keymap::ListAction;
 use crate::sidebar_chooser::AgentRow;
+use crate::sidebar_tab_strip::SidebarTab;
 use codex_app_server_protocol::CollabAgentStatus;
 use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::ThreadStatus;
@@ -36,9 +38,31 @@ pub(super) struct Overview {
     restored_outcomes: HashSet<ThreadId>,
     pub(super) rows: Vec<AgentRow>,
     pub(super) detail: Option<ThreadId>,
+    pub(super) pending_reading: Option<Box<crate::transcript_view::TranscriptView>>,
 }
 
 impl Overview {
+    pub(super) fn observe_status(&mut self, event: &ServerNotification) {
+        status::observe(event, self);
+    }
+
+    /// Returns whether the child still needs ancestry confirmation.
+    pub(super) fn observe_parked_child(
+        &mut self,
+        root: ThreadId,
+        parent: ThreadId,
+        child: ThreadId,
+        confirmed: bool,
+    ) -> bool {
+        if child != root && (root == parent || self.members.contains(&parent)) {
+            self.members.insert(child);
+            if confirmed && (root == parent || self.confirmed_members.contains(&parent)) {
+                self.confirmed_members.insert(child);
+            }
+        }
+        self.members.contains(&child) && !self.confirmed_members.contains(&child)
+    }
+
     pub(super) fn chooser_rows(&self, nav: &AgentNavigationState) -> Vec<AgentRow> {
         let mut rows: Vec<_> = nav
             .visible_threads()
@@ -96,6 +120,22 @@ impl Overview {
 }
 
 impl App {
+    pub(super) fn observe_parked_spawn(&mut self, parent: ThreadKey, item: &ThreadItemPayload) {
+        status::visit_item(item, |raw, state, spawned| {
+            let created_worker = spawned && state != State::Unavailable;
+            if created_worker && let Ok(id) = ThreadId::from_string(raw) {
+                self.update_parked_child(parent, id, /*confirmed*/ false, |navigation, _| {
+                    if navigation.get(&id).is_none() {
+                        navigation.upsert(
+                            id, /*agent_nickname*/ None, /*agent_role*/ None,
+                            /*is_closed*/ false,
+                        );
+                    }
+                });
+            }
+        });
+    }
+
     pub(super) async fn handle_docked_agent_input(
         &mut self,
         tui: &mut tui::Tui,
@@ -129,21 +169,50 @@ impl App {
         {
             return false;
         }
+        if self.has_sidebar_link_history() {
+            if let Err(error) =
+                Box::pin(self.close_sidebar_tab(tui, server, SidebarTab::Subagents)).await
+            {
+                self.chat_widget.add_error_message(error.to_string());
+            }
+            return true;
+        }
         if let Err(error) = Box::pin(self.select_agent_thread(tui, server, root)).await {
             self.chat_widget.add_error_message(error.to_string());
         }
         if self.current_displayed_thread_id() == Some(root) {
-            self.threads.side_companions.remove(&agent);
             let pane = self.sidebar_mut();
             if let Some(index) = pane.chat_tabs().agent_index(agent) {
                 pane.choice = index;
                 pane.chooser_scroll = Default::default();
             }
-            pane.close_agents();
-            pane.show(SidebarContent::Chooser, PaneFocus::Sidebar);
+            self.close_sidebar_agent();
+            self.sidebar_mut()
+                .show(SidebarContent::Chooser, PaneFocus::Sidebar);
         }
         tui.frame_requester().schedule_frame();
         true
+    }
+
+    fn release_detached_peer(&mut self, agent: ThreadId) {
+        if self.inactive_view_key(agent).is_none() {
+            self.thread_views.remove(self.thread_view_key(agent));
+        }
+    }
+
+    pub(super) fn close_sidebar_agent(&mut self) -> bool {
+        let pane = self.sidebar_mut();
+        let agent = pane.agents.detail;
+        pane.agents.pending_reading = None;
+        let active = pane.close_agents();
+        if !active {
+            // A background close dismisses the shared tab, including its earlier readers.
+            pane.link_history.retain(|entry| entry.agent.is_none());
+        }
+        if let Some(agent) = agent {
+            self.release_detached_peer(agent);
+        }
+        active
     }
 
     pub(super) fn displayed_docked_agent(&self) -> Option<(ThreadId, ThreadId)> {
@@ -188,8 +257,14 @@ impl App {
                 previous_content.unwrap_or(SidebarContent::Chooser),
                 PaneFocus::Sidebar,
             );
-        } else if let Some(previous) = previous_agent.filter(|previous| *previous != agent) {
-            self.threads.side_companions.remove(&previous);
+        } else if let Some(previous) = previous_agent {
+            let reading = self.sidebar_mut().agents.pending_reading.take();
+            if previous == agent
+                && let Some(reading) = reading
+            {
+                self.before_replay = Some(*reading);
+            }
+            self.release_detached_peer(previous);
         }
         tui.frame_requester().schedule_frame();
         result
@@ -337,13 +412,18 @@ impl App {
         true
     }
 
+    pub(super) fn queue_sidebar_agent_discovery(&mut self, root: ThreadId) {
+        self.threads.agent_navigation.needs_discovery = true;
+        self.app_event_tx
+            .send(AppEvent::DiscoverSidebarAgents(root));
+    }
+
     fn discover_observed_sidebar_agent(&mut self, child: ThreadId) {
         if let Some(root) = self.primary_thread_id
             && !self.is_confirmed_sidebar_agent(root, child)
             && !self.threads.agent_navigation.queue_picker_refresh(root)
         {
-            self.app_event_tx
-                .send(AppEvent::DiscoverSidebarAgents(root));
+            self.queue_sidebar_agent_discovery(root);
         }
     }
 
@@ -401,9 +481,7 @@ impl App {
                 if let Some(activity) = sub_agent_activity_display(item) {
                     if self.register_sidebar_agent(parent, activity.thread_id) {
                         self.discover_observed_sidebar_agent(activity.thread_id);
-                        self.threads
-                            .agent_navigation
-                            .record_sub_agent_activity(activity);
+                        self.record_sub_agent_activity(activity);
                         self.chat_widget.request_redraw();
                     }
                 } else if let ThreadItemPayload::CollabAgentToolCall {

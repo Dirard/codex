@@ -3,6 +3,7 @@
 use super::*;
 use crate::app_server_session::ResumeModelSettings;
 use crate::backend_id::BackendId;
+use crate::backend_id::ThreadKey;
 use crate::chatwidget::ReadOnlyThread;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadStatus;
@@ -16,8 +17,8 @@ pub(crate) struct Target {
 }
 
 impl Target {
-    pub(super) fn key(self) -> (BackendId, ThreadId) {
-        (self.backend_id, self.child)
+    pub(super) fn key(self) -> ThreadKey {
+        self.backend_id.thread(self.child)
     }
 }
 
@@ -278,16 +279,7 @@ pub(super) async fn prepare(
             Ok(PreparedAttachment::ReplayOnly {
                 thread: Box::new(thread),
                 cwd,
-                read_only: if crate::session_start::is_archived_session_error(
-                    &resume_err,
-                    thread_id,
-                ) {
-                    Some(ReadOnlyThread::Archived)
-                } else if crate::app_server_session::is_active_writer_error(&resume_err) {
-                    Some(ReadOnlyThread::ExternalWriter)
-                } else {
-                    None
-                },
+                read_only: super::archived_thread::read_only_reason(&resume_err, thread_id),
             })
         }
     }

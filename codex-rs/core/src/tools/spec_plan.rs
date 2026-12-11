@@ -37,6 +37,7 @@ use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitForEnvironmentHandler;
 use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
+use crate::tools::handlers::list_agent_models::ListAgentModelsHandler;
 use crate::tools::handlers::multi_agents::CloseAgentHandler;
 use crate::tools::handlers::multi_agents::ResumeAgentHandler;
 use crate::tools::handlers::multi_agents::SendInputHandler;
@@ -55,6 +56,10 @@ use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHa
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
 use crate::tools::handlers::multi_agents_v2::StopAgentHandler;
 use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
+use crate::tools::handlers::request_user_input_spec::AsyncUserToolNamespace;
+use crate::tools::handlers::request_user_input_spec::MESSAGE_USER_NAMESPACE;
+use crate::tools::handlers::request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME;
+use crate::tools::handlers::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME;
 use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::hosted_spec::WebSearchToolOptions;
@@ -69,6 +74,7 @@ use crate::tools::tool_namespaces_info::collect_tool_namespaces_info;
 use codex_config::types::ImageGenerationSettings;
 use codex_connectors::apps_config_from_layer_stack;
 use codex_extension_api::ExtensionData;
+use codex_extension_api::ToolRestriction;
 use codex_features::Feature;
 use codex_features::SleepToolMode;
 use codex_login::AuthManager;
@@ -111,7 +117,6 @@ const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 
 #[derive(Clone, Copy)]
 struct CoreToolPlanContext<'a> {
-    dynamic_tools: &'a [DynamicToolSpec],
     tool_policy: &'a codex_extension_api::ToolPolicy,
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
@@ -124,6 +129,17 @@ struct CoreToolPlanContext<'a> {
 }
 
 impl CoreToolPlanContext<'_> {
+    fn request_tool_exposure(&self, registry: &ToolRegistry, name: &ToolName) -> ToolExposure {
+        let mode = effective_tool_mode(self.turn_context, self.model_info);
+        if exec_enabled(mode, registry) && !is_excluded_from_code_mode(self.turn_context, name) {
+            ToolExposure::Deferred
+        } else if mode != ToolMode::CodeModeOnly && tool_search_enabled(self.model_info, registry) {
+            ToolExposure::DeferredModelOnly
+        } else {
+            ToolExposure::DirectModelOnly
+        }
+    }
+
     fn executor_environment_id_description(&self) -> Option<&'static str> {
         let features = self.turn_context.config.features.get();
         if features.enabled(Feature::PerEnvironmentContext) {
@@ -157,9 +173,23 @@ pub(crate) fn build_tool_router(
         .services
         .thread_extension_data
         .get::<crate::WaitForEnvironmentToolConfig>();
+    let restriction = session
+        .services
+        .extensions
+        .host_tool_policy()
+        .and_then(|provider| {
+            provider(
+                &turn_context.config,
+                &turn_context.session_source,
+                &session.services.session_extension_data,
+            )
+        });
+    let tool_policy = match restriction {
+        Some(ToolRestriction::Remove(policy)) => Arc::new(session.tool_policy.intersect(&policy)),
+        None => Arc::clone(&session.tool_policy),
+    };
     let context = CoreToolPlanContext {
-        dynamic_tools,
-        tool_policy: &session.tool_policy,
+        tool_policy: &tool_policy,
         turn_context,
         model_info,
         environments,
@@ -169,7 +199,7 @@ pub(crate) fn build_tool_router(
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
     };
-    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
+    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&tool_policy));
     add_core_tool_sources(&context, &mut registry);
 
     let registered_mcp_tools = session.services.mcp_handler_cache.append_mcp_tools(
@@ -188,9 +218,11 @@ pub(crate) fn build_tool_router(
         &registered_mcp_tools,
         &mut registry,
     );
+    let suppress_native = suppress_native_search(turn_context, apps_enabled);
     let standalone_web_search_tool = append_extension_tool_executors(
         turn_context,
         model_info,
+        suppress_native,
         extension_tool_executors(session, step_store),
         &mut registry,
     );
@@ -198,6 +230,7 @@ pub(crate) fn build_tool_router(
     let hosted_specs = hosted_model_tool_specs(
         turn_context,
         model_info,
+        suppress_native,
         standalone_web_search_tool.as_slice(),
     );
 
@@ -208,6 +241,11 @@ pub(crate) fn build_tool_router(
         hosted_specs,
         &session.services.tool_search_handler_cache,
     )?;
+    if crate::skills::pathless_host_skills_enabled(turn_context, model_info)
+        && router.exposes_tool(&ToolName::namespaced("skills", "read"))
+    {
+        step_store.insert(codex_skills_extension::PathlessHostSkills);
+    }
     // The skill calls both tools by their Code Mode names. Check what those
     // names resolve to after exclusions and collisions.
     let exposes = |tool: ConfigTool| {
@@ -244,16 +282,25 @@ fn apply_mcp_tool_exposure_policy(
     let apps_config = apps_config_from_layer_stack(&turn_context.config.config_layer_stack);
     let catalog = &mcp.config().mcp_server_catalog;
     let strict = code_mode_only_strict_3p_tools(turn_context, model_info);
+    let can_call_encrypted_tools = turn_context.config.model_provider_id
+        == codex_model_provider_info::OPENAI_PROVIDER_ID
+        && !strict
+        && !crate::guardian::is_basic_session_source(&turn_context.session_source);
+
     for tool in mcp.tools() {
         let tool_name = tool.canonical_tool_name();
         // Disabled, denied, app-only and over-budget MCP tools are absent from this set.
         if !registered_mcp_tools.contains(&tool_name) {
             continue;
         }
+        let encrypted = codex_tools::has_encrypted_arguments(&tool.tool.input_schema);
         let Some(server) = catalog.server(tool.server_key()) else {
+            if encrypted {
+                registry.remove(&tool_name);
+            }
             continue;
         };
-        omitted_exposures_by_tool
+        let omitted = omitted_exposures_by_tool
             .entry(tool_name)
             .or_insert_with(|| {
                 let connector_omissions = (tool.server_name() == CODEX_APPS_MCP_SERVER_NAME)
@@ -281,6 +328,20 @@ fn apply_mcp_tool_exposure_policy(
                 }
                 omitted
             });
+        if encrypted {
+            let supported_connector = server.is_host_owned_apps()
+                && codex_connectors::connector_supports_encrypted_arguments(
+                    &mcp.config().plugins,
+                    tool.connector_id.as_deref(),
+                );
+            let direct_allowed = !omitted.contains(ToolExposures::DIRECT);
+            if can_call_encrypted_tools && supported_connector && direct_allowed {
+                // Responses needs a native declaration with encryption markers before tool_search.
+                *omitted |= ToolExposures::CODE_MODE | ToolExposures::DEFERRED;
+            } else {
+                registry.remove(&tool.canonical_tool_name());
+            }
+        }
     }
 
     for tool in registry.entries_mut() {
@@ -351,7 +412,6 @@ pub(crate) fn build_core_tool_registry(
     let default_agent_type_description =
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
     let context = CoreToolPlanContext {
-        dynamic_tools: &[],
         tool_policy: &Default::default(),
         turn_context,
         model_info,
@@ -380,9 +440,11 @@ pub(crate) fn append_source_tools(
     for tool in mcp_tools {
         registry.register_external_with_exposure(tool.runtime, tool.exposure);
     }
+    let suppress_native = suppress_native_search(turn_context, turn_context.apps_enabled());
     let standalone_web_search_tool = append_extension_tool_executors(
         turn_context,
         model_info,
+        suppress_native,
         extension_tool_executors,
         registry,
     );
@@ -390,6 +452,7 @@ pub(crate) fn append_source_tools(
     hosted_model_tool_specs(
         turn_context,
         model_info,
+        suppress_native,
         standalone_web_search_tool.as_slice(),
     )
 }
@@ -442,10 +505,24 @@ pub(crate) fn finalize_tool_router(
         }
     }
     let tool_search_name = ToolName::plain(TOOL_SEARCH_TOOL_NAME);
+    // Request tools alone must not displace a client function or MCP namespace.
+    // Code Mode can still discover and dispatch them through ALL_TOOLS.
+    let search_owned = registry.entries().any(|tool| {
+        let name = tool.runtime.tool_name();
+        name == tool_search_name || name.namespace.as_deref() == Some(TOOL_SEARCH_TOOL_NAME)
+    });
+    let is_request_tool = |tool: &RegisteredTool| {
+        let name = tool.runtime.tool_name();
+        tool.is_trusted
+            && name.namespace.as_deref().is_some_and(|namespace| {
+                crate::tools::handlers::request_tool_namespace(&name.name) == Some(namespace)
+            })
+    };
     let search_exposure = if tool_search_enabled(model_info, &registry)
         && registry.entries().any(|tool| {
             tool.runtime.tool_name() != tool_search_name
                 && tool.exposure.is_deferred()
+                && (!search_owned || !is_request_tool(tool))
                 && tool.runtime.search_info().is_some()
         }) {
         Some(
@@ -466,6 +543,22 @@ pub(crate) fn finalize_tool_router(
     } else {
         None
     };
+    if search_owned && search_exposure.is_none() {
+        for tool in registry.entries_mut() {
+            if is_request_tool(tool) {
+                tool.exposure = match tool.exposure {
+                    ToolExposure::DeferredModelOnly => ToolExposure::DirectModelOnly,
+                    ToolExposure::Deferred
+                        if tool.runtime.tool_name().name
+                            == SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME =>
+                    {
+                        ToolExposure::Direct
+                    }
+                    exposure => exposure,
+                };
+            }
+        }
+    }
     if search_exposure.is_some() {
         if registry.remove(&tool_search_name).is_some() {
             registry.record_collision(tool_search_name.clone());
@@ -702,18 +795,41 @@ fn build_model_visible_specs(
     hosted_specs: Vec<ToolSpec>,
 ) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
+    // Async messaging can still need top-level discovery when exec has its own search.
+    let needs_model_search = model_info.deferred_message_user_tools
+        && effective_tool_mode(turn_context, model_info) == ToolMode::CodeModeOnly
+        && [
+            REQUEST_USER_INPUT_ASYNC_TOOL_NAME,
+            SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME,
+        ]
+        .into_iter()
+        .any(|name| {
+            registry
+                .registered_tool(&ToolName::namespaced(MESSAGE_USER_NAMESPACE, name))
+                .is_some_and(|tool| {
+                    tool.is_trusted
+                        && tool.exposure == ToolExposure::DeferredModelOnly
+                        && tool.runtime.search_info().is_some()
+                })
+        });
     for tool in registry.entries() {
-        let exposure = tool.exposure;
-        if !is_directly_visible(turn_context, model_info, tool) {
+        let tool_name = tool.runtime.tool_name();
+        let is_required_model_search = needs_model_search
+            && tool_name == ToolName::plain(TOOL_SEARCH_TOOL_NAME)
+            && tool.exposure.is_direct()
+            && matches!(tool.spec().as_ref(), ToolSpec::ToolSearch { .. });
+        let directly_visible = is_directly_visible(turn_context, model_info, tool);
+        if !directly_visible && !is_required_model_search {
             continue;
         }
-
-        let tool_name = tool.runtime.tool_name();
-        let spec = Arc::unwrap_or_clone(tool.spec());
+        let mut spec = Arc::unwrap_or_clone(tool.spec());
+        if !directly_visible && let ToolSpec::ToolSearch { description, .. } = &mut spec {
+            *description = "Search for deferred tools that are callable directly by the model. Use `exec` to discover tools available in Code Mode, including MCP tools.".to_string();
+        }
         specs.push(spec_for_model_request(
             turn_context,
             model_info,
-            exposure,
+            tool,
             &tool_name,
             code_mode_tool_names,
             spec,
@@ -731,14 +847,14 @@ fn build_model_visible_specs(
 fn spec_for_model_request(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
-    exposure: ToolExposure,
+    tool: &RegisteredTool,
     tool_name: &ToolName,
     code_mode_tool_names: &BTreeMap<String, ToolName>,
-    spec: ToolSpec,
+    mut spec: ToolSpec,
 ) -> ToolSpec {
     let tool_mode = effective_tool_mode(turn_context, model_info);
     if matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
-        && exposure.is_available_in_code_mode()
+        && tool.exposure.is_available_in_code_mode()
         && !is_excluded_from_code_mode(turn_context, tool_name)
         && codex_code_mode::is_code_mode_nested_tool(spec.name())
         && code_mode_tool_names
@@ -747,10 +863,17 @@ fn spec_for_model_request(
             ))
             .is_some_and(|winner| winner == tool_name)
     {
-        codex_tools::augment_tool_spec_for_code_mode(
-            spec,
-            code_mode_schema_options(&turn_context.config),
-        )
+        let options = code_mode_schema_options(&turn_context.config);
+        // Mixed mode embeds the JavaScript declaration in the direct tool's description.
+        if let ToolSpec::Function(direct) = &mut spec
+            && let Some(nested) = tool.code_mode_spec_override()
+            && let ToolSpec::Function(augmented) =
+                codex_tools::augment_tool_spec_for_code_mode(nested, options)
+        {
+            direct.description = augmented.description;
+            return spec;
+        }
+        codex_tools::augment_tool_spec_for_code_mode(spec, options)
     } else {
         spec
     }
@@ -760,6 +883,7 @@ fn spec_for_model_request(
 fn hosted_model_tool_specs(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
+    suppress_native: bool,
     registered_extension_tool_names: &[ToolName],
 ) -> Vec<ToolSpec> {
     // Responses Lite accepts schemas for client-executed tools, not hosted Responses tools.
@@ -772,7 +896,7 @@ fn hosted_model_tool_specs(
         && registered_extension_tool_names.contains(&ToolName::namespaced("web", "run"));
     // `Some(Cached/Live/Disabled)` are the options for mode when standalone search is unavailable
     // and the provider supports hosted search. `None` prevents emitting a hosted search tool.
-    let web_search_mode = (turn_context.config.use_search_mcp != Some(true)
+    let web_search_mode = (!suppress_native
         && !standalone_web_search_available
         && turn_context.provider.capabilities().web_search)
         .then_some(turn_context.config.web_search_mode.value());
@@ -1023,7 +1147,10 @@ fn code_mode_tools<'a>(
             return None;
         }
 
-        let spec = tool.spec();
+        let spec = tool
+            .code_mode_spec_override()
+            .map(Arc::new)
+            .unwrap_or_else(|| tool.spec());
         // Derive the name without serializing and augmenting every tool schema.
         let code_mode_name = match spec.as_ref() {
             ToolSpec::Function(_) | ToolSpec::Freeform(_) => {
@@ -1282,6 +1409,16 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
     add_collaboration_tools(context, registry);
 }
 
+fn suppress_native_search(turn: &TurnContext, apps_enabled: bool) -> bool {
+    turn.config.use_search_mcp == Some(true)
+        && apps_enabled
+        && turn
+            .config
+            .features
+            .required_value(Feature::StandaloneWebSearch)
+            != Some(true)
+}
+
 fn standalone_web_search_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {
     turn_context.provider.capabilities().web_search
         && (model_info.use_responses_lite
@@ -1404,36 +1541,31 @@ fn add_core_utility_tools(
         let handler = RequestUserInputHandler {
             available_modes: request_user_input_available_modes(features),
         };
-        let tool_mode = effective_tool_mode(turn_context, context.model_info);
-        let via_exec = exec_enabled(tool_mode, registry)
-            && !is_excluded_from_code_mode(turn_context, &handler.tool_name());
-        let via_search = tool_mode != ToolMode::CodeModeOnly
-            && tool_search_enabled(context.model_info, registry);
-        // Deferring a searchable tool activates native search. Preserve client-owned search.
-        let client_search = context.model_info.supports_search_tool
-            && context.dynamic_tools.iter().any(|tool| match tool {
-                DynamicToolSpec::Function(tool) => tool.name == TOOL_SEARCH_TOOL_NAME,
-                DynamicToolSpec::Namespace(namespace) => namespace.name == TOOL_SEARCH_TOOL_NAME,
-            });
-        let exposure = if client_search {
-            ToolExposure::DirectModelOnly
-        } else if via_exec {
-            ToolExposure::Deferred
-        } else if via_search {
-            ToolExposure::DeferredModelOnly
-        } else {
-            ToolExposure::DirectModelOnly
-        };
+        let exposure = context.request_tool_exposure(registry, &handler.tool_name());
         registry.add_with_exposure(handler, exposure);
     }
 
+    let catalog_uses_message_user = context.model_info.deferred_message_user_tools;
+    let message_namespace = if catalog_uses_message_user {
+        AsyncUserToolNamespace::MessageUser
+    } else {
+        AsyncUserToolNamespace::Functions
+    };
+    let can_defer_user_messages = catalog_uses_message_user
+        && features.enabled(Feature::DeferAsyncUserMessaging)
+        && tool_search_enabled(context.model_info, registry);
+    let model_only_message_exposure = if can_defer_user_messages {
+        ToolExposure::DeferredModelOnly
+    } else {
+        ToolExposure::DirectModelOnly
+    };
     if turn_context.config.experimental_request_user_input_enabled
         && !turn_context.root_capabilities_restricted
         && context
             .model_info
             .experimental_supported_tools
             .iter()
-            // Existing model catalogs still advertise the previous name.
+            // Older catalogs use send_user_message_async for structured questions.
             .any(|tool| {
                 matches!(
                     tool.as_str(),
@@ -1443,6 +1575,7 @@ fn add_core_utility_tools(
     {
         registry.add_with_exposure(
             RequestUserInputAsyncHandler {
+                namespace: message_namespace,
                 description: model_messages
                     .request_user_input_async_description()
                     .to_string(),
@@ -1450,7 +1583,7 @@ fn add_core_utility_tools(
                     .request_user_input_async_parameters_override()
                     .map(str::to_owned),
             },
-            ToolExposure::DirectModelOnly,
+            model_only_message_exposure,
         );
     }
 
@@ -1464,21 +1597,29 @@ fn add_core_utility_tools(
     let subagent_messages = features.subagent_async_messages_enabled
         && turn_context.session_source.parent_thread_id().is_some();
     if root_messages || subagent_messages {
-        let exposure = if features.async_messages_in_code_mode {
-            ToolExposure::Direct
-        } else {
-            ToolExposure::DirectModelOnly
+        let exposure = match (
+            can_defer_user_messages,
+            features.async_messages_in_code_mode,
+        ) {
+            (true, true) => ToolExposure::Deferred,
+            (false, true) => ToolExposure::Direct,
+            (_, false) => model_only_message_exposure,
         };
         registry.add_with_exposure(
-            SendMessageToUserAsyncHandler::new(model_messages.send_message_to_user_async()),
+            SendMessageToUserAsyncHandler::new(
+                message_namespace,
+                model_messages.send_message_to_user_async(),
+            ),
             exposure,
         );
     }
 
     if features.enabled(Feature::RequestPermissionsTool) {
-        registry.add(RequestPermissionsHandler {
+        let handler = RequestPermissionsHandler {
             per_environment_context: features.enabled(Feature::PerEnvironmentContext),
-        });
+        };
+        let exposure = context.request_tool_exposure(registry, &handler.tool_name());
+        registry.add_with_exposure(handler, exposure);
     }
 
     let code_mode = &turn_context.config.code_mode;
@@ -1520,7 +1661,17 @@ fn add_core_utility_tools(
         .iter()
         .any(|tool| tool == "clock");
     if current_time_reminder_enabled || model_has_clock {
-        registry.add(CurrentTimeHandler);
+        let handler = CurrentTimeHandler;
+        let mode = effective_tool_mode(turn_context, context.model_info);
+        let exposure = if features.enabled(Feature::DeferCurrentTimeTool)
+            && exec_enabled(mode, registry)
+            && !is_excluded_from_code_mode(turn_context, &handler.tool_name())
+        {
+            ToolExposure::Deferred
+        } else {
+            ToolExposure::Direct
+        };
+        registry.add_with_exposure(handler, exposure);
     }
     if features.enabled(Feature::SleepTool)
         && match turn_context.config.sleep_tool_mode {
@@ -1590,10 +1741,18 @@ fn add_core_utility_tools(
 fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
     let turn_context = context.turn_context;
     if collab_tools_enabled(turn_context, context.model_info) {
+        let lookup_enabled = turn_context
+            .config
+            .features
+            .enabled(Feature::ModelCatalogLookup);
         let expose_service_tier = turn_context
             .config
             .multi_agent_v2
             .expose_spawn_agent_service_tier;
+        let hide_model_catalog_in_context = turn_context
+            .config
+            .features
+            .enabled(Feature::HideModelCatalogInContext);
         if multi_agent_v2_enabled(turn_context) {
             let model_messages = ResolvedModelMessages::from_model(context.model_info);
             let v3 = turn_context.multi_agent_version == MultiAgentVersion::V3;
@@ -1653,12 +1812,29 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     agent_type_description(turn_context, context.default_agent_type_description);
                 let hide_spawn_agent_metadata =
                     turn_context.config.multi_agent_v2.hide_spawn_agent_metadata;
+                if lookup_enabled
+                    && turn_context
+                        .config
+                        .multi_agent_v2
+                        .expose_spawn_agent_model_overrides
+                    && context.tool_policy.allows(&ToolName::new(
+                        tool_namespace.map(str::to_owned),
+                        "spawn_agent",
+                    ))
+                {
+                    registry.add_with_exposure(ListAgentModelsHandler, exposure);
+                }
                 let spawn = multi_agent_v2_handler(
                     SpawnAgentHandlerV2::new(
                         SpawnAgentToolOptions {
                             available_models: turn_context.available_models.clone(),
                             expose_service_tier,
+                            expose_environment_ids: turn_context
+                                .config
+                                .multi_agent_v2
+                                .expose_spawn_agent_environment_ids,
                             multi_agent_version: turn_context.multi_agent_version,
+                            hide_model_catalog_in_context,
                             model_catalog_in_context: turn_context
                                 .config
                                 .features
@@ -1691,7 +1867,11 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     multi_agent_v2_handler(
                         SendMessageHandlerV2,
                         tool_namespace,
-                        description("send_message"),
+                        description("send_message").or_else(|| {
+                            turn_context.config.features.enabled(Feature::WakeOnAgentMessages).then_some(
+                                "Send a message to an existing agent. The message is delivered promptly and can wake an idle root if configured. Use followup_task to start a turn on an idle worker.",
+                            )
+                        }),
                         model_messages.multi_agent_tool_parameters_override("send_message"),
                     ),
                     exposure,
@@ -1753,10 +1933,19 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
             } else {
                 ToolExposure::Direct
             };
+            if lookup_enabled
+                && context.tool_policy.allows(&ToolName::namespaced(
+                    MULTI_AGENT_V1_NAMESPACE,
+                    "spawn_agent",
+                ))
+            {
+                registry.add(ListAgentModelsHandler);
+            }
             registry.add_with_exposure(
                 SpawnAgentHandler::new(SpawnAgentToolOptions {
                     available_models: turn_context.available_models.clone(),
                     multi_agent_version: turn_context.multi_agent_version,
+                    hide_model_catalog_in_context,
                     model_catalog_in_context: turn_context
                         .config
                         .features
@@ -1765,6 +1954,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     expose_agent_type: !turn_context.config.agent_roles.is_empty(),
                     hide_agent_type_model_reasoning: false,
                     expose_spawn_agent_model_overrides: true,
+                    expose_environment_ids: false,
                     expose_service_tier,
                     usage_hint_text: turn_context.config.multi_agent_v2.usage_hint_text.clone(),
                 }),
@@ -1835,11 +2025,12 @@ fn append_tool_search_executor(
 fn append_extension_tool_executors(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
+    suppress_native: bool,
     executors: impl IntoIterator<Item = Arc<dyn ToolExecutor>>,
     registry: &mut ToolRegistry,
 ) -> Option<ToolName> {
-    let standalone_web_search_enabled = turn_context.config.use_search_mcp != Some(true)
-        && standalone_web_search_enabled(turn_context, model_info);
+    let standalone_web_search_enabled =
+        !suppress_native && standalone_web_search_enabled(turn_context, model_info);
     let web_search_mode_on = turn_context.config.web_search_mode.value() != WebSearchMode::Disabled;
     let mut standalone_web_search_tool = None;
 
@@ -1890,4 +2081,4 @@ fn code_mode_namespace_name<'a>(
 
 #[cfg(test)]
 #[path = "spec_plan_tests.rs"]
-mod tests;
+pub(super) mod tests;

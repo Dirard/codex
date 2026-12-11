@@ -516,6 +516,7 @@ async fn switching_agent_threads_preserves_backend_voice_and_routes_pending_spee
             thread_id: source.to_string(),
             turn: Turn {
                 id: turn_id.into(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items: vec![ThreadItem::untimed(answer.clone())],
                 items_view: TurnItemsView::Summary,
@@ -537,7 +538,6 @@ async fn switching_agent_threads_preserves_backend_voice_and_routes_pending_spee
         test_thread_session(source, app.config.cwd.to_path_buf()),
         Vec::new(),
     );
-    source_channel.store.lock().await.active = true;
     app.threads
         .thread_event_channels
         .insert(source, source_channel);
@@ -604,13 +604,14 @@ async fn switching_agent_threads_preserves_backend_voice_and_routes_pending_spee
         vec![serde_json::json!({"threadId": source.to_string()})]
     );
     // Resuming the ended owner must keep its newly attached subscription.
-    app.detach_current_thread_for_navigation(&mut app_server, Some(source))
+    let owner = app_server.backend_id();
+    app.detach_current_thread_for_navigation(&mut app_server, Some(owner.thread(source)))
         .await;
     assert_eq!(
         recorded_params(&requests, "thread/unsubscribe"),
         vec![serde_json::json!({"threadId": target.to_string()})]
     );
-    app.detach_current_thread_for_navigation(&mut app_server, Some(ThreadId::new()))
+    app.detach_current_thread_for_navigation(&mut app_server, Some(owner.thread(ThreadId::new())))
         .await;
     assert!(
         recorded_params(&requests, "thread/unsubscribe")
@@ -885,6 +886,7 @@ async fn replay_reconciles_only_matching_voice_captions_one_for_one() {
         .insert(source, records);
     let voice = Turn {
         id: "voice-turn".into(),
+        client_turn_id: None,
         root_turn_id: None,
         items: vec![
             ThreadItem::untimed(test_user_message(
@@ -1007,7 +1009,7 @@ async fn inactive_voice_replay_is_bounded_and_discarded_with_its_thread() {
     let (mut app, _events, _ops) = make_test_app_with_channels().await;
     let ids = (0..17).map(|_| ThreadId::new()).collect::<Vec<_>>();
     for (index, thread_id) in ids.iter().enumerate() {
-        app.retain_inactive_realtime_transcript(
+        app.threads.retain_inactive_realtime_transcript(
             *thread_id,
             &ServerNotification::ThreadRealtimeTranscriptDone(
                 codex_app_server_protocol::ThreadRealtimeTranscriptDoneNotification {
@@ -1160,6 +1162,7 @@ async fn unrendered_buffered_items_do_not_consume_retained_captions() {
                 thread_id: source.to_string(),
                 turn: Turn {
                     id: turn_id.into(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items: items.into_iter().map(ThreadItem::untimed).collect(),
                     items_view: TurnItemsView::Summary,
@@ -1226,6 +1229,37 @@ async fn unrendered_buffered_items_do_not_consume_retained_captions() {
             "{text} should survive replay"
         );
     }
+}
+
+#[tokio::test]
+async fn switching_after_voice_ends_keeps_the_caption_for_display_and_replay() {
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let parent = ThreadId::new();
+    app.bind_thread_view(Some(parent));
+    crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, parent);
+    app.chat_widget.handle_server_notification(
+        ServerNotification::ThreadRealtimeTranscriptDone(
+            codex_app_server_protocol::ThreadRealtimeTranscriptDoneNotification {
+                thread_id: parent.to_string(),
+                role: "assistant".into(),
+                text: "spoken complete".into(),
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    app.chat_widget.reset_realtime_conversation();
+
+    let key = app.thread_view_key(ThreadId::new());
+    let (child, _, _, _) = make_chatwidget_manual_with_sender().await;
+    app.insert_attached_widget(key, child);
+    app.select_loaded_view(key);
+
+    assert_eq!(
+        app.threads.pending_realtime_transcript_replay[&parent][0].text,
+        "spoken complete"
+    );
+    let peer = app.view_for_thread_mut(parent).unwrap();
+    assert_eq!(peer.chat_widget.take_realtime_transcript_history().len(), 1);
 }
 
 #[tokio::test]
@@ -1339,7 +1373,7 @@ async fn inactive_caption_precedes_later_buffered_turn_without_start_event() {
     for include_delta in [false, true] {
         let (mut app, _initial_events, _ops) = make_test_app_with_channels().await;
         let source = ThreadId::new();
-        app.retain_inactive_realtime_transcript(
+        app.threads.retain_inactive_realtime_transcript(
             source,
             &ServerNotification::ThreadRealtimeTranscriptDone(
                 codex_app_server_protocol::ThreadRealtimeTranscriptDoneNotification {
@@ -1349,7 +1383,7 @@ async fn inactive_caption_precedes_later_buffered_turn_without_start_event() {
                 },
             ),
         );
-        app.retain_inactive_realtime_transcript(
+        app.threads.retain_inactive_realtime_transcript(
             source,
             &turn_started_notification(source, "later-turn"),
         );
@@ -1447,6 +1481,7 @@ async fn rejected_realtime_speech_restores_the_delegated_final_answer() -> Resul
             thread_id: thread_id.to_string(),
             turn: Turn {
                 id: "rejected-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items: vec![ThreadItem::untimed(answer)],
                 items_view: TurnItemsView::Summary,
@@ -1546,6 +1581,7 @@ async fn switching_threads_retains_undelivered_voice_answer_after_replay_evictio
             thread_id: original.to_string(),
             turn: Turn {
                 id: "switched-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items: vec![ThreadItem::untimed(answer)],
                 items_view: TurnItemsView::Summary,
@@ -1634,6 +1670,7 @@ async fn switching_threads_retains_undelivered_voice_answer_after_replay_evictio
             session: Some(test_thread_session(original, app.config.cwd.to_path_buf())),
             turns: vec![Turn {
                 id: "replayed-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items: vec![ThreadItem::untimed(replayed_item)],
                 items_view: TurnItemsView::Summary,
@@ -1854,6 +1891,7 @@ async fn delegated_final_speech_reaches_app_server_once_and_stale_speech_is_reje
             thread_id: thread_id.to_string(),
             turn: Turn {
                 id: turn_id.to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items: vec![ThreadItem::untimed(answer)],
                 items_view: TurnItemsView::Summary,
@@ -1932,6 +1970,7 @@ async fn delegated_final_speech_reaches_app_server_once_and_stale_speech_is_reje
             thread_id: thread_id.to_string(),
             turn: Turn {
                 id: second_turn.to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items: vec![ThreadItem::untimed(second_answer)],
                 items_view: TurnItemsView::Summary,
@@ -2207,11 +2246,10 @@ async fn microphone_channel_is_machine_local_across_project_and_remote_transitio
     app.app_server_target = AppServerTarget::Remote {
         endpoint: crate::resolve_remote_addr("ws://127.0.0.1:9")?,
     };
-    app.chat_widget
-        .handle_thread_session_quiet(test_thread_session(
-            ThreadId::new(),
-            remote.path().to_path_buf(),
-        ));
+    app.configure_test_session_quiet(test_thread_session(
+        ThreadId::new(),
+        remote.path().to_path_buf(),
+    ));
     app.persist_realtime_input_channel(
         std::num::NonZeroU16::new(/*n*/ 1)
             .map(codex_config::config_toml::MicrophoneChannels::Single),

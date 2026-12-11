@@ -11,6 +11,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::guardian::input_budget::CheckpointRecovery;
+use crate::session::SkipExecutorCapabilityDiscovery;
 use codex_features::Feature;
 use codex_guardian_reviewer::ReviewerPool;
 use codex_guardian_reviewer::ReviewerRequest;
@@ -68,6 +69,10 @@ impl PreparedGuardianContext {
         key.root_evidence = context.root_evidence.clone();
         key.root_review_version = root_review_version;
         key.parent_reset_version = history.reset_version;
+        key.encrypted_namespace = context
+            .encrypted_mcp_call
+            .as_ref()
+            .map(|call| (call.connector_id.clone(), Arc::clone(&call.declaration)));
         let inference = crate::guardian::GuardianInferenceContext::for_config(
             &context.turn().config,
             &parent.services.thread_extension_data,
@@ -126,14 +131,6 @@ impl PreparedGuardianContext {
             self.reviewer_selection,
             self.parent_compaction.as_ref(),
         );
-        let mut config = self.config.clone();
-        if self.inference.is_none() {
-            config.model_provider.supports_websockets &= self
-                .parent
-                .services
-                .model_client
-                .responses_websocket_enabled();
-        }
         let mut options = crate::StartThreadOptions {
             request_country: self.context.request_country.clone(),
             prompt_cache_key: self.parent.services.model_client.prompt_cache_key_policy(),
@@ -166,8 +163,12 @@ impl PreparedGuardianContext {
             ),
             inherited_environments: Some(self.context.environments().clone()),
             client_mcp_extensions: self.parent.services.client_mcp_extensions.clone(),
-            ..crate::StartThreadOptions::new(config)
+            ..crate::StartThreadOptions::new(self.config.clone())
         };
+        // Guardian reviewer tools are registered explicitly and use no executor inventory.
+        options
+            .thread_extension_init
+            .insert(SkipExecutorCapabilityDiscovery);
         if self
             .context
             .turn()
@@ -184,6 +185,14 @@ impl PreparedGuardianContext {
                 .insert(crate::guardian::GuardianReviewerInference(Arc::clone(
                     inference,
                 )));
+        } else {
+            self.parent
+                .services
+                .model_client
+                .inherit_websocket_settings(
+                    &mut options.config.model_provider,
+                    &mut options.thread_extension_init,
+                );
         }
         (options, state)
     }
@@ -198,6 +207,10 @@ impl PreparedGuardianContext {
     ) -> GuardianReviewSession {
         let session = Arc::clone(&thread.session);
         let extensions = &session.services.thread_extension_data;
+        // Compaction can replay encrypted history between verdicts on this reviewer.
+        if let Some((_, declaration)) = &context.encrypted_namespace {
+            extensions.insert_arc(Arc::clone(declaration));
+        }
         if extensions
             .get::<crate::guardian_review::ShadowReviewSession>()
             .is_none()

@@ -482,6 +482,9 @@ impl ChatWidget {
             SlashCommand::Side | SlashCommand::Btw => {
                 self.request_empty_side_conversation(cmd);
             }
+            SlashCommand::Dot => self
+                .app_event_tx
+                .send(AppEvent::Dot(crate::dot::Event::Open(None))),
             SlashCommand::Agents => {
                 self.app_event_tx.send(AppEvent::OpenAgentsOverview);
             }
@@ -599,7 +602,7 @@ impl ChatWidget {
             )),
             SlashCommand::Warnings => self.app_event_tx.send(AppEvent::OpenWarnings),
             SlashCommand::Status => {
-                let quota_request = self.should_prefetch_rate_limits().then(uuid::Uuid::new_v4);
+                let quota_request = self.rate_limit_source().map(|_| uuid::Uuid::new_v4());
                 self.show_status(quota_request);
                 if let Some(request_id) = quota_request {
                     self.app_event_tx.send(AppEvent::RefreshRateLimits {
@@ -667,7 +670,15 @@ impl ChatWidget {
                 self.add_connectors_output();
             }
             SlashCommand::Plugins => {
-                self.add_plugins_output();
+                if self.thread_params_mode == crate::ThreadParamsMode::Cloud
+                    && self.config.features.enabled(Feature::Plugins)
+                {
+                    self.open_cloud_plugins_popup();
+                    self.defer_input_until_settings_applied();
+                    self.app_event_tx.send(AppEvent::RefreshPluginMentions);
+                } else {
+                    self.add_plugins_output();
+                }
             }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {
@@ -1355,6 +1366,7 @@ impl ChatWidget {
             token_activity_command_enabled: self.has_codex_backend_auth,
             goal_command_enabled: self.config.features.enabled(Feature::Goals),
             pets_command_enabled: self.pets_enabled(),
+            dots_enabled: self.config.features.enabled(Feature::TuiDots),
             service_tier_commands_enabled: !self.current_model_service_tier_commands().is_empty(),
             daybreak_command_description: self.daybreak_command_description(),
             voice_command_enabled: self.realtime_conversation_available_for_thread,
@@ -1435,6 +1447,7 @@ impl ChatWidget {
             | SlashCommand::Side
             | SlashCommand::Btw
             | SlashCommand::Keymap
+            | SlashCommand::Dot
             | SlashCommand::Agents
             | SlashCommand::MultiAgents
             | SlashCommand::Permissions

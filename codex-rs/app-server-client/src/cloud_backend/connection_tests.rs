@@ -15,14 +15,27 @@ use wiremock::matchers::header;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
-#[tokio::test]
-async fn cli_cloud_checks_policy_for_the_workspace_selected_at_connect() -> Result<()> {
+async fn connect_with_requirements(
+    device: &str,
+    initial_workspace: &str,
+    selected_workspace: &str,
+) -> Result<crate::AppServerClient> {
+    use codex_config::test_support::CloudConfigBundleFixture;
+
     let home = tempfile::tempdir()?;
-    let overrides = codex_config::LoaderOverrides::without_managed_config_for_tests();
+    let path = home.path().join("requirements.toml");
+    std::fs::write(&path, device)?;
+    let overrides = codex_config::LoaderOverrides {
+        system_requirements_path: Some(path),
+        ..codex_config::LoaderOverrides::without_managed_config_for_tests()
+    };
+    let bundle =
+        |contents: &str| CloudConfigBundleFixture::loader_with_enterprise_requirement(contents);
     let mut config = crate::legacy_core::config::ConfigBuilder::default()
         .codex_home(home.path().to_owned())
         .fallback_cwd(Some(home.path().to_owned()))
         .loader_overrides(overrides.clone())
+        .cloud_config_bundle(bundle(initial_workspace))
         .without_project_context()
         .build()
         .await?;
@@ -39,26 +52,93 @@ async fn cli_cloud_checks_policy_for_the_workspace_selected_at_connect() -> Resu
         "last_refresh": "2026-01-01T00:00:00Z"
     }"#,
     )?;
-    let result = connect_cli(
+    connect_cli(
         &config,
         overrides,
         /*strict_config*/ false,
         async |_, auth, _| {
             assert_eq!(auth.get_account_id().as_deref(), Some("new-workspace"));
-            let mut bundle = codex_config::CloudConfigBundle::default();
-            bundle.requirements_toml.enterprise_managed.push(
-                codex_config::CloudRequirementsFragment {
-                    id: "requirements".into(),
-                    name: "New workspace policy".into(),
-                    contents: "allowed_approval_policies = [\"never\"]".into(),
-                },
-            );
-            Ok(codex_config::CloudConfigBundleLoader::new(
-                std::future::ready(Ok(Some(bundle))),
-            ))
+            Ok(bundle(selected_workspace))
         },
     )
+    .await
+}
+
+#[tokio::test]
+async fn cli_cloud_connects_when_workspace_execution_requirements_change() -> Result<()> {
+    let device = r#"
+allowed_sandbox_modes = ["read-only", "workspace-write"]
+[features]
+[network_proxy]
+enabled = true
+"#;
+    let client = connect_with_requirements(
+        device,
+        r#"
+additional_developer_instructions = "Use the local toolchain."
+[features]
+hooks = false
+"#,
+        r#"
+additional_developer_instructions = "Use the workspace toolchain."
+allowed_web_search_modes = ["cached"]
+[features]
+hooks = true
+"#,
+    )
+    .await?;
+    client.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_cloud_rejects_a_change_to_client_transport() {
+    let result = connect_with_requirements(
+        "",
+        "[features]\nsystem_proxy_fallback = false",
+        "[features]\nsystem_proxy_fallback = true",
+    )
     .await;
+    assert_eq!(
+        result.err().expect("client transport changed").to_string(),
+        "Managed Cloud login requirements changed. Reopen Codex to reload them."
+    );
+}
+
+#[tokio::test]
+async fn cli_cloud_rejects_device_policy_even_when_the_workspace_also_sets_it() {
+    for policy in [
+        "[features]\nhooks = true",
+        r#"additional_developer_instructions = "Use the approved toolchain.""#,
+    ] {
+        let result = connect_with_requirements(policy, policy, policy).await;
+        assert_eq!(
+            result
+                .err()
+                .expect("device policy cannot be delivered to Cloud")
+                .to_string(),
+            "Cloud cannot enforce managed execution requirements"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cli_cloud_rejects_a_disallowed_workspace() {
+    let device = r#"allowed_chatgpt_workspaces = ["allowed-workspace"]"#;
+    let result = connect_with_requirements(device, "", "").await;
+    assert_eq!(
+        result
+            .err()
+            .expect("selected workspace is prohibited")
+            .to_string(),
+        "Sign in with ChatGPT and reopen Codex to use Cloud."
+    );
+}
+
+#[tokio::test]
+async fn cli_cloud_checks_policy_for_the_workspace_selected_at_connect() {
+    let result =
+        connect_with_requirements("", "", r#"allowed_approval_policies = ["never"]"#).await;
     assert_eq!(
         result
             .err()
@@ -66,7 +146,6 @@ async fn cli_cloud_checks_policy_for_the_workspace_selected_at_connect() -> Resu
             .to_string(),
         "Cloud cannot enforce managed execution requirements"
     );
-    Ok(())
 }
 
 #[tokio::test]
@@ -102,6 +181,7 @@ async fn rejected_rename_preserves_loaded_cloud_thread_name() -> Result<()> {
             "approvalPolicy": "never", "approvalsReviewer": "user",
             "sandbox": {"type": "readOnly"},
         }))?)),
+        user_config_files: vec![],
         warned_partial_history: None,
     };
     Mock::given(method("POST"))
@@ -198,6 +278,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
             workspace_routing: None,
         },
         loaded: Some(cached.clone()),
+        user_config_files: vec![],
         warned_partial_history: None,
     };
     let (output, mut notifications) = mpsc::unbounded_channel();
@@ -315,6 +396,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                 .chain(stream::pending())
                 .boxed(),
                 first: Some(cloud::Event::ServerRequest(Default::default())),
+                restored_turn_id: None,
                 ack,
             })
         }),
@@ -343,14 +425,274 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
         matches!(notifications.try_recv()?,AppServerEvent::ThreadStreamReconnected(id) if id=="t")
     );
     assert_eq!(replies.thread_status("t"), Some(&cloud::ThreadStatus::Idle));
+    let (ack, received) = oneshot::channel();
+    replies.select_loaded_thread("t", &mut requests, &output, ack);
+    assert_eq!(received.await??.unwrap(), false);
     // Installation must not erase a warning already emitted by the refreshed history.
     let (commands, receiver) = mpsc::channel(1);
     drop(commands);
     run_worker(receiver, &mut requests, &mut replies, &output).await;
     assert_eq!(requests.warned_partial_history.as_deref(), Some("t"));
 
-    // A quiet Attach cannot prove that no whole turn was missed while disconnected.
+    // Only a terminal header accepted by the caller may retire this stream.
+    replies.idle.as_mut().unwrap().attempts = 7;
+    let (arrived, mut observed) = mpsc::unbounded_channel();
+    // A server rejection proves the interrupt reached Cloud while ListTurns was pending.
+    Mock::given(method("POST"))
+        .and(path(
+            "/oaiproto.codex_app_server_backend.ThreadService/InterruptTurn",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/grpc")
+                .insert_header("grpc-status", "7"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let attempt = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path(
+            "/oaiproto.codex_app_server_backend.ThreadService/ListTurns",
+        ))
+        .respond_with(move |_: &wiremock::Request| {
+            let response =
+                ResponseTemplate::new(200).insert_header("content-type", "application/grpc");
+            match attempt.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    let _ = arrived.send(());
+                    response.set_delay(std::time::Duration::from_secs(60))
+                }
+                1 => response.insert_header("grpc-status", "14"),
+                2 => response.insert_header("grpc-status", "8"),
+                3 => response.insert_header("grpc-status", "7"),
+                // One completed turn "u".
+                _ => response.set_body_bytes(
+                    b"\x00\x00\x00\x00\x09\x0a\x07\x0a\x05\x22\x01u\x40\x01".to_vec(),
+                ),
+            }
+        })
+        .expect(7)
+        .mount(&server)
+        .await;
+    let (client, commands, _) = CloudClient::channel(/*capacity*/ 1);
+    let probe = async move {
+        let handle = client.request_handle();
+        let check =
+            |turn| handle.probe_restored_turn("t".into(), turn, std::time::Duration::from_secs(8));
+        let mut pending = Box::pin(check("u"));
+        tokio::select! {
+            arrived = observed.recv() => assert_eq!(arrived, Some(())),
+            _ = &mut pending => panic!("expected a pending header read"),
+        }
+        let interrupt = handle.request(protocol::ClientRequest::TurnInterrupt {
+            request_id: protocol::RequestId::Integer(0),
+            params: protocol::TurnInterruptParams {
+                thread_id: "t".into(),
+                turn_id: "u".into(),
+            },
+        });
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("header read blocked interrupt"),
+            result = interrupt => assert!(result?.is_err()),
+        }
+        for kind in [
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::Other,
+        ] {
+            let Err(crate::TypedRequestError::Transport { source, .. }) = check("u").await else {
+                panic!("probe lost the recovery error classification");
+            };
+            assert_eq!(source.kind(), kind);
+        }
+        let Err(crate::TypedRequestError::Transport { source, .. }) = pending.await else {
+            panic!("replacement should cancel the stalled probe");
+        };
+        assert_eq!(source.kind(), io::ErrorKind::ConnectionAborted);
+        assert!(check("other").await?.is_none());
+        let canceled = check("u").await?.unwrap();
+        let confirmed = check("u").await?.unwrap();
+        assert!(canceled.send(()).is_err());
+        assert!(notifications.try_recv().is_err());
+        confirmed.send(()).unwrap();
+        let Some(AppServerEvent::ThreadStreamDisconnected(error)) = notifications.recv().await
+        else {
+            panic!("expected ordered recovery");
+        };
+        assert_eq!((error.thread_id.as_str(), error.will_retry), ("t", true));
+        Ok::<(), color_eyre::Report>(())
+    };
+    let ((), checked) = tokio::join!(
+        run_worker(commands, &mut requests, &mut replies, &output),
+        probe
+    );
+    checked?;
+    assert!(replies.active.is_none());
+    assert_eq!(replies.idle.as_ref().unwrap().attempts, 0);
+    assert_eq!(requests.loaded.as_ref(), Some(&cached));
+    server.verify().await;
+
+    // A restored terminal header requires reconciliation while displayed,
+    // including after returning to a parked stream. While away, forward it normally.
+    let scenarios = [
+        "prefix",
+        "leaving",
+        "caught up",
+        "returned",
+        "parked",
+        "other backend",
+    ];
     let attach_path = "/oaiproto.codex_app_server_backend.ThreadService/Attach";
+    // Attach.notification -> turn/completed on thread "t" for turn "u".
+    Mock::given(method("POST"))
+        .and(path(attach_path))
+        .respond_with(ResponseTemplate::new(200)
+            .insert_header("content-type", "application/grpc")
+            .set_body_bytes(b"\x00\x00\x00\x00\x11\x0a\x0f\xba\x01\x0c\x12\x0a\x0a\x01t\x12\x05\x22\x01u\x40\x01".to_vec()))
+        .expect(scenarios.len() as u64)
+        .mount(&server)
+        .await;
+    let (output, mut notifications) = mpsc::unbounded_channel();
+    for scenario in scenarios {
+        let completed = requests.client.attach("t").await?.next().await.unwrap()?;
+        let (mut sender, receiver) = futures::channel::mpsc::channel(1);
+        let cloud::Event::Transcript(frame) = &completed else {
+            unreachable!()
+        };
+        let frame = frame.clone();
+        let delta = |text: &str| {
+            let mut frame = frame.clone();
+            frame.update = cloud::TranscriptUpdate::AgentMessageDelta(cloud::ItemDelta {
+                turn_id: "next".into(),
+                item_id: "reply".into(),
+                delta: text.into(),
+            });
+            Ok(cloud::Event::Transcript(frame))
+        };
+        if matches!(scenario, "prefix" | "leaving") {
+            assert!(sender.try_send(delta("Buffered reply")).is_ok());
+        }
+        let mut header = Some(completed);
+        let first = if matches!(scenario, "prefix" | "leaving") {
+            header.take()
+        } else {
+            None
+        };
+        let (ack, installed) = oneshot::channel();
+        replies.idle.as_mut().unwrap().held = Some((
+            "t".into(),
+            std::time::Duration::from_secs(8),
+            Box::pin(async move {
+                Some(idle::Opened {
+                    stream: receiver.boxed(),
+                    first,
+                    ack,
+                    restored_turn_id: Some("u".into()),
+                })
+            }),
+        ));
+        replies.next_event(&output).await;
+        installed.await??;
+        if let Some(header) = header {
+            replies.next_event(&output).await;
+            assert!(
+                matches!(notifications.try_recv()?, AppServerEvent::ThreadStreamReconnected(id) if id=="t")
+            );
+            if matches!(scenario, "returned" | "parked") {
+                replies.install_replacement("other", (stream::pending().boxed(), None), &output);
+            }
+            if matches!(scenario, "returned" | "parked" | "other backend") {
+                let (identified, mut turn) = oneshot::channel();
+                assert!(replies.retain_for_navigation("t", &output, identified));
+                assert_eq!(turn.try_recv()?, "u");
+            }
+            if scenario == "other backend" {
+                // The hidden backend still reports account inventory through this stream.
+                let archived = b"\x22\x05\x12\x03\x0a\x01x";
+                assert!(
+                    sender
+                        .try_send(Ok(cloud::Event::Notification(archived.as_slice().into())))
+                        .is_ok()
+                );
+                replies.next_event(&output).await;
+                assert!(
+                    matches!(notifications.try_recv()?, AppServerEvent::CloudInventoryChanged(Some(n)) if matches!(*n, protocol::ServerNotification::ThreadArchived(ref archived) if archived.thread_id == "x"))
+                );
+            }
+            if scenario == "returned" {
+                replies.promote_parked("t", &output);
+                assert!(is_release_for(&notifications.try_recv()?, "other"));
+            }
+            assert!(sender.try_send(Ok(header)).is_ok());
+            replies.next_event(&output).await;
+            if matches!(scenario, "parked" | "other backend") {
+                assert!(
+                    matches!(notifications.try_recv()?, AppServerEvent::ServerNotification(n)
+                    if matches!(*n, protocol::ServerNotification::TurnCompleted(ref completed)
+                        if completed.thread_id == "t" && completed.turn.id == "u"))
+                );
+                if scenario == "parked" {
+                    assert!(is_release_for(&notifications.try_recv()?, "t"));
+                }
+                assert!(notifications.try_recv().is_err());
+                if scenario == "parked" {
+                    replies.admit_turn("other", &output)?;
+                    replies.detach("other");
+                }
+                replies.detach("t");
+                continue;
+            }
+        }
+        if matches!(scenario, "prefix" | "leaving") {
+            if scenario == "leaving" {
+                replies.install_replacement("other", (stream::pending().boxed(), None), &output);
+            } else if replies.active.is_some() {
+                replies.next_event(&output).await;
+            }
+            assert!(
+                matches!(notifications.try_recv()?, AppServerEvent::ServerNotification(n)
+                if matches!(*n, protocol::ServerNotification::AgentMessageDelta(ref d)
+                    if d.turn_id == "next" && d.delta == "Buffered reply"))
+            );
+        }
+        if scenario == "leaving" {
+            assert!(
+                sender.try_send(delta(" while away")).is_ok(),
+                "switch closed the running reply"
+            );
+            replies.next_event(&output).await;
+            assert!(
+                matches!(notifications.try_recv()?, AppServerEvent::ServerNotification(n)
+                if matches!(*n, protocol::ServerNotification::AgentMessageDelta(ref d)
+                    if d.turn_id == "next" && d.delta == " while away"))
+            );
+            replies.promote_parked("t", &output);
+            assert!(is_release_for(&notifications.try_recv()?, "other"));
+        }
+        if replies.active.is_some() {
+            replies.next_event(&output).await;
+        }
+        let event = notifications.try_recv()?;
+        let AppServerEvent::ThreadStreamDisconnected(loss) = event else {
+            panic!("a header alone must not release queued input ({scenario}): {event:?}");
+        };
+        assert_eq!(
+            (
+                loss.thread_id.as_str(),
+                loss.turn_id.as_str(),
+                loss.will_retry
+            ),
+            ("t", "u", true)
+        );
+        assert!(notifications.try_recv().is_err());
+        assert!(replies.active.is_none());
+    }
+
+    server.verify().await;
+
+    // A quiet Attach cannot prove that no whole turn was missed while disconnected.
     for (idle, statuses, outcome) in [
         (true, &[][..], "pat"),
         (true, &["quiet"][..], "install"),
@@ -415,6 +757,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
             client: Arc::clone(&requests.client),
             account: requests.account.clone(),
             loaded: Some(cached.clone()),
+            user_config_files: vec![],
             warned_partial_history: Some("t".into()),
         };
         let worker = tokio::spawn(async move {
@@ -491,6 +834,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                     request_id: protocol::RequestId::Integer(5),
                     params: protocol::ThreadTurnsListParams {
                         thread_id: "t".into(),
+                        defer_images: false,
                         cursor: None,
                         limit: Some(5),
                         sort_direction: Some(protocol::SortDirection::Desc),
@@ -531,6 +875,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                     history?,
                     protocol::ThreadTurnsListResponse {
                         data: Vec::new(),
+                        items_revision: None,
                         next_cursor: None,
                         backwards_cursor: None,
                     }
@@ -576,7 +921,11 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
             } else {
                 // The wiremock response is finite: it must never ACK a live installation.
                 assert_eq!(
-                    release.install().await.unwrap_err().kind(),
+                    release
+                        .install(/*restored_turn_id*/ None)
+                        .await
+                        .unwrap_err()
+                        .kind(),
                     std::io::ErrorKind::ConnectionAborted,
                 );
                 assert!(client.next_event().now_or_never().is_none());
@@ -675,6 +1024,7 @@ async fn assert_abandoned_request_unblocks_worker(
         client: Arc::new(native),
         account: account.clone(),
         loaded: None,
+        user_config_files: vec![],
         warned_partial_history: None,
     };
     tokio::spawn(async move {
@@ -736,6 +1086,11 @@ async fn assert_abandoned_request_unblocks_worker(
     Ok(())
 }
 
+fn is_release_for(event: &AppServerEvent, thread_id: &str) -> bool {
+    matches!(event, AppServerEvent::CloudInventoryChanged(Some(n))
+        if matches!(n.as_ref(), protocol::ServerNotification::ThreadClosed(c) if c.thread_id == thread_id))
+}
+
 #[tokio::test]
 async fn failed_replacement_keeps_old_thread_until_new_attachment_succeeds() -> Result<()> {
     let (output, mut notifications) = mpsc::unbounded_channel();
@@ -768,6 +1123,7 @@ async fn failed_replacement_keeps_old_thread_until_new_attachment_succeeds() -> 
     replies
         .replace("new", async { Ok(stream) }, &output)
         .await?;
+    assert!(is_release_for(&notifications.try_recv()?, "old"));
     replies.detach("old");
     assert!(replies.admit_turn("old", &output).is_err());
     replies
@@ -780,7 +1136,13 @@ async fn failed_replacement_keeps_old_thread_until_new_attachment_succeeds() -> 
     replies.admit_turn("new", &output)?;
 
     let _ = close.send(());
-    assert!(replies.admit_turn("new", &output).is_err());
+    let rejection = replies.admit_turn("new", &output).unwrap_err();
+    let error = request_result(Err(rejection.into())).unwrap_err();
+    assert_eq!(error.code, -32602);
+    assert_eq!(
+        error.data,
+        Some(serde_json::json!("missingReplyAttachment"))
+    );
     let AppServerEvent::ThreadStreamDisconnected(notification) = notifications.try_recv()? else {
         panic!("expected a disconnect notification");
     };
@@ -834,7 +1196,7 @@ async fn outgoing_burst_retains_only_live_native_replies() -> Result<()> {
             let (output, mut events) = mpsc::unbounded_channel();
             let mut replies = Replies::default();
             let (input, receiver) = futures::channel::mpsc::unbounded();
-            replies.install("t", receiver.boxed(), /*first_event*/ None, &output);
+            replies.install_replacement("t", (receiver.boxed(), None), &output);
             // These frames are ready when navigation commits. The producer stays open.
             for _ in 0..PREPARED_EVENT_LIMIT {
                 input.unbounded_send(Ok(cloud::Event::Notification(idle.as_slice().into())))?;
@@ -851,13 +1213,16 @@ async fn outgoing_burst_retains_only_live_native_replies() -> Result<()> {
 
             let turn = observer.now_or_never().expect("probe settled").ok();
             let mut text = String::new();
+            let mut released = false;
             while let Ok(event) = events.try_recv() {
+                released |= is_release_for(&event, "t");
                 if let AppServerEvent::ServerNotification(notification) = event
                     && let protocol::ServerNotification::AgentMessageDelta(delta) = *notification
                 {
                     text.push_str(&delta.delta);
                 }
             }
+            assert_eq!(released, !live);
             let expected = if live {
                 (Some("u"), true, "d")
             } else {
@@ -878,6 +1243,7 @@ async fn retained_native_reply_continues_across_selection_until_its_turn_finishe
     let (delta, done) = native_reply_events().await?;
     let (mut client, _, output) = CloudClient::channel(/*capacity*/ 1);
     let mut replies = Replies::default();
+    client.stream_losses = replies.stream_losses.clone();
     let (input, receiver) = futures::channel::mpsc::unbounded();
     replies
         .replace("t", async { Ok(receiver.boxed()) }, &output)
@@ -944,7 +1310,235 @@ async fn retained_native_reply_continues_across_selection_until_its_turn_finishe
         if matches!(*n, protocol::ServerNotification::TurnCompleted(ref turn) if turn.thread_id == "t" && turn.turn.id == "u"))
     );
     assert!(!replies.retain_for_navigation("t", &output, oneshot::channel().0));
+    assert!(is_release_for(&client.next_event().await.unwrap(), "t"));
     replies.admit_turn("other", &output)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepared_resume_classifies_only_the_requested_archived_thread() -> Result<()> {
+    let server = MockServer::start().await;
+    // ProtocolError.data contains {"errorType":"thread_archived","threadId":"a"}.
+    Mock::given(method("POST"))
+        .and(path(
+            "/oaiproto.codex_app_server_backend.ThreadService/UpdateConfig",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/grpc")
+                .insert_header("grpc-status", "9")
+                .insert_header("grpc-message", "private diagnostic")
+                .insert_header(
+                    "grpc-status-details-bin",
+                    "EjMqMQoeCgllcnJvclR5cGUSERoPdGhyZWFkX2FyY2hpdmVkCg8KCHRocmVhZElkEgMaAWE",
+                ),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let mut requests = requests::Requests {
+        client: Arc::new(cloud::Client::new(
+            &codex_http_client::HttpClientFactory::new(
+                codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+            ),
+            &server.uri(),
+            cloud::Credentials::new("synthetic-bearer", "synthetic-account")?,
+        )?),
+        account: serde_json::from_value(serde_json::json!({"requiresOpenaiAuth": true}))?,
+        user_config_files: vec![],
+        loaded: None,
+        warned_partial_history: None,
+    };
+    let mut replies = Replies::default();
+    let (output, _events) = mpsc::unbounded_channel();
+    for (id, expected) in [
+        (
+            "a",
+            protocol::JSONRPCErrorError {
+                code: -32600,
+                message: "Cloud conversation a is archived.".into(),
+                data: Some(serde_json::json!({"errorType": "thread_archived", "threadId": "a"})),
+            },
+        ),
+        (
+            "b",
+            protocol::JSONRPCErrorError {
+                code: -32000,
+                message:
+                    "Cloud may have resumed this conversation. Check its status before retrying."
+                        .into(),
+                data: None,
+            },
+        ),
+    ] {
+        let request = protocol::ClientRequest::ThreadResume {
+            request_id: protocol::RequestId::Integer(1),
+            params: protocol::ThreadResumeParams {
+                thread_id: id.into(),
+                exclude_turns: true,
+                ..Default::default()
+            },
+        };
+        let (_scoped, history) = mpsc::channel(1);
+        let (ready, response) = oneshot::channel();
+        assert!(
+            prepare_thread_resume(
+                request,
+                history,
+                ready,
+                &mut requests,
+                &mut replies,
+                &output
+            )
+            .await
+            .is_none()
+        );
+        assert_eq!(response.await??, Err(expected));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn selecting_a_parked_cloud_thread_restores_command_admission() -> Result<()> {
+    use crate::CloudUserMessageReceipt::Started;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (observed, mut paths) = mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await?;
+        let mut connection = h2::server::handshake(socket).await?;
+        let mut attachments = Vec::new();
+        while let Some(request) = connection.accept().await {
+            let (request, mut reply) = request?;
+            let rpc = request.uri().path().rsplit('/').next().unwrap();
+            observed.send(rpc.to_owned())?;
+            let response = http::Response::builder()
+                .header("content-type", "application/grpc")
+                .body(())?;
+            let mut stream = reply.send_response(response, /*end_of_stream*/ false)?;
+            let frame: &[u8] = match rpc {
+                "Attach" => {
+                    attachments.push(stream);
+                    continue;
+                }
+                // Authoritative model, cwd, sandbox, approval settings and an idle thread b.
+                "UpdateConfig" => b"\0\0\0\0\x40\x12\x02\x08\x02\x18\x01\x2a\x01/\x52\x01m\x5a\x01p\x7a\x04\x12\x02\x08\x01\x8a\x01\x28\x22\x01v\x28\x01\x32\x01/\x48\x00\x72\x01b\x82\x01\x01p\xaa\x01\x00\xda\x01\x01s\xe2\x01\x02\x08\x01\xea\x01\x02\x12\x00\xfa\x01\x00\x80\x02\x02",
+                "AddUserMessage" => b"\0\0\0\0\x0c\x0a\x05\x22\x01u\x40\x04\x10\x01\x1a\x01m",
+                _ => panic!("unexpected RPC {rpc}"),
+            };
+            stream.send_data(frame.into(), /*end_of_stream*/ false)?;
+            let mut trailers = http::HeaderMap::new();
+            trailers.insert("grpc-status", http::HeaderValue::from_static("0"));
+            stream.send_trailers(trailers)?;
+        }
+        Ok::<(), color_eyre::Report>(())
+    });
+    let policy = codex_http_client::OutboundProxyPolicy::ReqwestDefault;
+    let http = codex_http_client::HttpClientFactory::new(policy);
+    let auth = cloud::Credentials::new("synthetic-bearer", "synthetic-account")?;
+    let mut requests = requests::Requests {
+        client: Arc::new(cloud::Client::new(&http, &endpoint, auth)?),
+        account: serde_json::from_value(serde_json::json!({"requiresOpenaiAuth": true}))?,
+        user_config_files: vec![],
+        loaded: None,
+        warned_partial_history: None,
+    };
+    let (client, commands, output) = CloudClient::channel(/*capacity*/ 1);
+    let handle = client.request_handle();
+    let mut replies = Replies::default();
+    let saved: protocol::ThreadResumeResponse =
+        serde_json::from_value(serde_json::to_value(requests.client.activate("b").await?)?)?;
+    assert_eq!(paths.try_recv()?, "UpdateConfig");
+    let (a, first) = futures::channel::mpsc::unbounded();
+    let (b, second) = futures::channel::mpsc::unbounded();
+    for (id, stream) in [("a", first.boxed()), ("b", second.boxed())] {
+        replies.install_replacement(id, (stream, None), &output);
+        let active = replies.active.as_mut().unwrap();
+        active.identify(format!("{id}-turn"));
+        // These fixtures already have settings read under stream observation.
+        active.settings_changed_at = None;
+        let mut settings = Box::new(saved.clone());
+        settings.thread.id = id.into();
+        settings.model = id.into();
+        replies.set_loaded(&mut requests, settings);
+    }
+    // A caller that leaves during handoff cannot take the current stream.
+    let (response, _) = oneshot::channel();
+    replies.select_loaded_thread("a", &mut requests, &output, response);
+    assert_eq!(requests.loaded.as_ref().unwrap().thread.id, "b");
+
+    // This attachment can still be selected on the worker after a backend switch.
+    replies.probe_suspended = true;
+    let (ack, received) = oneshot::channel();
+    replies.select_loaded_thread("b", &mut requests, &output, ack);
+    assert_eq!(received.await??.unwrap(), true);
+    assert!(!replies.probe_suspended);
+
+    // Rejecting a stale settings snapshot leaves the source's probe available.
+    replies.active.as_mut().unwrap().settings_changed_at = Some(tokio::time::Instant::now());
+    let (ack, received) = oneshot::channel();
+    replies.select_loaded_thread("b", &mut requests, &output, ack);
+    assert_eq!(received.await??.unwrap(), false);
+    assert!(!replies.probe_suspended);
+    replies.active.as_mut().unwrap().settings_changed_at = None;
+
+    // ASB Notification 19 -> params 2 -> thread_id 1, settings 2 -> model 8.
+    let updated = |id| {
+        cloud::Event::Notification(vec![0x9a, 1, 10, 18, 8, 10, 1, id, 18, 3, 66, 1, b'm'].into())
+    };
+    let ids = |n| std::iter::repeat_n(b'x', n).chain(std::iter::once(b'b'));
+    let select = async {
+        assert!(handle.select_loaded_thread("a".into()).await?);
+        assert!(!handle.select_loaded_thread("missing".into()).await?);
+        let submit = |id: &str| {
+            let mut params = super::submission_tests::submission("m");
+            params.thread_id = id.into();
+            handle.submit_user_message(params)
+        };
+        assert!(matches!(submit("b").await,
+            Err(crate::TypedRequestError::Server { source, .. }) if source.code == -32602));
+        assert!(matches!(submit("a").await?, Started(turn) if turn.id == "u"));
+        a.unbounded_send(Ok(updated(b'a')))?;
+        for id in ids(PREPARED_EVENT_LIMIT) {
+            b.unbounded_send(Ok(updated(id)))?;
+        }
+        assert!(!handle.select_loaded_thread("a".into()).await?);
+        assert!(!handle.select_loaded_thread("b".into()).await?);
+        drop(b);
+        assert!(!handle.select_loaded_thread("b".into()).await?);
+        let resume = protocol::ThreadResumeParams {
+            thread_id: "b".into(),
+            exclude_turns: true,
+            ..Default::default()
+        };
+        let id = protocol::RequestId::Integer(1);
+        let (_, prepared) = handle.prepare_thread_resume(id, resume).await?;
+        assert!(!prepared.commit_prepared_resume().await?);
+        assert!(matches!(submit("b").await?, Started(_)));
+        client.shutdown().await?;
+        Ok::<(), color_eyre::Report>(())
+    };
+    let worker = run_worker(commands, &mut requests, &mut replies, &output);
+    tokio::join!(select, worker).0?;
+    assert_eq!(requests.loaded.as_ref().unwrap().model, "m");
+    assert_eq!(replies.parked[0].settings.as_ref().unwrap().model, "a");
+    for count in [1, PREPARED_EVENT_LIMIT] {
+        let frames = stream::iter(ids(count).map(move |id| Ok(updated(id)))).boxed();
+        replies.install(
+            "b", frames, /*first_event*/ None, /*restored_turn_id*/ None, &output,
+        );
+        replies.active.as_mut().unwrap().settings_changed_at = None;
+        let (ack, received) = oneshot::channel();
+        replies.select_loaded_thread("b", &mut requests, &output, ack);
+        assert_eq!(received.await??.unwrap(), false);
+        assert!(!replies.poll_outgoing_turn(&output));
+        assert!(replies.admit_turn("b", &output).is_err());
+    }
+    server.abort();
+    let calls = std::iter::from_fn(|| paths.try_recv().ok()).collect::<Vec<_>>();
+    let expected = ["AddUserMessage", "UpdateConfig", "Attach", "AddUserMessage"];
+    assert_eq!(calls, expected);
     Ok(())
 }
 
@@ -1004,6 +1598,7 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
             client: Arc::clone(&native),
             account: serde_json::from_value(serde_json::json!({"requiresOpenaiAuth": true}))?,
             loaded: Some(settings("a")?),
+            user_config_files: vec![],
             warned_partial_history: Some("a".into()),
         };
         let mut replies = Replies::default();
@@ -1027,17 +1622,19 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
         let opened = if matches!(outcome, "parked" | "parked_eof") {
             // The stream already belongs to b when the history read starts.
             replies.parked.push_back(parked::Reply {
+                restored_turn: None,
                 attachment: Attachment {
                     turn: Some(RunningTurn {
                         turn_id: Some("u".into()),
                     }),
+                    settings_changed_at: None,
                     identified: Vec::new(),
                     thread_id: "b".into(),
                     stream: stream.boxed(),
                 },
                 reservation: Arc::downgrade(&reservation),
                 checking: false,
-                thread: None,
+                settings: None,
                 status: None,
             });
             None
@@ -1058,6 +1655,7 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
             canceled_recovery: None,
             warning: None,
         };
+        replies.settings_read_at = Some(tokio::time::Instant::now());
         // The EOF case closes after a second, distinguishable buffered event.
         let incoming = (!matches!(outcome, "eof" | "parked_eof")).then_some(incoming);
         let drive = async {
@@ -1144,6 +1742,17 @@ async fn prepared_resume_keeps_the_previous_stream_until_handoff() -> Result<()>
         );
         if committed {
             assert_eq!(replies.thread_status("b"), Some(&cloud::ThreadStatus::Idle));
+            // The same settings are reusable when a parked stream covered the read.
+            // A stream opened afterward cannot prove it saw updates in the gap.
+            assert_eq!(
+                replies
+                    .active
+                    .as_ref()
+                    .unwrap()
+                    .settings_changed_at
+                    .is_some(),
+                outcome == "burst"
+            );
         }
         assert_eq!(replies.generation, if committed { 2 } else { 1 });
         assert_eq!(
@@ -1231,6 +1840,7 @@ async fn accepted_idle_reconnect_reports_changed_login() -> Result<()> {
         idle: Some(recovery),
         active: Some(Attachment {
             turn: None,
+            settings_changed_at: None,
             identified: Vec::new(),
             thread_id: "t".into(),
             stream: stream::empty().boxed(),
@@ -1261,6 +1871,7 @@ async fn accepted_idle_reconnect_reports_changed_login() -> Result<()> {
         codex_protocol::auth::AuthMode::PersonalAccessToken;
     replies.active = Some(Attachment {
         turn: None,
+        settings_changed_at: None,
         identified: Vec::new(),
         thread_id: "t".into(),
         stream: stream::empty().boxed(),
@@ -1331,6 +1942,18 @@ async fn attachment_tracks_its_status_and_reports_account_inventory_changes() ->
         .replace("t", async { Ok(stream.boxed()) }, &output)
         .await?;
 
+    // The receiver wakes synchronously on publication, including the final loss.
+    struct AttachedOnWake(Arc<AtomicBool>);
+    impl std::task::Wake for AttachedOnWake {
+        fn wake(self: Arc<Self>) {
+            assert!(
+                self.0.load(Ordering::Relaxed),
+                "loss published after detaching"
+            );
+        }
+    }
+    let waker = std::task::Waker::from(Arc::new(AttachedOnWake(handle.attached.clone())));
+
     let waiting = cloud::ThreadStatus::Active {
         active_flags: vec![cloud::ThreadActiveFlag::WaitingOnApproval],
     };
@@ -1358,6 +1981,11 @@ async fn attachment_tracks_its_status_and_reports_account_inventory_changes() ->
             status == &waiting
         );
         assert!(handle.has_attachment());
+        assert!(
+            events
+                .poll_recv(&mut std::task::Context::from_waker(&waker))
+                .is_pending()
+        );
         replies.forward_next(&output).await;
     }
 
@@ -1381,5 +2009,112 @@ async fn attachment_tracks_its_status_and_reports_account_inventory_changes() ->
     assert!(handle.has_attachment());
     replies.detach("t");
     assert!(!handle.has_attachment());
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_cloud_threads_reload_and_validate_device_model_defaults() -> Result<()> {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir()?;
+    let base = home.path().join("config.toml");
+    let profile = home.path().join("work.config.toml");
+    let client = cloud::Client::new(
+        &codex_http_client::HttpClientFactory::new(
+            codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+        ),
+        &server.uri(),
+        cloud::Credentials::new("synthetic-bearer", "account")?,
+    )?;
+    let mut requests = requests::Requests {
+        client: Arc::new(client),
+        account: serde_json::from_value(serde_json::json!({"requiresOpenaiAuth": true}))?,
+        user_config_files: vec![base.clone(), profile.clone()],
+        loaded: None,
+        warned_partial_history: None,
+    };
+    let (output, _events) = mpsc::unbounded_channel();
+    Mock::given(method("POST"))
+        .and(path(
+            "/oaiproto.codex_app_server_backend.ThreadService/Prewarm",
+        ))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(10)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{"id":"cloud-model", "model":"cloud-model", "displayName":"Cloud model",
+                "description":"fixture", "hidden":false, "supportedReasoningEfforts":[],
+                "defaultReasoningEffort":"high", "isDefault":true},
+                {"id":"ultra-model", "model":"ultra-model", "displayName":"Ultra model",
+                "description":"fixture", "hidden":false, "supportedReasoningEfforts":[],
+                "defaultReasoningEffort":"ultra", "isDefault":false}], "nextCursor":null
+        })))
+        .up_to_n_times(6)
+        .expect(6)
+        .mount(&server)
+        .await;
+
+    let model = "model = 'cloud-model'";
+    let effort = "model_reasoning_effort = 'high'";
+    let ultra = "model_reasoning_effort = 'ultra'";
+    let both = format!("{model}\n{effort}\nmodel_provider = 'private-provider'");
+    for (config, overrides, explicit) in [
+        ("", "", None),
+        (both.as_str(), "", Some("cloud-model")),
+        (both.as_str(), "", None),
+        (model, effort, None),
+        (effort, "", None),
+        (both.as_str(), "model_reasoning_effort = 'low'", None),
+        (both.as_str(), "model = 'private-alias'", None),
+        ("model = 'ultra-model'", ultra, None),
+        ("model = 'private-alias", "", None),
+        // Catalog unavailable: even a previously verified model must not be sent.
+        (both.as_str(), "", None),
+    ] {
+        tokio::fs::write(&base, config).await?;
+        tokio::fs::write(&profile, overrides).await?;
+        let start = protocol::ClientRequest::ThreadStart {
+            request_id: protocol::RequestId::Integer(1),
+            params: protocol::ThreadStartParams {
+                model: explicit.map(str::to_owned),
+                service_name: Some("codex_cloud".into()),
+                ..Default::default()
+            },
+        };
+        assert!(
+            requests
+                .handle(
+                    start,
+                    cloud::SubmissionMode::StartIfIdle,
+                    Some(cloud::EnvironmentSelection::Saved("environment".into())),
+                    &output
+                )
+                .await
+                .is_err()
+        );
+    }
+    let posts = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|req| req.method == "POST")
+        // Compare protobuf payloads after the gRPC compression flag and length.
+        .map(|req| req.body[5..].to_vec())
+        .collect::<Vec<_>>();
+    let native = &posts[0];
+    let explicit = &posts[1];
+    let slug = b"cloud-model";
+    assert!(explicit.windows(slug.len()).any(|bytes| bytes == slug));
+    // Only the reasoning effort is added to the explicit-model Prewarm payload.
+    let saved = [b"\x2a\x06\x52\x04high".as_slice(), explicit].concat();
+    assert_eq!(
+        posts.iter().collect::<Vec<_>>(),
+        [
+            native, explicit, &saved, &saved, &saved, explicit, native, native, native, native,
+        ]
+    );
     Ok(())
 }

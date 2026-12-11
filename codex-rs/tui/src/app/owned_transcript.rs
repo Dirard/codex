@@ -1,5 +1,5 @@
 //! Compose the owned transcript above the composer and route their selection gestures.
-//! A docked side conversation paints the captured neighbor before the centered dialog.
+//! A docked side conversation paints its neighbor before the centered dialog.
 //! Painting records the screen regions used by selection and pointer input.
 //! Input that depends on those regions refreshes the layout before using them.
 //! Reserve a cleared row below activity and previews, immediately above the composer.
@@ -8,8 +8,11 @@
 //! Plain Enter returns an empty composer to latest after transcript interactions and prompt editing.
 
 use super::side_focus::SidebarTarget;
+#[path = "dots/panel.rs"]
+mod dot_panel;
 use super::sidebar::PaneFocus;
 use super::sidebar_document::DocumentRenderOptions;
+use super::thread_views::ThreadView;
 use super::turn_tips::TipSurface;
 use super::*;
 use crate::app_server_session::fs::AppServerFileSystem;
@@ -28,7 +31,6 @@ use crate::motion::MotionMode;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::sidebar_tab_strip::TabState;
 use crate::terminal_hyperlinks::HyperlinkLine;
-use crate::terminal_hyperlinks::bidi;
 use crate::transcript_image::ImagePlacement;
 use crate::transcript_view::TranscriptView;
 use crate::transcript_view::ViewAction;
@@ -154,6 +156,59 @@ impl PreparedConversation {
     }
 }
 
+impl ThreadView {
+    pub(super) fn can_scroll_without_refresh(&self) -> bool {
+        self.transcript_view.can_scroll_without_refresh(
+            &self.transcript_cells,
+            self.chat_widget.active_cell_transcript_key(),
+        )
+    }
+
+    pub(super) fn resize_owned_conversation(&mut self, width: u16) {
+        if let Some((previous, reflowed)) = self.chat_widget.resize_owned_conversation(width) {
+            self.transcript_view
+                .rebind_observed_live_revision(previous, reflowed);
+        }
+    }
+
+    pub(super) fn sync_owned_transcript(
+        &mut self,
+        width: u16,
+        settings: &crate::local_settings::LocalSettings,
+        keymap: &RuntimeKeymap,
+    ) -> bool {
+        let chat_widget = &self.chat_widget;
+        let transcript_width = chat_widget.history_wrap_width(width);
+        let view = &mut self.transcript_view;
+        view.mouse_scroll_speed = settings.tui.mouse_scroll_speed.unwrap_or(1.0);
+        view.copy_on_select = settings.copy_on_select();
+        view.copy_on_select_clear_selection = settings.tui.copy_on_select_clear_selection;
+        view.set_keymap_bindings(keymap);
+        view.set_presentation(view.is_detailed(), chat_widget.history_render_mode());
+        let active = chat_widget.active_activity_cell();
+        let summary = view.sync_live_tool_summary(
+            &self.transcript_cells,
+            settings.tui.collapse_turn_details,
+            active,
+        );
+        let active_key = chat_widget.active_cell_transcript_key();
+        let detailed = view.is_detailed();
+        let search_changed = view.sync_search_live_tail(transcript_width, active_key, |width| {
+            chat_widget.active_cell_transcript_hyperlink_lines(width)
+        });
+        let changed = if detailed {
+            view.sync_live_tail(transcript_width, active_key, |width| {
+                chat_widget.active_cell_transcript_hyperlink_lines(width)
+            })
+        } else {
+            view.sync_tool_tail(transcript_width, active_key, summary, active, |width| {
+                chat_widget.active_auxiliary_lines(width)
+            })
+        };
+        changed || search_changed
+    }
+}
+
 impl App {
     /// Like Desktop, preview images with the user's file access. Confirm the reply
     /// belongs to a workspace on this host before interpreting its paths here.
@@ -166,10 +221,11 @@ impl App {
         {
             return None;
         }
-        let request_handle = self
-            .conversation_backend_id(Some(source))
-            .filter(|owner| Some(*owner) == self.app_server_backend_id)
-            .and_then(|owner| self.backend_registry.request_handle(owner))?;
+        let owner = self.thread_view_key(source).backend_id;
+        if owner != self.selected_backend_id() {
+            return None;
+        }
+        let request_handle = self.backend_registry.request_handle(owner)?;
         let fs = AppServerFileSystem { request_handle };
         Some(async move { fs.preview_workspace(source).await.is_ok() })
     }
@@ -190,6 +246,7 @@ impl App {
         let can_copy = tui.is_owned_screen()
             && self.overlay.is_none()
             && !self.transcript_view.has_active_interaction();
+        let can_copy = can_copy || self.dot_composer_focused();
         if can_copy
             && let Some((char_count, result)) = self
                 .chat_widget
@@ -240,44 +297,11 @@ impl App {
     }
 
     pub(super) fn sync_owned_transcript(&mut self, width: u16) -> bool {
-        let thread_view = self.thread_views.current_mut();
-        let chat_widget = &thread_view.chat_widget;
-        let transcript_width = chat_widget.history_wrap_width(width);
-        let view = &mut thread_view.transcript_view;
-        view.mouse_scroll_speed = self.local_settings.tui.mouse_scroll_speed.unwrap_or(1.0);
-        view.copy_on_select = self.local_settings.copy_on_select();
-        view.copy_on_select_clear_selection =
-            self.local_settings.tui.copy_on_select_clear_selection;
-        view.set_keymap_bindings(&self.keymap);
-        view.set_presentation(view.is_detailed(), chat_widget.history_render_mode());
-        let active = chat_widget.active_activity_cell();
-        let (live_summary, expanded) = view.sync_live_tool_summary(
-            &thread_view.transcript_cells,
-            self.local_settings.tui.collapse_turn_details,
-            active,
-        );
-        let active_key = chat_widget.active_cell_transcript_key();
-        let detailed = view.is_detailed();
-        let search_changed = view.sync_search_live_tail(transcript_width, active_key, |width| {
-            chat_widget.active_cell_transcript_hyperlink_lines(width)
-        });
-        let changed = if detailed {
-            view.sync_live_tail(transcript_width, active_key, |width| {
-                chat_widget.active_cell_transcript_hyperlink_lines(width)
-            })
-        } else if let Some(row) = live_summary {
-            let bidi_layout = view.bidi_layout;
-            view.sync_live_layout(transcript_width, active_key, |width| {
-                let lines =
-                    bidi::session_lines(chat_widget.active_auxiliary_lines(width), bidi_layout);
-                Some(row.layout(width, expanded, lines))
-            })
-        } else {
-            view.sync_live_activity_tail(transcript_width, active_key, expanded, |width| {
-                chat_widget.active_cell_owned_transcript_lines(width, expanded)
-            })
-        };
-        changed || search_changed
+        self.thread_views.current_mut().sync_owned_transcript(
+            width,
+            &self.local_settings,
+            &self.keymap,
+        )
     }
 
     pub(crate) fn render_owned_transcript(
@@ -295,6 +319,10 @@ impl App {
         preserve_pet: bool,
     ) -> Result<Rect> {
         self.transcript_view.image_protocol = self.prepare_frame_images(tui);
+        if self.chat_widget.dot_room.is_some() {
+            // Dot pixels come from the TUI even with a remote executor.
+            self.transcript_view.image_protocol = self.preview_image_protocol(tui);
+        }
         let frames = tui.frame_requester();
         if self.conversation_frame.command_center.is_some()
             || self.conversation_frame.sidebar.is_some()
@@ -490,17 +518,13 @@ impl App {
             if let Some(local_workspace) =
                 displayed.and_then(|source| self.check_local_image_workspace(source))
             {
-                self.transcript_view.request_visible_images(
-                    &frames,
-                    local_workspace,
-                    /*streaming*/ None,
-                );
+                self.transcript_view
+                    .request_visible_images(&frames, local_workspace);
             }
-            let label_style = parent
+            let owner = parent
                 .and_then(|id| self.backend_registry.owner(id))
-                .or(self.app_server_backend_id)
-                .map(|owner| self.backend_registry.thread_label_style(owner))
-                .unwrap_or_default();
+                .unwrap_or_else(|| self.selected_backend_id());
+            let label_style = self.backend_registry.thread_label_style(owner);
             let link_pointer =
                 tui_link_position.filter(|_| self.chat_widget.no_modal_or_popup_active());
             self.transcript_view
@@ -512,30 +536,36 @@ impl App {
                             && self.threads.agent_navigation.is_parent_owned(id)
                     });
                     let local_workspace = self.check_local_image_workspace(panes.passive_thread);
-                    if let Some(companion) =
-                        self.threads.side_companions.get_mut(&panes.passive_thread)
+                    let key = self.thread_view_key(panes.passive_thread);
+                    let focused = &self.transcript_view;
+                    let preferences = (
+                        focused.bidi_layout,
+                        focused.agent_links,
+                        focused.image_protocol,
+                        focused.cell_size,
+                    );
+                    if let Some(peer) = self
+                        .thread_views
+                        .get_including_voice_mut(key, &mut self.background_voice)
                     {
-                        let thread_view = self.thread_views.current();
-                        companion.view.bidi_layout = thread_view.transcript_view.bidi_layout;
-                        companion.view.agent_links = thread_view.transcript_view.agent_links;
-                        companion.view.image_protocol = thread_view.transcript_view.image_protocol;
+                        let view = &mut peer.transcript_view;
+                        (
+                            view.bidi_layout,
+                            view.agent_links,
+                            view.image_protocol,
+                            view.cell_size,
+                        ) = preferences;
                         panes.paint_companion(
-                            companion,
+                            peer,
                             frame,
                             &self.local_settings,
+                            &self.keymap,
                             &frames,
                             watch_only,
                         );
                         if let Some(local_workspace) = local_workspace {
-                            let streaming = companion
-                                .answer
-                                .as_ref()
-                                .and_then(|a| companion.cells.get(a.index));
-                            companion.view.request_visible_images(
-                                &frames,
-                                local_workspace,
-                                streaming,
-                            );
+                            peer.transcript_view
+                                .request_visible_images(&frames, local_workspace);
                         }
                     }
                 }
@@ -567,6 +597,7 @@ impl App {
                                     .divider_drag
                                     .is_some_and(super::side_pane::DividerDrag::is_live_preview),
                                 image_protocol: sidebar_image_protocol,
+                                cell_size: self.thread_views.current().transcript_view.cell_size,
                             },
                         ) && hint_focus.is_active()
                         {
@@ -851,10 +882,7 @@ impl App {
         self.conversation_frame.chat_strip = None;
         self.conversation_frame.restore_header = None;
         let area = self.conversation_area(viewport);
-        if let Some((previous, reflowed)) = self.chat_widget.resize_owned_conversation(area.width) {
-            self.transcript_view
-                .rebind_observed_live_revision(previous, reflowed);
-        }
+        self.resize_owned_conversation(area.width);
         self.sync_warnings();
         let motion = MotionMode::from_animations_enabled(
             self.local_settings.tui.animations && self.local_settings.tui.effects.shimmer,
@@ -913,6 +941,9 @@ impl App {
         frame: &mut Frame<'_>,
         prepared: &PreparedConversation,
     ) -> PaintedConversation {
+        if let Some(painted) = self.paint_dot_replies(frame, prepared) {
+            return painted;
+        }
         if self.docked_agent().is_some_and(|(_, id)| {
             self.current_displayed_thread_id() == Some(id)
                 && self.threads.agent_navigation.is_parent_owned(id)
@@ -1126,7 +1157,14 @@ impl App {
             .filter(|_| hint_focus.is_active() && !self.transcript_view.has_active_interaction());
         let heading = back.map_or_else(
             || "Watch only".to_owned(),
-            |hint| format!("{} back to agents · Watch only", hint.display_label()),
+            |hint| {
+                let action = if self.has_sidebar_link_history() {
+                    "close"
+                } else {
+                    "back to agents"
+                };
+                format!("{} {action} · Watch only", hint.display_label())
+            },
         );
         Line::from(heading).dim().render(
             Rect {
@@ -1374,15 +1412,11 @@ impl App {
                     .conversation_frame
                     .side_pane()
                     .filter(|panes| panes.passive.contains((mouse.column, mouse.row).into()));
-                if let Some(pane) = passive
-                    .and_then(|panes| self.threads.side_companions.get(&panes.passive_thread))
-                {
-                    pane.can_scroll_without_refresh()
+                if let Some(pane) = passive {
+                    self.view_for_thread(pane.passive_thread)
+                        .is_some_and(ThreadView::can_scroll_without_refresh)
                 } else {
-                    self.transcript_view.can_scroll_without_refresh(
-                        &self.transcript_cells,
-                        self.chat_widget.active_cell_transcript_key(),
-                    )
+                    self.can_scroll_without_refresh()
                 }
             };
             if mouse.kind != MouseEventKind::Moved && !wheel_ready {
@@ -1405,14 +1439,12 @@ impl App {
                 if mouse.kind == MouseEventKind::ScrollUp
                     && app_server.has_older_history(id)
                     && self
-                        .threads
-                        .side_companions
-                        .get_mut(&id)
-                        .is_some_and(|pane| pane.view.needs_history(&pane.cells))
+                        .view_for_thread_mut(id)
+                        .is_some_and(ThreadView::transcript_needs_history)
                     && self.request_older_history_page(app_server, id)
-                    && let Some(pane) = self.threads.side_companions.get_mut(&id)
+                    && let Some(peer) = self.view_for_thread_mut(id)
                 {
-                    pane.view.history = TranscriptHistoryState::LoadingOlder;
+                    peer.transcript_view.history = TranscriptHistoryState::LoadingOlder;
                 }
                 if handled || is_vertical_wheel {
                     return Ok(true);
@@ -1705,6 +1737,8 @@ impl App {
                         | Err(_) => {}
                     }
                 }
+            } else if let ViewAction::Dot(action) = action {
+                self.dot_message_action(tui, action);
             } else if let ViewAction::OpenLink(url) = action {
                 self.open_url_in_browser(url);
             } else if let ViewAction::OpenAgent(agent) = action
@@ -1758,6 +1792,10 @@ impl App {
             && !view.needs_history(&thread_view.transcript_cells)
             && view.history != TranscriptHistoryState::LoadingBeginning
         {
+            return;
+        }
+        if self.chat_widget.dot_room.is_some() {
+            self.request_older_dot_messages();
             return;
         }
         if let Some(thread_id) = self.chat_widget.thread_id()

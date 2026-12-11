@@ -12,15 +12,22 @@ impl ChatWidget {
             .set_daybreak_command_description(self.daybreak_command_description());
     }
 
+    /// Command-backed bearer tokens use the same forwarding policy as API keys.
+    pub(crate) fn daybreak_uses_api_key_auth(&self) -> bool {
+        self.status_account_display == Some(StatusAccountDisplay::ApiKey)
+            || self
+                .config
+                .model_providers
+                .get(&self.config.model_provider_id)
+                .is_some_and(codex_model_provider_info::ModelProviderInfo::has_command_auth)
+    }
+
     fn daybreak_feature_enabled(&self) -> bool {
         // Preserve a resumed preference while account state is still unknown. Once an API-key
-        // account is known, both flags must be enabled before using that preference.
+        // account or command-backed bearer token is configured, both flags must be enabled.
         self.config.features.enabled(Feature::CliDaybreak)
             && (self.has_chatgpt_account
-                || !matches!(
-                    self.status_account_display,
-                    Some(StatusAccountDisplay::ApiKey)
-                )
+                || !self.daybreak_uses_api_key_auth()
                 || self
                     .config
                     .features
@@ -36,12 +43,13 @@ impl ChatWidget {
                 .get(&self.config.model_provider_id)
                 .is_some_and(|provider| {
                     provider.supports_cyber_access_programs(&self.config.model_provider_id)
+                        && (provider.has_command_auth()
+                            || self.has_chatgpt_account
+                            || matches!(
+                                self.status_account_display,
+                                Some(StatusAccountDisplay::ApiKey)
+                            ))
                 })
-            && (self.has_chatgpt_account
-                || matches!(
-                    self.status_account_display,
-                    Some(StatusAccountDisplay::ApiKey)
-                ))
     }
 
     pub(super) fn model_requires_daybreak(&self, model: &str) -> bool {
@@ -151,6 +159,9 @@ impl ChatWidget {
             );
         }
         let enabled = self.config.features.enabled(feature);
+        if feature == Feature::TuiDots {
+            self.bottom_pane.set_dot_command_enabled(enabled);
+        }
         if matches!(
             feature,
             Feature::CliDaybreak | Feature::ApiKeyCyberAccessPrograms
@@ -275,21 +286,31 @@ impl ChatWidget {
         self.has_codex_backend_auth
     }
 
-    pub(crate) fn update_account_state(
-        &mut self,
-        status_account_display: Option<StatusAccountDisplay>,
-        plan_type: Option<PlanType>,
-        has_chatgpt_account: bool,
-        has_codex_backend_auth: bool,
-    ) {
+    pub(crate) fn invalidate_plugin_inventory(&mut self) {
+        self.invalidate_connector_scope();
+        self.plugin_account_generation = self.connector_scope_generation();
+        self.pending_plugin_mentions_refresh = None;
+        self.pending_cloud_skills_refresh = None;
+        self.set_cloud_account_skills(Vec::new());
+        self.on_plugin_mentions_loaded(Ok(None));
+        self.plugins_cache = PluginsCacheState::Uninitialized;
+        self.plugins_fetch_state = PluginListFetchState::default();
+        self.plugin_remote_sections_loading = false;
+        self.plugin_remote_sections_loaded = false;
+        self.plugin_remote_section_errors.clear();
+        self.plugin_install_auth_flow = None;
+        self.plugin_install_apps_needing_auth.clear();
+        self.bottom_pane
+            .dismiss_view_by_id(super::plugins::PLUGINS_SELECTION_VIEW_ID);
+    }
+
+    pub(crate) fn invalidate_account_state(&mut self) {
         // Account-update notifications are the identity boundary. The visible account fields can
         // be identical across two accounts, so always invalidate account-scoped requests and data.
         self.dismiss_stale_model_picker();
-        let api_key_changed = self.status_account_display == Some(StatusAccountDisplay::ApiKey)
-            || status_account_display == Some(StatusAccountDisplay::ApiKey);
         self.invalidate_permission_discovery();
         self.permission_discovery = None;
-        self.invalidate_connector_scope();
+        self.invalidate_plugin_inventory();
         self.clear_pending_rate_limit_reset_requests();
         self.clear_backend_banner();
         self.luna_reserve_notice_account_id = None;
@@ -310,9 +331,22 @@ impl ChatWidget {
         self.status_line_workspace_headline_last_requested_at = None;
         self.status_line_workspace_messages_disabled = false;
         self.clear_thread_usage_state();
+        self.quota_plan = None;
+        self.plan_type = self.account_plan;
+    }
+
+    pub(crate) fn update_account_state(
+        &mut self,
+        status_account_display: Option<StatusAccountDisplay>,
+        plan_type: Option<PlanType>,
+        has_chatgpt_account: bool,
+        has_codex_backend_auth: bool,
+    ) {
+        let api_key_changed = self.daybreak_uses_api_key_auth()
+            || status_account_display == Some(StatusAccountDisplay::ApiKey);
+        self.invalidate_account_state();
         self.status_account_display = status_account_display;
         self.account_plan = plan_type;
-        self.quota_plan = None;
         self.plan_type = plan_type;
         self.has_chatgpt_account = has_chatgpt_account;
         if api_key_changed
@@ -436,6 +470,10 @@ impl ChatWidget {
     }
 
     pub(super) fn sync_image_paste_enabled(&mut self) {
+        if self.dot_room.is_some() {
+            self.bottom_pane.enable_dot_images();
+            return;
+        }
         let enabled = self.current_model_supports_images();
         self.bottom_pane.set_image_paste_enabled(enabled);
     }

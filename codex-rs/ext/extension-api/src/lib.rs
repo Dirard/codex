@@ -13,7 +13,9 @@ pub use message_lifecycle::MessageLifecycleContributor;
 pub use message_lifecycle::MessageLifecycleInput;
 pub use session_isolation::IsolatedSessionExtensions;
 pub use session_isolation::SessionIsolation;
+pub use tool_policy::HostToolPolicy;
 pub use tool_policy::ToolPolicy;
+pub use tool_policy::ToolRestriction;
 
 pub use capabilities::ConversationHistorySnapshot;
 pub use capabilities::ExtensionEventSink;
@@ -26,6 +28,7 @@ pub use capabilities::ResponseItemInjector;
 pub use capabilities::record_catalog_entries;
 pub use catalog_refresh::CatalogRefreshBackoff;
 pub use codex_context_fragments::ContextualUserFragment;
+pub use codex_core_plugin_common::PluginIdentity;
 pub use codex_history::HistoryInitialization;
 pub use codex_mcp::McpProtocolMode;
 pub use codex_mcp::McpRequestAuth;

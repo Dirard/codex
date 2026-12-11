@@ -827,6 +827,9 @@ impl CodexThread {
     /// Stops the active unfinished root turn without recording TurnAborted or
     /// TurnComplete, so another worker can recover its original turn ID.
     ///
+    /// A hosted turn can return `UnsupportedTask` while startup or input recording
+    /// is in progress. It keeps running and the host can retry suspension.
+    ///
     /// After stopping the root turn, fences new starts and initiates shutdown of all sessions
     /// sharing its local agent runtime. Descendant turns are interrupted and are not automatically
     /// recovered. Queued user input and outstanding approval, elicitation, or server-request
@@ -1335,7 +1338,7 @@ impl CodexThread {
     }
 
     /// Inject Responses items with persisted retention policies. After the durable checkpoint,
-    /// plaintext mail can wake native roots and hosted roots parked in durable sleep.
+    /// plaintext agent mail follows the same wake policy for native and hosted roots.
     pub async fn inject_response_items_with_retention(
         &self,
         items: Vec<impl Into<InjectedResponseItem>>,
@@ -1416,7 +1419,7 @@ impl CodexThread {
         Ok(self
             .session
             .inject_client_response_items(items, &turn_context)
-            .await)
+            .await?)
     }
 
     pub fn rollout_path(&self) -> Option<PathBuf> {

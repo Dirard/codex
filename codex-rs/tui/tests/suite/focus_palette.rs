@@ -14,6 +14,9 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
 use anyhow::ensure;
+use codex_model_provider_info::OPENAI_PROVIDER_ID;
+use codex_state::SqliteConfig;
+use codex_state::StateRuntime;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -30,6 +33,8 @@ mod gov_cloud_guidance;
 mod job_control;
 #[path = "live_palette_tests.rs"]
 mod live_palette;
+#[path = "sixel_geometry_tests.rs"]
+mod sixel_geometry;
 #[path = "startup_color_replay_tests.rs"]
 mod startup_color_replay;
 #[path = "startup_idle_escape_tests.rs"]
@@ -456,6 +461,18 @@ impl PtyCodex {
         extra_args: &[&str],
         editor: Option<&Path>,
     ) -> Result<Self> {
+        let mut command = Command::new(codex);
+        command.env("TERM_PROGRAM", "kitty");
+        Self::start_command(command, repo_root, codex_home, extra_args, editor)
+    }
+
+    fn start_command(
+        mut command: Command,
+        repo_root: &Path,
+        codex_home: TempDir,
+        extra_args: &[&str],
+        editor: Option<&Path>,
+    ) -> Result<Self> {
         let mut master_fd = -1;
         let mut slave_fd = -1;
         let mut window_size = libc::winsize {
@@ -487,7 +504,6 @@ impl PtyCodex {
         let stdin = slave.try_clone().context("clone pseudo-terminal stdin")?;
         let stdout = slave.try_clone().context("clone pseudo-terminal stdout")?;
 
-        let mut command = Command::new(codex);
         if let Some(editor) = editor {
             command.env("VISUAL", editor);
         }
@@ -508,7 +524,6 @@ impl PtyCodex {
             .env_remove("NO_COLOR")
             .env("COLORTERM", "truecolor")
             .env_remove("VTE_VERSION")
-            .env("TERM_PROGRAM", "kitty")
             .env_remove("TERM_PROGRAM_VERSION")
             // This synthetic terminal supports enhanced keys, regardless of the host policy.
             .env("CODEX_TUI_DISABLE_KEYBOARD_ENHANCEMENT", "0")
@@ -706,12 +721,34 @@ impl PtyCodex {
 impl Drop for PtyCodex {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        // Darwin waits for a controlling terminal's output to drain when its
+        // session leader exits. No reader remains once the fixture is dropped.
+        #[cfg(target_os = "macos")]
+        // SAFETY: the fixture owns the slave descriptor until after this call.
+        let _ = unsafe { libc::tcflush(self.slave.as_raw_fd(), libc::TCOFLUSH) };
         let _ = self.child.wait();
     }
 }
 
 fn contains_bytes(buffer: &[u8], needle: &[u8]) -> bool {
     buffer.windows(needle.len()).any(|window| window == needle)
+}
+
+// Keep first-run database migrations outside the terminal's response window.
+pub(super) async fn prepare_timed_startup(codex_home: &Path, repo_root: &Path) -> Result<()> {
+    write_test_config_with_bundled_models(codex_home, repo_root)?;
+    let sqlite = SqliteConfig::new_for_testing(codex_home.try_into()?);
+    StateRuntime::init(sqlite, OPENAI_PROVIDER_ID.to_owned())
+        .await?
+        .close()
+        .await;
+
+    // An inherited CODEX_SQLITE_HOME must not redirect the child to a different database.
+    let path = codex_home.join("config.toml");
+    let config = std::fs::read_to_string(&path)?;
+    let sqlite_home = serde_json::to_string(codex_home)?;
+    std::fs::write(path, format!("sqlite_home = {sqlite_home}\n{config}"))?;
+    Ok(())
 }
 
 pub(super) fn write_test_config_with_bundled_models(
@@ -787,12 +824,15 @@ fn no_daemon_skips_startup_and_discovery() -> Result<()> {
     for running in [false, true] {
         let workspace = tempfile::tempdir()?;
         let home = tempfile::tempdir()?;
-        write_test_config(home.path(), workspace.path())?;
+        write_test_config_with_bundled_models(home.path(), workspace.path())?;
         let config = home.path().join("config.toml");
         let contents = std::fs::read_to_string(&config)?;
         std::fs::write(
             config,
-            contents.replace("features.daemon_auto_start = false\n", ""),
+            contents.replace(
+                "features.daemon_auto_start = false\n",
+                "tui.status_line = ['thread-id', 'run-state']\n",
+            ),
         )?;
         let socket_path = codex_app_server_client::app_server_control_socket_path(home.path())?;
         std::fs::create_dir_all(socket_path.as_path().parent().unwrap())?;
@@ -805,6 +845,8 @@ fn no_daemon_skips_startup_and_discovery() -> Result<()> {
         };
         let mut terminal = PtyCodex::start(workspace.path(), home, &["--no-daemon"])?;
         terminal.wait_for_startup()?;
+        // Wait for the thread ID beside Ready so attachment cannot dismiss /status.
+        terminal.wait_for_screen(" · Ready")?;
         terminal.write_input(b"\x1b[200~/status\x1b[201~")?;
         terminal.wait_for_screen("/status")?;
         terminal.write_input(b"\r")?;

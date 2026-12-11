@@ -260,7 +260,7 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
             let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
             app.chat_widget.show_bottom_pane_view(Box::new(view));
         }
-        app.app_server_backend_id = Some(session.backend_id());
+        app.bind_test_backend(session.backend_id());
         let foreign_owner = crate::backend_id::BackendId::new();
         let foreign_thread = ThreadId::new();
         app.backend_registry.observe(foreign_owner, foreign_thread);
@@ -350,25 +350,30 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
             .creating_worktree = true;
         let old_sender = app.app_event_tx.clone();
         let backend_id = session.backend_id();
-        let connected = reconnect(
-            session.backend_id(),
-            app.app_server_target.clone(),
-            app.config.clone(),
-            app.local_settings.clone(),
-            Some(id),
-            /*remote_cwd*/ None,
-            transport,
-            ReconnectPresentation::Conversation,
-        )
-        .await?;
+        session = session.with_thread_tool_transport(transport);
+        let connected = app.prepare_reconnect(&session).await?;
         let paused = call_mcp().send().await?.text().await?;
         assert!(
             paused.contains("TUI is reconnecting; tool was not sent"),
             "{paused}"
         );
+        // Leave the completion on the old receiver. The same backend ID survives reconnect.
+        let preview = app
+            .open_document_tab(
+                &session,
+                id,
+                codex_app_server_client::AppServerPath::from_app_server("plan.md"),
+                codex_utils_path_uri::PathUri::parse("file:///workspace/plan.md")?,
+                /*location*/ None,
+                crate::app::sidebar_document::DocumentOrigin::Model,
+            )
+            .expect("pending model preview");
+        app.model_preview_load = Some(preview);
         app.finish_reconnect(&mut tui, &mut session, &mut events, connected, "2.1.0")
             .await?;
         assert_eq!(session.backend_id(), backend_id);
+        assert!(app.model_preview_load.is_none());
+        assert!(!app.threads.sidebars[&Some(id)].documents[&preview].model_loading());
         assert!(
             app.threads
                 .pending_app_server_requests
@@ -498,7 +503,7 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
                 Some("2.0.0")
             )
         );
-        assert!(old_sender.app_event_tx.is_closed());
+        assert!(old_sender.channel().is_closed());
         assert!(session.task_tools_available(id));
         assert_eq!(app.current_displayed_thread_id(), Some(id));
         assert_eq!(
@@ -616,7 +621,6 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
             .await
             .set_session(session.clone(), Vec::new());
         if id == primary {
-            app.primary_session_configured = Some(session);
             app.upsert_agent_picker_thread(
                 id, /*agent_nickname*/ None, /*agent_role*/ None,
                 /*is_closed*/ false,
@@ -689,17 +693,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         .await?;
     }
     assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("› /config"));
-    let connected = reconnect(
-        session.backend_id(),
-        app.app_server_target.clone(),
-        app.config.clone(),
-        app.local_settings.clone(),
-        Some(displayed),
-        /*remote_cwd*/ None,
-        session.thread_tool_transport(),
-        ReconnectPresentation::Conversation,
-    )
-    .await?;
+    let connected = app.prepare_reconnect(&session).await?;
     app.finish_reconnect(
         &mut tui,
         &mut session,
@@ -768,7 +762,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
 
 #[tokio::test]
 async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Result<()> {
-    let (mut app, _, _) = make_test_app_with_channels().await;
+    let (mut app, mut events, _) = make_test_app_with_channels().await;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     app.app_server_target = AppServerTarget::Remote {
         endpoint: crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?,
@@ -782,6 +776,7 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
             app.app_server_target.clone(),
             app.config.clone(),
             app.local_settings.clone(),
+            app.chat_widget.statusline_feature_enabled,
             id,
             /*remote_cwd*/ None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
@@ -794,16 +789,14 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
         .err()
         .expect("reconnect should time out");
     assert_eq!(start.elapsed().as_secs(), 120);
-    app.bind_thread_view(Some(ThreadId::new()));
     app.begin_reconnect();
     app.reconnect.failed = true;
+    assert!(!app.can_retry_reconnect());
+    app.bind_thread_view(Some(ThreadId::new()));
     let target = std::mem::replace(&mut app.app_server_target, AppServerTarget::Cloud);
     assert!(!app.can_retry_reconnect());
     app.app_server_target = target;
-    app.reconnect.presentation = ReconnectPresentation::Overview;
-    let can_retry = app.can_retry_reconnect();
-    app.chat_widget.reconnect_failed(can_retry);
-    app.reconnect.presentation = ReconnectPresentation::Conversation;
+    app.reconnect_failed();
     assert_snapshot!(
         "reconnect_failed",
         format!(
@@ -817,6 +810,9 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
     tokio::time::resume();
     let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Esc.into()))
+        .await?;
+    assert!(!app.chat_widget.has_active_view());
     app.chat_widget.toggle_vim_mode_and_notify();
     for key in [
         KeyCode::Esc.into(),
@@ -835,19 +831,114 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
         TuiEvent::Key(KeyCode::Char('x').into()),
     )
     .await?;
-    for key in [
-        KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Char('\u{0012}'), KeyModifiers::NONE),
+    for keys in [
+        vec![KeyCode::Enter.into()],
+        vec![KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)],
+        vec![
+            KeyCode::Esc.into(),
+            KeyEvent::new(KeyCode::Char('\u{0012}'), KeyModifiers::NONE),
+        ],
     ] {
-        app.reconnect.failed = true;
-        let can_retry = app.can_retry_reconnect();
-        app.chat_widget.reconnect_failed(can_retry);
-        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
-            .await?;
+        app.reconnect_failed();
+        for &key in &keys {
+            app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
+                .await?;
+        }
+        drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
         assert!(app.is_offline());
-        assert!(!app.reconnect.failed, "{key:?} should start a retry");
+        assert!(!app.reconnect.failed, "{keys:?} should start a retry");
+        assert!(!app.chat_widget.has_active_view());
         assert_eq!(app.chat_widget.composer_text_with_pending(), "x");
     }
+    // The configured list action takes precedence over the retry shortcut in both menus.
+    let config = toml::from_str("[list]\naccept = 'ctrl-r'")?;
+    let keymap = RuntimeKeymap::from_config(&config).map_err(|err| color_eyre::eyre::eyre!(err))?;
+    app.chat_widget.apply_keymap_update(config, &keymap);
+    app.keymap = keymap;
+    app.reconnect_failed();
+    let select_second = [
+        KeyCode::Down.into(),
+        KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL),
+    ];
+    for key in select_second {
+        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
+            .await?;
+    }
+    assert_matches!(
+        app.handle_event(&mut tui, &mut session, events.try_recv()?)
+            .await?,
+        AppRunControl::Continue
+    );
+    for key in select_second {
+        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
+            .await?;
+    }
+    assert_matches!(
+        app.handle_event(&mut tui, &mut session, events.try_recv()?)
+            .await?,
+        AppRunControl::Exit(ExitReason::UserRequested)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconnect_timeout_during_typing_requires_confirming_draft_loss() -> Result<()> {
+    let (mut app, mut events, _) = make_test_app_with_channels().await;
+    let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.app_server_target = AppServerTarget::Remote {
+        endpoint: crate::resolve_remote_addr("ws://127.0.0.1:4500")?,
+    };
+    app.bind_thread_view(Some(ThreadId::new()));
+    app.begin_reconnect();
+    app.chat_widget.insert_str("use option ");
+    drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
+
+    app.reconnect_failed();
+    for key in [KeyCode::Char('2'), KeyCode::Enter] {
+        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key.into()))
+            .await?;
+    }
+    assert_matches!(
+        app.handle_event(&mut tui, &mut session, events.try_recv()?)
+            .await?,
+        AppRunControl::Continue
+    );
+    assert_snapshot!(
+        "reconnect_discard_confirmation",
+        render_bottom_popup(&app.chat_widget, /*width*/ 80)
+    );
+
+    // Holding Enter while moving to Discard must not confirm it.
+    let repeat = KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
+    for key in [KeyCode::Down.into(), repeat, KeyCode::Up.into()] {
+        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
+            .await?;
+    }
+    assert!(events.try_recv().is_err());
+
+    // Accepting the default returns to the editable draft.
+    for key in [KeyCode::Enter, KeyCode::Char('2')] {
+        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key.into()))
+            .await?;
+    }
+    assert!(!app.chat_widget.has_active_view());
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "use option 2");
+    assert!(events.try_recv().is_err());
+
+    // Ctrl+C can arrive before the queued confirmation is dispatched.
+    app.reconnect_failed();
+    let cancel = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for key in [KeyCode::Down.into(), KeyCode::Enter.into(), cancel] {
+        assert_matches!(
+            app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
+                .await?,
+            AppRunControl::Continue
+        );
+    }
+    drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
+    assert!(!app.chat_widget.has_active_view());
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "use option 2");
     Ok(())
 }
 
@@ -893,6 +984,7 @@ async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result
             },
             app.config.clone(),
             app.local_settings.clone(),
+            app.chat_widget.statusline_feature_enabled,
             Some(id),
             /*remote_cwd*/ None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
@@ -1001,4 +1093,104 @@ pub(super) async fn drain_history(
             .flat_map(|cell| cell.transcript_lines(/*width*/ 80))
             .collect::<Vec<_>>(),
     ))
+}
+
+#[tokio::test]
+async fn interrupt_failure_reaches_its_original_store_while_another_backend_is_offline()
+-> Result<()> {
+    let mut app = make_test_app().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let owner = server.backend_id();
+    app.backend_event_generations.insert(owner, Uuid::new_v4());
+    // The server rejects this interrupt because it has no matching thread.
+    let id = ThreadId::new();
+    app.try_submit_active_thread_op_via_app_server(&mut server, id, &AppCommand::Interrupt)
+        .await?;
+    let source = app.threads.thread_event_channels.remove(&id).unwrap().store;
+
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    app.bind_test_backend(crate::backend_id::BackendId::new());
+    app.reconnect.offline = true;
+    app.ensure_thread_channel(id);
+    app.bind_thread_view(Some(id));
+    let completion = tokio::time::timeout(
+        Duration::from_secs(/*secs*/ 5),
+        app.saved_openings.next_event(&mut events),
+    )
+    .await?
+    .unwrap();
+    assert_matches!(
+        source.lock().await.buffer.front(),
+        Some(ThreadBufferedEvent::InterruptFailure(_))
+    );
+    let Some(event @ AppEvent::ThreadInterruptFailed(_)) =
+        app.accept_backend_completion(completion)
+    else {
+        panic!("expected an interrupt failure on the surviving backend");
+    };
+    app.handle_event(&mut tui, &mut server, event).await?;
+    assert_eq!(source.lock().await.buffer.len(), 1);
+    assert!(!app.has_queued_thread_events());
+    let replacement = &app.threads.thread_event_channels[&id].store;
+    assert!(replacement.lock().await.buffer.is_empty());
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupt_failure_displays_once_when_replay_beats_live_delivery() -> Result<()> {
+    enum Delivery {
+        Disconnect,
+        Live,
+        Replay,
+    }
+    for delivery in [Delivery::Disconnect, Delivery::Live, Delivery::Replay] {
+        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let owner = server.backend_id();
+        app.backend_event_generations.insert(owner, Uuid::new_v4());
+        let id = ThreadId::new();
+        app.bind_thread_view(Some(id));
+        app.try_submit_active_thread_op_via_app_server(&mut server, id, &AppCommand::Interrupt)
+            .await?;
+        let completion = tokio::time::timeout(
+            Duration::from_secs(/*secs*/ 5),
+            app.saved_openings.next_event(&mut events),
+        )
+        .await?
+        .unwrap();
+        // Runtime warnings are distinct rows. Startup warnings coalesce identical messages.
+        app.handle_thread_event_now(ThreadBufferedEvent::Notification(Box::new(
+            turn_started_notification(id, "turn"),
+        )));
+        let source = Arc::clone(&app.threads.thread_event_channels[&id].store);
+        source.lock().await.rebase_buffer_after_session_refresh();
+        let snapshot = source.lock().await.snapshot();
+        assert_eq!(snapshot.events.len(), 1);
+        if matches!(delivery, Delivery::Disconnect) {
+            app.cancel_dynamic_tools_for_backend(owner);
+            assert!(app.accept_backend_completion(completion).is_none());
+        } else {
+            let event = app.accept_backend_completion(completion).unwrap();
+            app.handle_event(&mut tui, &mut server, event).await?;
+            assert!(app.has_queued_thread_events());
+        }
+        if !matches!(delivery, Delivery::Live) {
+            app.replay_thread_snapshot(snapshot, /*resume_restored_queue*/ false);
+        }
+        app.drain_active_thread_events(&mut tui).await?;
+        let history = drain_history(&mut app, &mut tui, &mut server, &mut events).await?;
+        assert_eq!(
+            history.matches("Failed to interrupt turn:").count(),
+            1,
+            "{history}"
+        );
+        source.lock().await.rebase_buffer_after_session_refresh();
+        assert!(source.lock().await.buffer.is_empty());
+        server.shutdown().await?;
+    }
+    Ok(())
 }

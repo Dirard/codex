@@ -67,6 +67,9 @@ pub enum TurnInput {
 #[derive(Debug, PartialEq)]
 pub(crate) struct SubmittedAdditionalContext(pub(crate) BTreeMap<String, AdditionalContextEntry>);
 
+/// The sampler owns a batch that handoff can no longer save from the queue.
+pub(super) struct PendingInputInFlight;
+
 /// An existing input and the optional client context submitted with it.
 #[derive(Debug, PartialEq)]
 pub(crate) struct InputQueueEntry {
@@ -279,11 +282,24 @@ impl InputQueue {
             && items.iter().all(|item| item.metadata.is_none())
             && super::inject::plaintext_agent_messages(items.iter().map(|item| &item.item))
                 .is_some()
-            && let Some(tail) = pending.back_mut()
         {
-            // Keep these as injected items so interruption and shutdown can save them.
-            tail.injected_after.append(items);
-            self.notify_mailbox();
+            // Between turns the mailbox is the only owner of these IDs.
+            items.retain(|item| {
+                let Some(id) = item.item.id() else {
+                    return true;
+                };
+                !pending
+                    .iter()
+                    .flat_map(|mail| &mail.injected_after)
+                    .any(|queued| queued.item.id() == Some(id))
+            });
+            if !items.is_empty()
+                && let Some(tail) = pending.back_mut()
+            {
+                // Keep these as injected items so interruption and shutdown can save them.
+                tail.injected_after.append(items);
+                self.notify_mailbox();
+            }
             return true;
         }
         false
@@ -421,6 +437,17 @@ impl InputQueue {
         })
     }
 
+    pub(crate) async fn has_pending_user_input(
+        &self,
+        active_turn: &Mutex<Option<ActiveTurn>>,
+        sub_id: &str,
+    ) -> bool {
+        let Some(state) = self.turn_state_for_sub_id(active_turn, sub_id).await else {
+            return false;
+        };
+        state.lock().await.pending_input.has_user_input()
+    }
+
     /// Signal once a user message is queued for this sampling request.
     pub(crate) async fn watch_user_input(
         &self,
@@ -449,6 +476,7 @@ impl InputQueue {
         // Pending mail can own extension attachments whose destructors need the lock released.
         let pending_input = {
             let mut turn_state = active_turn.turn_state.lock().await;
+            active_turn.prompts.clear();
             turn_state.clear_pending_waiters();
             std::mem::take(&mut turn_state.pending_input)
         };
@@ -573,6 +601,14 @@ impl InputQueue {
                     let accepts_mailbox_delivery =
                         turn_state.accepts_mailbox_delivery_for_current_turn();
                     let pending_input = if accepts_mailbox_delivery {
+                        // Claim the batch under the same lock that suspension checks.
+                        if let Some(task) = &active_turn.task
+                            && task.turn_context.config.multi_agent_v2.disable_native_tools
+                        {
+                            task.turn_context
+                                .extension_data
+                                .insert(PendingInputInFlight);
+                        }
                         std::mem::take(&mut turn_state.pending_input).items
                     } else {
                         Vec::new()

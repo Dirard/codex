@@ -65,6 +65,7 @@ impl App {
 
         let AppCommand::UserTurn {
             items,
+            client_user_message_id,
             cloud_submission,
             cwd,
             active_permission_profile,
@@ -192,6 +193,7 @@ impl App {
                 }),
         );
         let retry_display = ChatWidget::user_message_display_from_inputs(items);
+        let client_id = client_user_message_id.clone();
 
         self.config = retry_config.clone();
         let selected_profile = self.selected_server_profile(thread_id);
@@ -207,7 +209,7 @@ impl App {
                 selected_profile.as_ref(),
             )
             .await;
-        let started = match started {
+        let started = match self.accept_primary_session(app_server, started).await {
             Ok(started) => started,
             Err(err) => {
                 self.fail_safety_buffered_branch(input_state, prompt, err);
@@ -218,7 +220,8 @@ impl App {
         *approval_policy = started.session.approval_policy;
         *active_permission_profile = started.session.active_permission_profile.clone();
 
-        self.detach_current_thread_for_navigation(app_server, Some(retry_thread_id))
+        let destination = app_server.backend_id().thread(retry_thread_id);
+        self.detach_current_thread_for_navigation(app_server, Some(destination))
             .await;
         if let Err(err) = self
             .replace_chat_widget_with_app_server_thread(
@@ -253,7 +256,7 @@ impl App {
             return;
         }
         self.chat_widget
-            .commit_safety_buffered_retry_submission(retry_display);
+            .commit_safety_buffered_retry_submission(retry_display, client_id);
     }
 
     fn fail_safety_buffered_branch(
