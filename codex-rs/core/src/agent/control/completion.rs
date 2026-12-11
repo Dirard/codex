@@ -100,7 +100,17 @@ impl LocalAgentControl {
 
         let message = match (&status, outcome.error_info) {
             // V3 workers report successful results themselves.
-            (AgentStatus::Completed(_), _) if version == MultiAgentVersion::V3 => return,
+            // Fork: the parent still gets the fork's part of the completion mail (UC4, R6.1).
+            (AgentStatus::Completed(_), _) if version == MultiAgentVersion::V3 => {
+                return self
+                    .fork_report_worker_turn(
+                        outcome.thread_id,
+                        parent_thread_id,
+                        parent_agent_path,
+                        child_agent_path.clone(),
+                    )
+                    .await;
+            }
             (AgentStatus::Errored(error), Some(CodexErrorInfo::TooManyDenials)) => {
                 Some(format_guardian_interruption_message(
                     parent_agent_path.clone(),

@@ -2,7 +2,8 @@
 //!
 //! Results are queue-only mail. A loaded parent receives it before the child publishes its
 //! terminal status; an unloaded parent keeps it in the runtime mailbox. Workflow children
-//! report to their run instead (`specs/dynamic-workflow-2026-10-25.md`, UC3).
+//! report to their run instead (`specs/dynamic-workflow-2026-10-25.md`, UC3). A V3 worker's
+//! completed turn sends only the fork's notes (worktree checkpoint, pending wakeup).
 
 use super::*;
 use crate::agent::api::AgentTurnOutcome;
@@ -133,6 +134,56 @@ impl LocalAgentControl {
     ) -> CodexResult<String> {
         self.enqueue_inter_agent_communication(agent_id, communication, context)
             .await
+    }
+
+    /// The completed turn of a V3 worker, which reports its result itself (#65076): the parent
+    /// gets no completion text, only what the fork adds to the completion mail
+    /// ([`Self::fork_completion_notes`]), as a queue-only result mail of its own. An isolated
+    /// worker's changes are thus on its branch before the parent hears that the turn ended
+    /// (spec UC4), though a report the worker sent during the turn can reach the parent
+    /// earlier. A pending wakeup is named (R6.1). A worker with neither sends nothing.
+    pub(super) async fn fork_report_worker_turn(
+        &self,
+        thread_id: ThreadId,
+        parent_thread_id: ThreadId,
+        parent_agent_path: AgentPath,
+        child_agent_path: AgentPath,
+    ) {
+        let notes = self.fork_completion_notes(thread_id).await;
+        if notes.is_empty() {
+            return;
+        }
+        let Some(message) = format_inter_agent_completion_message(
+            parent_agent_path.clone(),
+            child_agent_path.clone(),
+            &AgentStatus::Completed(Some(notes.join("\n\n"))),
+        ) else {
+            return;
+        };
+        let mut communication = InterAgentCommunication::new(
+            child_agent_path,
+            parent_agent_path,
+            Vec::new(),
+            message,
+            /*trigger_turn*/ false,
+        );
+        communication.id = Some(codex_protocol::ResponseItemId::with_suffix(
+            "amsg",
+            uuid::Uuid::now_v7(),
+        ));
+        if let Err(err) = self
+            .deliver_result_communication(
+                parent_thread_id,
+                communication,
+                AgentCommunicationContext::new(AgentCommunicationKind::Result, thread_id),
+                TurnStartOptions::default(),
+            )
+            .await
+        {
+            tracing::debug!(
+                "failed to send the turn notes of worker {thread_id} to parent thread {parent_thread_id}: {err}"
+            );
+        }
     }
 
     /// A workflow child reports to its run, never to the parent (dynamic workflow, UC3).

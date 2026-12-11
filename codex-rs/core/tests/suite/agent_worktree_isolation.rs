@@ -16,6 +16,7 @@ use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_thread_store::ReadThreadParams;
@@ -4909,5 +4910,80 @@ async fn apply_agent_worktree_close_keeps_the_agents_own_background_process() ->
     assert!(root.join(".git").exists());
     assert!(test.thread_manager.get_thread(child.id).await.is_ok());
     assert_eq!(child.thread.list_background_terminals().await.len(), 1);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sync review 2026-12-11: V3 workers report their results themselves (upstream #65076)
+// ---------------------------------------------------------------------------------------------
+
+/// UC4 on V3: a V3 worker reports its result itself, so its completed turn sends the parent
+/// no completion text. The turn still records the worker's changes on its branch, the parent
+/// gets the `<agent_worktree>` block in a mail of its own, and `apply_agent_worktree` applies
+/// the branch without `close`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_v3_workers_completed_turn_records_its_branch_and_reports_the_block() -> Result<()> {
+    const TASK: &str = "edit the files in your V3 worktree";
+    let server = start_mock_server().await;
+    let test = isolation_builder(/*model*/ None, /*git_repository*/ true, |_| {})
+        .with_model_info_override("gpt-5.5", |model| {
+            model.multi_agent_version = Some(MultiAgentVersion::V3);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let parent = test.config.cwd.to_path_buf();
+    let mut created = test.thread_manager.subscribe_thread_created();
+    let output = spawn_named_worker(
+        &server,
+        &test,
+        &mut created,
+        (ROOT_PROMPT, "spawn-v3-worker"),
+        (TASK, "worker", Some("worktree")),
+        &[("v3-edit", "printf 'v3 edit\\n' > v3_file.txt".to_string())],
+    )
+    .await?;
+
+    // R4.1: the completed turn recorded the edit on the agent branch.
+    let branch = worktree_field(&output, "branch");
+    assert_eq!(agent_branches(&parent), vec![branch.clone()]);
+    assert_eq!(
+        git(&parent, &["show", &format!("{branch}:v3_file.txt")]),
+        "v3 edit"
+    );
+    assert!(!parent.join("v3_file.txt").exists());
+
+    // R4.4, R4.10: the parent's mail names the branch and the tool, but not the answer.
+    let collect = mount_root_answer(&server, "collect the v3 worker").await;
+    test.submit_turn("collect the v3 worker").await?;
+    let request = collect.single_request();
+    let block = mail_block(&request);
+    assert!(block.contains(&format!("branch: {branch}\n")), "{block}");
+    assert!(block.contains("files: A v3_file.txt\n"), "{block}");
+    apply_line(&block);
+    assert!(
+        !request.body_contains_text("worker done"),
+        "{}",
+        request.body_json()
+    );
+
+    // R11.3: the recorded branch applies without `close`.
+    let apply = mount_root_call(
+        &server,
+        "apply the v3 worker",
+        "apply-v3-worker",
+        "apply_agent_worktree",
+        apply_arguments("worker"),
+    )
+    .await;
+    test.submit_turn_with_permission_profile("apply the v3 worker", workspace_only_profile())
+        .await?;
+    let applied = apply
+        .function_call_output_text("apply-v3-worker")
+        .context("apply output")?;
+    assert!(applied.contains(&format!("Applied {branch}")), "{applied}");
+    assert_eq!(
+        std::fs::read_to_string(parent.join("v3_file.txt"))?,
+        "v3 edit\n"
+    );
     Ok(())
 }

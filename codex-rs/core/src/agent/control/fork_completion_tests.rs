@@ -1,5 +1,6 @@
-//! Fork: completion watchers of legacy children (`fork_completion.rs`) and the wake of a
-//! legacy child that loses its turn reservation (H3, H5).
+//! Fork: completion watchers of legacy children (`fork_completion.rs`), the wake of a
+//! legacy child that loses its turn reservation (H3, H5), and the fork's notes about a V3
+//! worker's completed turn (`fork_delivery.rs`).
 
 use super::*;
 use futures::future::AbortHandle;
@@ -375,4 +376,220 @@ async fn wake_that_loses_its_reservation_returns_its_mail() {
         .find(NEXT_MAIL)
         .expect("the next turn should receive its own mail");
     assert!(lost_mail < next_mail, "the lost mail keeps its place");
+}
+
+/// A completed turn of the V3 worker `worker_path` running as `thread_id`, as its session
+/// reports it to the agent backend.
+#[cfg(unix)]
+fn completed_worker_turn(
+    thread_id: ThreadId,
+    parent_thread_id: ThreadId,
+    worker_path: &AgentPath,
+) -> crate::agent::api::AgentTurnOutcome {
+    crate::agent::api::AgentTurnOutcome {
+        thread_id,
+        turn_id: "worker-turn".to_string(),
+        source: SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+            parent_thread_id,
+            depth: 1,
+            agent_path: Some(worker_path.clone()),
+            agent_nickname: None,
+            agent_role: None,
+        }),
+        parent_turn_id: None,
+        initiating_agent_path: None,
+        status: AgentStatus::Completed(Some("worker answer".to_string())),
+        error_info: None,
+        result_max_tokens: None,
+    }
+}
+
+#[cfg(unix)]
+fn git(cwd: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}: {}",
+        cwd.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .expect("git output is UTF-8")
+        .trim()
+        .to_owned()
+}
+
+/// The environments of a turn whose only environment is local and works in `cwd`.
+#[cfg(unix)]
+fn local_environment(cwd: &std::path::Path) -> TurnEnvironmentSnapshot {
+    use codex_protocol::protocol::EnvironmentConfig;
+    use codex_protocol::protocol::EnvironmentConfigState;
+    use codex_protocol::protocol::TurnEnvironmentSelection;
+    let cwd = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(cwd)
+        .expect("absolute checkout path");
+    let config = EnvironmentConfig {
+        environment_hooks: Default::default(),
+        allow_login_shell: true,
+        workspace_roots: Vec::new(),
+        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
+        windows_sandbox_type: codex_protocol::sandbox::SandboxType::None,
+        use_legacy_landlock: false,
+        permission_profile: codex_protocol::models::PermissionProfileSnapshot::legacy(
+            codex_protocol::models::PermissionProfile::read_only(),
+        ),
+        shell_environment_policy: Default::default(),
+        exec_policy: None,
+        plugins: Default::default(),
+        mcp_policy: None,
+        network_policy: None,
+        selected_capability_roots: Vec::new(),
+    };
+    TurnEnvironmentSnapshot {
+        environments: vec![crate::environment_selection::TurnEnvironmentState::Ready(
+            crate::session::turn_context::TurnEnvironment::new(
+                TurnEnvironmentSelection {
+                    selected_capability_roots: Default::default(),
+                    environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                    cwd: codex_utils_path_uri::PathUri::from_abs_path(&cwd),
+                    workspace_roots: Vec::new(),
+                    config: EnvironmentConfigState::Ready(config),
+                },
+                crate::environment_selection::EnvironmentConfigOrigin::Thread,
+                Arc::new(
+                    codex_exec_server::Environment::create_for_tests(/*exec_server_url*/ None)
+                        .expect("local environment"),
+                ),
+                /*shell*/ None,
+            ),
+        )],
+    }
+}
+
+/// UC4, R6.1 on V3 (#65076): a V3 worker reports its result itself, so its completed turn
+/// sends the parent no completion text. An isolated worker's changes are still recorded on
+/// its branch, and the parent gets the `<agent_worktree>` block in a result mail of its own;
+/// a worker that is neither isolated nor waiting for a wakeup sends nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn v3_completed_worker_turn_sends_only_the_worktree_checkpoint() {
+    let (home, mut config) = test_config().await;
+    // The parent keeps its mail queued instead of waking for it.
+    config
+        .features
+        .disable(Feature::WakeOnAgentMessages)
+        .expect("disable message wakes");
+    let harness = AgentControlHarness::new_with_config(home, config).await;
+    let (parent_thread_id, parent_thread) = harness.start_thread().await;
+    let worker_path = AgentPath::root().join("worker").expect("worker path");
+    let trace = codex_rollout_trace::ThreadTraceContext::disabled();
+
+    harness
+        .control
+        .notify_parent_of_terminal_turn(
+            completed_worker_turn(ThreadId::new(), parent_thread_id, &worker_path),
+            MultiAgentVersion::V3,
+            &trace,
+        )
+        .await;
+    assert!(
+        !parent_thread
+            .session
+            .input_queue
+            .has_pending_mailbox_items()
+            .await,
+        "a worker without a worktree or a wakeup sends no mail"
+    );
+
+    let repository_dir = TempDir::new().expect("create repository dir");
+    let repository = dunce::canonicalize(repository_dir.path()).expect("canonical repository");
+    git(&repository, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(repository.join("a.txt"), "a\n").expect("write file");
+    git(&repository, &["add", "."]);
+    git(
+        &repository,
+        &[
+            "-c",
+            "user.name=Codex Test",
+            "-c",
+            "user.email=codex@example.invalid",
+            "commit",
+            "--quiet",
+            "--no-gpg-sign",
+            "-m",
+            "initial",
+        ],
+    );
+    let worker_thread_id = ThreadId::new();
+    let mut worker_config = harness.config.clone();
+    let prepared = crate::agent::worktree_isolation::prepare_agent_worktree(
+        worker_thread_id,
+        &local_environment(&repository),
+        &mut worker_config,
+        &worker_path,
+        /*read_only_explorer*/ false,
+    )
+    .await
+    .expect("create the worker's worktree");
+    let binding = Arc::clone(&prepared.binding);
+    harness
+        .control
+        .runtime
+        .worktrees
+        .insert(Arc::clone(&binding));
+    std::fs::write(binding.cwd.as_path().join("worker.txt"), "worker\n").expect("worker edit");
+
+    harness
+        .control
+        .notify_parent_of_terminal_turn(
+            completed_worker_turn(worker_thread_id, parent_thread_id, &worker_path),
+            MultiAgentVersion::V3,
+            &trace,
+        )
+        .await;
+
+    // UC4: the change is on the agent branch before the parent hears about the turn.
+    let branch = binding.metadata().branch;
+    assert_eq!(
+        git(&repository, &["show", &format!("{branch}:worker.txt")]),
+        "worker"
+    );
+    // R4.4: the mail carries the block and none of the worker's answer.
+    let (mailbox_items, _) = parent_thread
+        .session
+        .input_queue
+        .drain_mailbox_input_items()
+        .await;
+    let mailbox_items = super::fork_completion::without_result_mail_ids(mailbox_items);
+    let content = match mailbox_items.as_slice() {
+        [TurnInput::InterAgentCommunication(mail)] => mail.content.clone(),
+        other => panic!("expected one result mail, got {other:?}"),
+    };
+    let block = content[content
+        .find("<agent_worktree>\n")
+        .unwrap_or_else(|| panic!("no worktree block in {content}"))..]
+        .to_string();
+    assert!(block.contains(&format!("branch: {branch}\n")), "{block}");
+    assert!(block.contains("files: A worker.txt"), "{block}");
+    assert_eq!(
+        mailbox_items,
+        vec![TurnInput::InterAgentCommunication(
+            InterAgentCommunication::new(
+                worker_path.clone(),
+                AgentPath::root(),
+                Vec::new(),
+                crate::session_prefix::format_inter_agent_completion_message(
+                    AgentPath::root(),
+                    worker_path,
+                    &AgentStatus::Completed(Some(block)),
+                )
+                .expect("completed status should render"),
+                /*trigger_turn*/ false,
+            )
+            .into()
+        )]
+    );
 }

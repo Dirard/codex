@@ -280,33 +280,32 @@ impl LocalAgentControl {
 }
 
 impl LocalAgentControl {
-    /// Records an isolated child's changes on its branch before the parent hears about the
-    /// turn, and tells the parent how to apply them (spec UC4).
-    pub(super) async fn with_worktree_checkpoint(
+    /// What the fork adds to a child's completion mail, in this order: for an isolated child,
+    /// the `<agent_worktree>` block of a checkpoint that records its changes on its branch
+    /// before the parent hears about the turn and tells the parent how to apply them (spec
+    /// UC4), and, while the child has a pending wakeup, when it resumes by itself
+    /// (`specs/scheduled-wakeups-2026-11-07.md`, R6.1). Empty for a child with neither.
+    pub(super) async fn fork_completion_notes(&self, thread_id: ThreadId) -> Vec<String> {
+        let mut notes = Vec::new();
+        if let Some(binding) = self.runtime.worktrees.get(thread_id) {
+            notes.push(crate::agent::worktree_isolation::checkpoint_report(&binding).await);
+        }
+        if let Some(view) = self.runtime.fork_pending_wakeup(thread_id).await {
+            notes.push(crate::fork_wakeup::completion_note(&view));
+        }
+        notes
+    }
+
+    /// The completion mail of a child: `message` followed by the fork's notes
+    /// ([`Self::fork_completion_notes`]).
+    pub(super) async fn fork_completion_message(
         &self,
         thread_id: ThreadId,
         mut message: String,
     ) -> String {
-        if let Some(binding) = self.runtime.worktrees.get(thread_id) {
-            let block = crate::agent::worktree_isolation::checkpoint_report(&binding).await;
+        for note in self.fork_completion_notes(thread_id).await {
             message.push_str("\n\n");
-            message.push_str(&block);
-        }
-        message
-    }
-
-    /// The completion mail of a child: its worktree checkpoint (spec UC4) and, while it has a
-    /// pending wakeup, when it resumes by itself (`specs/scheduled-wakeups-2026-11-07.md`,
-    /// R6.1).
-    pub(super) async fn fork_completion_message(
-        &self,
-        thread_id: ThreadId,
-        message: String,
-    ) -> String {
-        let mut message = self.with_worktree_checkpoint(thread_id, message).await;
-        if let Some(view) = self.runtime.fork_pending_wakeup(thread_id).await {
-            message.push_str("\n\n");
-            message.push_str(&crate::fork_wakeup::completion_note(&view));
+            message.push_str(&note);
         }
         message
     }

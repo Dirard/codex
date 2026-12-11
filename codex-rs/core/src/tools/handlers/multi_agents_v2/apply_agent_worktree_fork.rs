@@ -154,8 +154,15 @@ async fn handle_apply(invocation: ToolInvocation) -> Result<FunctionToolOutput, 
         let message = if crate::agent::worktree_isolation::has_agent_record(&turn.config, agent_id)
             .await
         {
+            // V3 has no followup_task; its send_message starts a turn of an idle worker.
+            let wake_tool =
+                if turn.multi_agent_version == codex_protocol::protocol::MultiAgentVersion::V3 {
+                    "send_message"
+                } else {
+                    "followup_task"
+                };
             format!(
-                "agent {} works in its own worktree, which was removed and is restored when the agent runs again. Nothing was applied. Wake it with followup_task first, or use the fallback command of its <agent_worktree> block.",
+                "agent {} works in its own worktree, which was removed and is restored when the agent runs again. Nothing was applied. Wake it with {wake_tool} first, or use the fallback command of its <agent_worktree> block.",
                 args.target
             )
         } else {
@@ -312,7 +319,7 @@ async fn apply_branch(call: ApplyCall) -> Result<String, FunctionCallError> {
             pending_worktree_changes,
         } => {
             let pending = if pending_worktree_changes {
-                "; its worktree has changes that Codex records when its turn ends"
+                "; its worktree has changes that Codex records when a turn of the agent completes or fails, or that `close` records before it applies"
             } else {
                 ""
             };
@@ -482,7 +489,7 @@ async fn apply_branch(call: ApplyCall) -> Result<String, FunctionCallError> {
     }
     if merge.pending_worktree_changes {
         text.push_str(
-            "\nThe agent's worktree has newer changes that Codex records when its turn ends; they were not applied.",
+            "\nThe agent's worktree has newer changes that Codex records when a turn of the agent completes or fails; they were not applied.",
         );
     }
     if let Some(feedback) = post.feedback_message {
