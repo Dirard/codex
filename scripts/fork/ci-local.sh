@@ -484,6 +484,21 @@ cmd_rust_test() {
     nextest_args+=(--partition "${partition}")
   fi
   log "cargo ${nextest_args[*]} ${extra[*]}"
+  # The credential projection test lists every entry of each ancestor of its
+  # fixture and refuses more than 512 (linux-sandbox/src/credential_file.rs),
+  # while one run leaves thousands of directories in TMPDIR (each codex-core
+  # test process keeps its CODEX_HOME alias directory). Its fixture gets a fresh
+  # parent outside TMPDIR. A required parent also turns a skip into a failure,
+  # so it is set only where bubblewrap can create a sandbox.
+  local credential_parent="${CODEX_TEST_REQUIRED_CREDENTIAL_PROJECTION_PARENT:-}"
+  local credential_base="${RUNNER_TEMP:-${XDG_RUNTIME_DIR:-}}"
+  if [[ -z "${credential_parent}" && -n "${credential_base}" && -d "${credential_base}" ]] &&
+    command -v bwrap >/dev/null 2>&1 &&
+    bwrap --unshare-user --ro-bind / / true >/dev/null 2>&1; then
+    credential_parent="$(mktemp -d "${credential_base}/fork-ci-credentials.XXXXXX")"
+    cleanup_paths+=("${credential_parent}")
+    log "credential projection fixtures under ${credential_parent}"
+  fi
   local status=0
   (
     cd "${rust_dir}"
@@ -491,6 +506,9 @@ cmd_rust_test() {
     # As in fork-ci.yml: error values must not capture backtraces, because tests
     # compare their Debug output; panics still honour RUST_BACKTRACE.
     export RUST_LIB_BACKTRACE=0
+    if [[ -n "${credential_parent}" ]]; then
+      export CODEX_TEST_REQUIRED_CREDENTIAL_PROJECTION_PARENT="${credential_parent}"
+    fi
     repair_rusty_v8_build_cache
     run_isolated cargo "${nextest_args[@]}" "${extra[@]}"
   ) || status=$?
