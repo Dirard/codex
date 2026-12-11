@@ -712,6 +712,11 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         .build()
         .await?;
     embedded_network_policy.activate(&mut config);
+    // Fork: exec starts `auto` workflow runs without asking (fork_overrides.rs).
+    fork_overrides::exec_workflow_approval(
+        &mut config.workflows.require_approval,
+        &mut cli_kv_overrides,
+    );
     #[allow(clippy::print_stderr)]
     if config
         .config_layer_stack
