@@ -877,10 +877,15 @@ impl Session {
         // in-flight approval wait can surface as a model-visible rejection before TurnAborted.
         self.input_queue.clear_pending(&active_turn).await;
 
-        if active_turn.finishing.is_some() {
-            self.clear_taskless_turn(&active_turn.turn_state).await;
+        // Fork: aborts do not restart pending work (see `was_aborted` in on_task_finished),
+        // except a conditional interruption: it starts only without queued input and holds
+        // the slot so mail arriving meanwhile wakes after TurnAborted.
+        if active_turn.finishing.is_some()
+            && self.clear_taskless_turn(&active_turn.turn_state).await
+            && reason == TurnAbortReason::Interrupted
+        {
+            self.maybe_start_turn_for_pending_work().await;
         }
-        // Fork: an abort does not restart pending work (see `was_aborted` in on_task_finished).
     }
 
     /// Closes admission, or returns the regular turn's sampling state if a steer won the race.
