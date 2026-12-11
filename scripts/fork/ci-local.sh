@@ -111,6 +111,7 @@ fork_clippy_packages=(
   codex-thread-store
   codex-tools
   codex-tui
+  codex-utils-cli
   codex-utils-output-truncation
   codex-utils-string
   codex-wakeup-extension
@@ -158,6 +159,7 @@ default_test_packages=(
   codex-thread-store
   codex-tools
   codex-tui
+  codex-utils-cli
   codex-utils-output-truncation
   codex-wakeup-extension
   core_test_support
