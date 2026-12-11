@@ -143,10 +143,19 @@ fn paste_into_preview(terminal: &mut PtyCodex) -> Result<()> {
             .lines()
             .filter(|line| line.contains("palette-draft") || line.contains("PNG ·"))
             .map(str::trim_end)
+            .map(pin_header_version)
             .collect::<Vec<_>>()
             .join("\n")
     );
     Ok(())
+}
+
+/// Fork: the fork's crates carry the release version (upstream's stay at 0.0.0), and the
+/// header sharing a row with the preview shows it. Pin it to 0.0.0 and keep the row width.
+fn pin_header_version(line: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let padding = " ".repeat(version.len().saturating_sub("0.0.0".len()));
+    line.replace(&format!("(v{version})"), &format!("(v0.0.0){padding}"))
 }
 
 fn resize(

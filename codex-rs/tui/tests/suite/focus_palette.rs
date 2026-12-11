@@ -506,6 +506,12 @@ impl PtyCodex {
 
         if let Some(editor) = editor {
             command.env("VISUAL", editor);
+            // Fork: under workspace-write every editor directory candidate except the
+            // repository's own `.codex` is writable (CODEX_HOME and the isolated HOME sit in
+            // TMPDIR), so the editor's temp file lands in the checkout, and a killed attempt
+            // leaves it there. Read-only keeps it under this test's CODEX_HOME; a test's own
+            // sandbox_mode, passed later, still wins.
+            command.args(["-c", "sandbox_mode=\"read-only\""]);
         }
         // Fork: upstream PTY tests keep the upstream daemon policy; the fork's tests opt out.
         if super::daemon_version_fork::upstream_daemon_policy() {
