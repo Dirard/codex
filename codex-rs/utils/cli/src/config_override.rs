@@ -115,6 +115,12 @@ fn legacy_field(parent: &str, segment: &str) -> Result<String, String> {
         .split_ascii_whitespace()
         .find(|name| *name == segment)
         .or_else(|| fields.split_ascii_whitespace().find(|name| *name == "*"))
+        // Fork: fork keys predate the frozen vocabulary (legacy_fields_fork.rs).
+        .or_else(|| {
+            crate::legacy_fields_fork::fields(parent)
+                .split_ascii_whitespace()
+                .find(|name| *name == segment)
+        })
         .ok_or_else(|| format!(
             "unknown configuration field `{parent}{separator}{segment}` for -c/--config. Use a dedicated flag or set the key in config.toml."
         ))?;

@@ -3,6 +3,8 @@ mod cloud_options;
 mod config_override;
 pub(crate) mod format_env_display;
 mod legacy_fields;
+// Fork: `-c` keys of fork features and tables predate upstream's frozen vocabulary.
+mod legacy_fields_fork;
 mod override_usage;
 mod resume_command;
 mod sandbox_mode_cli_arg;
