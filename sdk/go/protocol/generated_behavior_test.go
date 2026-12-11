@@ -1268,6 +1268,261 @@ func TestGeneratedStringEnumAppliesSerdeVariantAliases(t *testing.T) {
 	}
 }
 
+// dynamicToolCallResponseVariants lists which accessors of a DynamicToolCallResponse hold
+// a value, so a test can require exactly one.
+func dynamicToolCallResponseVariants(response DynamicToolCallResponse) []string {
+	var variants []string
+	if _, ok := response.ContentItems(); ok {
+		variants = append(variants, "contentItems")
+	}
+	if _, ok := response.StructuredContent(); ok {
+		variants = append(variants, "structuredContent")
+	}
+	if _, ok := response.ErrorMessage(); ok {
+		variants = append(variants, "errorMessage")
+	}
+	if len(response.RawJSON) > 0 {
+		variants = append(variants, "raw")
+	}
+	return variants
+}
+
+func TestGeneratedDynamicToolCallResponseRoundTripsEachVariant(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response DynamicToolCallResponse
+		wire     string
+		variant  string
+	}{
+		{
+			name: "content items",
+			response: NewDynamicToolCallResponseContentItems(DynamicToolCallContentItems{
+				ContentItems: []DynamicToolCallOutputContentItem{{TypeValue: "inputText", Text: SomeNonNull("done")}},
+				Success:      true,
+			}),
+			wire:    `{"contentItems":[{"type":"inputText","text":"done"}],"success":true}`,
+			variant: "contentItems",
+		},
+		{
+			name: "structured content",
+			response: NewDynamicToolCallResponseStructuredContent(DynamicToolCallResponseStructuredContent{
+				StructuredContent: json.RawMessage(`{"rows":[1,2]}`),
+				Success:           true,
+			}),
+			wire:    `{"structuredContent":{"rows":[1,2]},"success":true}`,
+			variant: "structuredContent",
+		},
+		{
+			name:     "error message",
+			response: NewDynamicToolCallResponseErrorMessage(DynamicToolCallResponseErrorMessage{ErrorMessage: "tool failed"}),
+			wire:     `{"errorMessage":"tool failed","success":false}`,
+			variant:  "errorMessage",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := json.Marshal(tc.response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertJSONEqual(t, encoded, tc.wire)
+
+			var decoded DynamicToolCallResponse
+			if err := json.Unmarshal([]byte(tc.wire), &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if got := dynamicToolCallResponseVariants(decoded); !reflect.DeepEqual(got, []string{tc.variant}) {
+				t.Fatalf("decoded variants = %v, want [%s]", got, tc.variant)
+			}
+			if !reflect.DeepEqual(decoded, tc.response) {
+				t.Fatalf("decoded = %#v, want %#v", decoded, tc.response)
+			}
+			reencoded, err := json.Marshal(decoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertJSONEqual(t, reencoded, tc.wire)
+		})
+	}
+}
+
+func TestGeneratedDynamicToolCallResponseRejectsInvalidReplies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{name: "two result keys", payload: `{"contentItems":[],"errorMessage":"x","success":false}`, want: "matches multiple DynamicToolCallResponse variants"},
+		{name: "null result key still counts", payload: `{"contentItems":null,"structuredContent":{},"success":true}`, want: "matches multiple DynamicToolCallResponse variants"},
+		{name: "error with success", payload: `{"errorMessage":"x","success":true}`, want: "must be false"},
+		{name: "missing success", payload: `{"structuredContent":{}}`, want: "success"},
+		{name: "bad content items", payload: `{"contentItems":"x","success":true}`, want: "contentItems"},
+		{name: "null", payload: `null`, want: "cannot be null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var decoded DynamicToolCallResponse
+			err := json.Unmarshal([]byte(tc.payload), &decoded)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Unmarshal(%s) error = %v, want %q", tc.payload, err, tc.want)
+			}
+		})
+	}
+
+	if _, err := json.Marshal(NewDynamicToolCallResponseErrorMessage(DynamicToolCallResponseErrorMessage{ErrorMessage: "x", Success: true})); err == nil || !strings.Contains(err.Error(), "must be false") {
+		t.Fatalf("Marshal(error with success) error = %v, want must be false", err)
+	}
+	if _, err := json.Marshal(DynamicToolCallResponse{}); err == nil || !strings.Contains(err.Error(), "empty DynamicToolCallResponse") {
+		t.Fatalf("Marshal(empty) error = %v, want empty DynamicToolCallResponse", err)
+	}
+}
+
+func TestGeneratedDynamicToolCallResponseKeepsUnknownShapeRaw(t *testing.T) {
+	payload := `{"futureResult":{"kind":"x"},"success":true}`
+	var decoded DynamicToolCallResponse
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := dynamicToolCallResponseVariants(decoded); !reflect.DeepEqual(got, []string{"raw"}) {
+		t.Fatalf("decoded variants = %v, want [raw]", got)
+	}
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSONEqual(t, encoded, payload)
+}
+
+func decodeThreadListItem(t *testing.T, payload string) ThreadListItem {
+	t.Helper()
+	var item ThreadListItem
+	if err := json.Unmarshal([]byte(payload), &item); err != nil {
+		t.Fatalf("Unmarshal(%s): %v", payload, err)
+	}
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		t.Fatalf("Marshal(%s): %v", payload, err)
+	}
+	assertJSONEqual(t, encoded, payload)
+	return item
+}
+
+func TestGeneratedThreadListItemDecodesPlainThreadItemsAsThreadItem(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		payload  string
+		itemType string
+	}{
+		{name: "agent message", payload: `{"type":"agentMessage","id":"item-1","text":"hello","startedAtMs":1,"completedAtMs":2}`, itemType: "agentMessage"},
+		{name: "user message with inline image", payload: `{"type":"userMessage","id":"item-2","clientId":null,"content":[{"type":"text","text":"look"},{"type":"image","url":"data:image/png;base64,AAAA"}]}`, itemType: "userMessage"},
+		{name: "image generation with result", payload: `{"type":"imageGeneration","id":"item-3","status":"completed","revisedPrompt":null,"result":"AAAA"}`, itemType: "imageGeneration"},
+		{name: "unknown item type", payload: `{"type":"futureItem","id":"item-4"}`, itemType: "futureItem"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := decodeThreadListItem(t, tc.payload)
+			threadItem, ok := item.ThreadItem()
+			if !ok {
+				t.Fatalf("item = %#v, want the ThreadItem variant", item)
+			}
+			if threadItem.TypeValue != tc.itemType {
+				t.Fatalf("ThreadItem type = %q, want %q", threadItem.TypeValue, tc.itemType)
+			}
+			if _, deferred := item.Deferred(); deferred || len(item.RawJSON) > 0 {
+				t.Fatalf("item = %#v, want only the ThreadItem variant", item)
+			}
+		})
+	}
+
+	item := decodeThreadListItem(t, `{"type":"agentMessage","id":"item-1","text":"hello"}`)
+	threadItem, _ := item.ThreadItem()
+	if text, ok := threadItem.Text.Value(); !ok || text != "hello" {
+		t.Fatalf("agent message text = %q, %v", text, ok)
+	}
+}
+
+func TestGeneratedThreadListItemDecodesDeferredImages(t *testing.T) {
+	imageRef := `{"turnId":"turn-1","itemId":"item-5","index":1,"width":2,"height":3,"sourceKey":null}`
+
+	userMessage := decodeThreadListItem(t, `{"type":"userMessage","id":"item-5","clientId":"client-1","content":[{"type":"text","text":"look"},{"type":"image","imageRef":`+imageRef+`,"detail":null}],"startedAtMs":1}`)
+	if _, ok := userMessage.ThreadItem(); ok {
+		t.Fatal("a userMessage with a deferred image decoded as a plain ThreadItem")
+	}
+	deferred, ok := userMessage.Deferred()
+	if !ok || deferred.TypeValue != "userMessage" {
+		t.Fatalf("item = %#v, want the deferred userMessage variant", userMessage)
+	}
+	content, ok := deferred.Content.Value()
+	if !ok || len(content) != 2 {
+		t.Fatalf("deferred content = %#v, %v", content, ok)
+	}
+	if input, ok := content[0].UserInput(); !ok || input.TypeValue != "text" {
+		t.Fatalf("content[0] = %#v, want a text input", content[0])
+	}
+	deferredImage, ok := content[1].DeferredImageInput()
+	if !ok {
+		t.Fatalf("content[1] = %#v, want a deferred image", content[1])
+	}
+	if ref, ok := deferredImage.ImageRef.Value(); !ok || ref.ItemID != "item-5" || ref.Index != 1 {
+		t.Fatalf("deferred image ref = %#v, %v", ref, ok)
+	}
+
+	imageGeneration := decodeThreadListItem(t, `{"type":"imageGeneration","id":"item-6","status":"completed","revisedPrompt":null,"imageRef":`+imageRef+`,"transparentBackground":null,"failure":null,"generationId":null}`)
+	deferred, ok = imageGeneration.Deferred()
+	if !ok || deferred.TypeValue != "imageGeneration" {
+		t.Fatalf("item = %#v, want the deferred imageGeneration variant", imageGeneration)
+	}
+	if ref, ok := deferred.ImageRef.Value(); !ok || ref.TurnID != "turn-1" {
+		t.Fatalf("deferred image generation ref = %#v, %v", ref, ok)
+	}
+}
+
+func TestGeneratedThreadListItemKeepsUnmatchedShapesRaw(t *testing.T) {
+	// A known item type missing a required field matches neither variant.
+	item := decodeThreadListItem(t, `{"type":"agentMessage","id":"item-7"}`)
+	if _, ok := item.ThreadItem(); ok {
+		t.Fatalf("item = %#v, want the raw fallback", item)
+	}
+	if _, ok := item.Deferred(); ok {
+		t.Fatalf("item = %#v, want the raw fallback", item)
+	}
+	if len(item.RawJSON) == 0 {
+		t.Fatalf("item = %#v, want the raw fallback", item)
+	}
+	var null ThreadListItem
+	if err := json.Unmarshal([]byte(`null`), &null); err == nil {
+		t.Fatal("ThreadListItem accepted null")
+	}
+	if _, err := json.Marshal(ThreadListItem{}); err == nil {
+		t.Fatal("an empty ThreadListItem marshaled")
+	}
+}
+
+func TestGeneratedThreadListResponsesDecodeTypedItems(t *testing.T) {
+	var turns ThreadTurnsListResponse
+	turnsPayload := `{"data":[{"id":"turn-1","status":"completed","items":[{"type":"agentMessage","id":"item-1","text":"hello"},{"type":"imageGeneration","id":"item-2","status":"completed","revisedPrompt":null,"imageRef":{"turnId":"turn-1","itemId":"item-2","index":0,"width":null,"height":null,"sourceKey":null}}]}],"nextCursor":null}`
+	if err := json.Unmarshal([]byte(turnsPayload), &turns); err != nil {
+		t.Fatal(err)
+	}
+	if len(turns.Data) != 1 || len(turns.Data[0].Items) != 2 {
+		t.Fatalf("turns = %#v", turns)
+	}
+	if item, ok := turns.Data[0].Items[0].ThreadItem(); !ok || item.TypeValue != "agentMessage" {
+		t.Fatalf("turn item 0 = %#v, want a typed agentMessage", turns.Data[0].Items[0])
+	}
+	if item, ok := turns.Data[0].Items[1].Deferred(); !ok || item.TypeValue != "imageGeneration" {
+		t.Fatalf("turn item 1 = %#v, want a deferred imageGeneration", turns.Data[0].Items[1])
+	}
+
+	var items ThreadItemsListResponse
+	if err := json.Unmarshal([]byte(`{"data":[{"turnId":"turn-1","item":{"type":"agentMessage","id":"item-1","text":"hello"}}]}`), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items.Data) != 1 {
+		t.Fatalf("items = %#v", items)
+	}
+	if item, ok := items.Data[0].Item.ThreadItem(); !ok || item.TypeValue != "agentMessage" {
+		t.Fatalf("entry item = %#v, want a typed agentMessage", items.Data[0].Item)
+	}
+}
+
 func isOneOf(value string, options ...string) bool {
 	for _, option := range options {
 		if value == option {

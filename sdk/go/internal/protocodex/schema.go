@@ -30,6 +30,7 @@ type Schema struct {
 	AnyOf                      []Schema
 	OneOf                      []Schema
 	Enum                       []json.RawMessage
+	Const                      json.RawMessage
 	Minimum                    *json.Number
 	Maximum                    *json.Number
 }
@@ -168,6 +169,7 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 		AnyOf                []Schema          `json:"anyOf"`
 		OneOf                []Schema          `json:"oneOf"`
 		Enum                 []json.RawMessage `json:"enum"`
+		Const                json.RawMessage   `json:"const"`
 		Minimum              *json.Number      `json:"minimum"`
 		Maximum              *json.Number      `json:"maximum"`
 	}
@@ -187,6 +189,7 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 	s.AnyOf = raw.AnyOf
 	s.OneOf = raw.OneOf
 	s.Enum = raw.Enum
+	s.Const = raw.Const
 	s.Minimum = raw.Minimum
 	s.Maximum = raw.Maximum
 

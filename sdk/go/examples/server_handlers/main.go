@@ -31,8 +31,17 @@ func handlers() codex.ServerHandlers {
 		ChatGPTTokenRefresh: codex.ChatGPTTokenRefreshAccountChatgptAuthTokensRefreshFunc(func(context.Context, protocol.ChatgptAuthTokensRefreshParams) (protocol.ChatgptAuthTokensRefreshResponse, error) {
 			return protocol.ChatgptAuthTokensRefreshResponse{}, nil
 		}),
-		DynamicTools: codex.DynamicToolsItemToolCallFunc(func(context.Context, protocol.DynamicToolCallParams) (protocol.DynamicToolCallResponse, error) {
-			return protocol.DynamicToolCallResponse{}, nil
+		DynamicTools: codex.DynamicToolsItemToolCallFunc(func(_ context.Context, params protocol.DynamicToolCallParams) (protocol.DynamicToolCallResponse, error) {
+			// A reply is one of three variants: content items (below), structured
+			// content (NewDynamicToolCallResponseStructuredContent) or an error message
+			// (NewDynamicToolCallResponseErrorMessage, whose Success must stay false).
+			return protocol.NewDynamicToolCallResponseContentItems(protocol.DynamicToolCallContentItems{
+				ContentItems: []protocol.DynamicToolCallOutputContentItem{{
+					TypeValue: "inputText",
+					Text:      protocol.SomeNonNull("handled " + params.Tool),
+				}},
+				Success: true,
+			}), nil
 		}),
 		MCPElicitation: codex.MCPElicitationMcpServerElicitationRequestFunc(func(context.Context, protocol.McpServerElicitationRequestParams) (protocol.McpServerElicitationRequestResponse, error) {
 			return protocol.McpServerElicitationRequestResponse{}, nil

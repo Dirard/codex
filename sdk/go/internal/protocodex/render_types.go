@@ -145,6 +145,12 @@ func renderDefinitionType(name, key string, schema Schema, names map[string]stri
 		rendered, err := renderStruct(name, key, schema, names, serdeShapes, bundle)
 		return rendered, err == nil, err
 	}
+	if branches, exclusive, ok := mixedRefObjectUnionBranches(schema); ok {
+		rendered, ok, err := renderMixedRefObjectUnion(name, branches, exclusive, names, serdeShapes, bundle)
+		if err != nil || ok {
+			return rendered, false, err
+		}
+	}
 	target := goTypeForSchema(schema, names, nil, true)
 	if target == "" {
 		target = "json.RawMessage"
@@ -1475,6 +1481,7 @@ func schemaIsUnconstrained(schema Schema) bool {
 		len(schema.AnyOf) == 0 &&
 		len(schema.OneOf) == 0 &&
 		len(schema.Enum) == 0 &&
+		len(schema.Const) == 0 &&
 		schema.Minimum == nil &&
 		schema.Maximum == nil
 }

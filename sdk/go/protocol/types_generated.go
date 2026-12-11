@@ -3159,7 +3159,171 @@ func (v *DynamicToolCallParams) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &dynamicToolCallParamsSpec, (*wire)(v))
 }
 
-type DynamicToolCallResponse = json.RawMessage
+type DynamicToolCallResponse struct {
+	contentItems      *DynamicToolCallContentItems
+	structuredContent *DynamicToolCallResponseStructuredContent
+	errorMessage      *DynamicToolCallResponseErrorMessage
+	RawJSON           json.RawMessage
+}
+
+func NewDynamicToolCallResponseContentItems(value DynamicToolCallContentItems) DynamicToolCallResponse {
+	return DynamicToolCallResponse{contentItems: &value}
+}
+
+func (v DynamicToolCallResponse) ContentItems() (DynamicToolCallContentItems, bool) {
+	if v.contentItems == nil {
+		return DynamicToolCallContentItems{}, false
+	}
+	return *v.contentItems, true
+}
+
+func NewDynamicToolCallResponseStructuredContent(value DynamicToolCallResponseStructuredContent) DynamicToolCallResponse {
+	return DynamicToolCallResponse{structuredContent: &value}
+}
+
+func (v DynamicToolCallResponse) StructuredContent() (DynamicToolCallResponseStructuredContent, bool) {
+	if v.structuredContent == nil {
+		return DynamicToolCallResponseStructuredContent{}, false
+	}
+	return *v.structuredContent, true
+}
+
+func NewDynamicToolCallResponseErrorMessage(value DynamicToolCallResponseErrorMessage) DynamicToolCallResponse {
+	return DynamicToolCallResponse{errorMessage: &value}
+}
+
+func (v DynamicToolCallResponse) ErrorMessage() (DynamicToolCallResponseErrorMessage, bool) {
+	if v.errorMessage == nil {
+		return DynamicToolCallResponseErrorMessage{}, false
+	}
+	return *v.errorMessage, true
+}
+
+func (v DynamicToolCallResponse) MarshalJSON() ([]byte, error) {
+	switch {
+	case v.contentItems != nil:
+		return json.Marshal(v.contentItems)
+	case v.structuredContent != nil:
+		return json.Marshal(v.structuredContent)
+	case v.errorMessage != nil:
+		data, err := json.Marshal(v.errorMessage)
+		if err != nil {
+			return nil, err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(bytes.TrimSpace(fields["success"]), []byte("false")) {
+			return nil, DecodeError{Field: "success", Reason: "must be false"}
+		}
+		return data, nil
+	case len(bytes.TrimSpace(v.RawJSON)) > 0:
+		if !json.Valid(v.RawJSON) {
+			return nil, fmt.Errorf("invalid DynamicToolCallResponse raw fallback")
+		}
+		return append([]byte(nil), v.RawJSON...), nil
+	default:
+		return nil, DecodeError{Field: "", Reason: "empty DynamicToolCallResponse"}
+	}
+}
+
+func (v *DynamicToolCallResponse) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	selected := 0
+	if raw["contentItems"] != nil {
+		selected++
+	}
+	if raw["structuredContent"] != nil {
+		selected++
+	}
+	if raw["errorMessage"] != nil {
+		selected++
+	}
+	if selected > 1 {
+		return DecodeError{Field: "", Reason: "matches multiple DynamicToolCallResponse variants"}
+	}
+	if raw["contentItems"] != nil {
+		var value DynamicToolCallContentItems
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		*v = DynamicToolCallResponse{contentItems: &value}
+		return nil
+	}
+	if raw["structuredContent"] != nil {
+		var value DynamicToolCallResponseStructuredContent
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		*v = DynamicToolCallResponse{structuredContent: &value}
+		return nil
+	}
+	if raw["errorMessage"] != nil {
+		var value DynamicToolCallResponseErrorMessage
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		if !bytes.Equal(bytes.TrimSpace(raw["success"]), []byte("false")) {
+			return DecodeError{Field: "success", Reason: "must be false"}
+		}
+		*v = DynamicToolCallResponse{errorMessage: &value}
+		return nil
+	}
+	*v = DynamicToolCallResponse{RawJSON: append([]byte(nil), trimmed...)}
+	return nil
+}
+
+type DynamicToolCallResponseStructuredContent struct {
+	StructuredContent json.RawMessage `json:"structuredContent"`
+	Success           bool            `json:"success"`
+}
+
+var dynamicToolCallResponseStructuredContentSpec = objectSpec{
+	fields: []objectField{
+		{name: "structuredContent", flags: fieldRequired},
+		{name: "success", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v DynamicToolCallResponseStructuredContent) MarshalJSON() ([]byte, error) {
+	type wire DynamicToolCallResponseStructuredContent
+	return json.Marshal(wire(v))
+}
+
+func (v *DynamicToolCallResponseStructuredContent) UnmarshalJSON(data []byte) error {
+	type wire DynamicToolCallResponseStructuredContent
+	return decodeObject(data, &dynamicToolCallResponseStructuredContentSpec, (*wire)(v))
+}
+
+type DynamicToolCallResponseErrorMessage struct {
+	ErrorMessage string `json:"errorMessage"`
+	Success      bool   `json:"success"`
+}
+
+var dynamicToolCallResponseErrorMessageSpec = objectSpec{
+	fields: []objectField{
+		{name: "errorMessage", flags: fieldRequired | fieldRejectNull},
+		{name: "success", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v DynamicToolCallResponseErrorMessage) MarshalJSON() ([]byte, error) {
+	type wire DynamicToolCallResponseErrorMessage
+	return json.Marshal(wire(v))
+}
+
+func (v *DynamicToolCallResponseErrorMessage) UnmarshalJSON(data []byte) error {
+	type wire DynamicToolCallResponseErrorMessage
+	return decodeObject(data, &dynamicToolCallResponseErrorMessageSpec, (*wire)(v))
+}
 
 type DynamicToolResultFormat string
 
@@ -27512,7 +27676,226 @@ func (v *ThreadListInput) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type ThreadListItem = json.RawMessage
+type ThreadListItem struct {
+	threadItem *ThreadItem
+	deferred   *ThreadListItemDeferred
+	RawJSON    json.RawMessage
+}
+
+func NewThreadListItemThreadItem(value ThreadItem) ThreadListItem {
+	return ThreadListItem{threadItem: &value}
+}
+
+func (v ThreadListItem) ThreadItem() (ThreadItem, bool) {
+	if v.threadItem == nil {
+		return ThreadItem{}, false
+	}
+	return *v.threadItem, true
+}
+
+func NewThreadListItemDeferred(value ThreadListItemDeferred) ThreadListItem {
+	return ThreadListItem{deferred: &value}
+}
+
+func (v ThreadListItem) Deferred() (ThreadListItemDeferred, bool) {
+	if v.deferred == nil {
+		return ThreadListItemDeferred{}, false
+	}
+	return *v.deferred, true
+}
+
+func (v ThreadListItem) MarshalJSON() ([]byte, error) {
+	switch {
+	case v.threadItem != nil:
+		return json.Marshal(v.threadItem)
+	case v.deferred != nil:
+		return json.Marshal(v.deferred)
+	case len(bytes.TrimSpace(v.RawJSON)) > 0:
+		if !json.Valid(v.RawJSON) {
+			return nil, fmt.Errorf("invalid ThreadListItem raw fallback")
+		}
+		return append([]byte(nil), v.RawJSON...), nil
+	default:
+		return nil, DecodeError{Field: "", Reason: "empty ThreadListItem"}
+	}
+}
+
+func (v *ThreadListItem) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var unionTagType string
+	if rawTag, ok := raw["type"]; ok {
+		_ = json.Unmarshal(rawTag, &unionTagType)
+	}
+	{
+		var value ThreadItem
+		matched := json.Unmarshal(data, &value) == nil
+		if matched {
+			switch unionTagType {
+			case "userMessage":
+				if rawField, ok := raw["content"]; ok && !bytes.Equal(bytes.TrimSpace(rawField), []byte("null")) {
+					var probe []UserInput
+					if json.Unmarshal(rawField, &probe) != nil {
+						matched = false
+					}
+				}
+			case "imageGeneration":
+				if rawField, ok := raw["result"]; ok && !bytes.Equal(bytes.TrimSpace(rawField), []byte("null")) {
+					var probe string
+					if json.Unmarshal(rawField, &probe) != nil {
+						matched = false
+					}
+				}
+			}
+		}
+		if matched {
+			*v = ThreadListItem{threadItem: &value}
+			return nil
+		}
+	}
+	{
+		var value ThreadListItemDeferred
+		matched := json.Unmarshal(data, &value) == nil
+		matched = matched && len(value.RawJSON) == 0
+		if matched {
+			*v = ThreadListItem{deferred: &value}
+			return nil
+		}
+	}
+	*v = ThreadListItem{RawJSON: append([]byte(nil), trimmed...)}
+	return nil
+}
+
+type ThreadListItemDeferred struct {
+	ClientID              Optional[string]                             `json:"clientId,omitzero"`
+	CompletedAtMs         Optional[int64]                              `json:"completedAtMs,omitzero"`
+	Content               OptionalNonNull[[]ThreadListInput]           `json:"content,omitzero"`
+	Failure               Optional[ImageGenerationFailure]             `json:"failure,omitzero"`
+	GenerationID          Optional[string]                             `json:"generationId,omitzero"`
+	ID                    OptionalNonNull[string]                      `json:"id,omitzero"`
+	ImageMetadata         OptionalNonNull[map[string]json.RawMessage]  `json:"imageMetadata,omitzero"`
+	ImageRef              OptionalNonNull[ThreadImageRef]              `json:"imageRef,omitzero"`
+	InputImages           OptionalNonNull[[]ImageGenerationInputImage] `json:"inputImages,omitzero"`
+	RevisedPrompt         Optional[string]                             `json:"revisedPrompt,omitzero"`
+	SavedPath             Optional[AbsolutePathBuf]                    `json:"savedPath,omitzero"`
+	StartedAtMs           Optional[int64]                              `json:"startedAtMs,omitzero"`
+	Status                OptionalNonNull[string]                      `json:"status,omitzero"`
+	TransparentBackground Optional[bool]                               `json:"transparentBackground,omitzero"`
+	TypeValue             string                                       `json:"type"`
+	RawJSON               json.RawMessage                              `json:"-"`
+}
+
+var threadListItemDeferredSpec = objectSpec{
+	fields: []objectField{
+		{name: "clientId"},
+		{name: "completedAtMs"},
+		{name: "content", flags: fieldNonNullOptional},
+		{name: "failure"},
+		{name: "generationId"},
+		{name: "id", flags: fieldNonNullOptional},
+		{name: "imageMetadata", flags: fieldNonNullOptional},
+		{name: "imageRef", flags: fieldNonNullOptional},
+		{name: "inputImages", flags: fieldNonNullOptional},
+		{name: "revisedPrompt"},
+		{name: "savedPath"},
+		{name: "startedAtMs"},
+		{name: "status", flags: fieldNonNullOptional},
+		{name: "transparentBackground"},
+		{name: "type", flags: fieldRequired | fieldRejectNull},
+	},
+	tag:  14,
+	tags: []string{"userMessage", "imageGeneration"},
+}
+
+func (v ThreadListItemDeferred) MarshalJSON() ([]byte, error) {
+	switch v.TypeValue {
+	case "userMessage":
+		if !v.Content.IsSet() {
+			return nil, DecodeError{Field: "content", Reason: "missing required field for type userMessage"}
+		}
+		if !v.ID.IsSet() {
+			return nil, DecodeError{Field: "id", Reason: "missing required field for type userMessage"}
+		}
+	case "imageGeneration":
+		if !v.ID.IsSet() {
+			return nil, DecodeError{Field: "id", Reason: "missing required field for type imageGeneration"}
+		}
+		if !v.ImageRef.IsSet() {
+			return nil, DecodeError{Field: "imageRef", Reason: "missing required field for type imageGeneration"}
+		}
+		if !v.Status.IsSet() {
+			return nil, DecodeError{Field: "status", Reason: "missing required field for type imageGeneration"}
+		}
+	default:
+		if len(v.RawJSON) > 0 {
+			return append([]byte(nil), v.RawJSON...), nil
+		}
+		return nil, DecodeError{Field: "type", Reason: fmt.Sprintf("unsupported discriminator value %q", v.TypeValue)}
+	}
+	type wire ThreadListItemDeferred
+	return json.Marshal(wire(v))
+}
+
+func (v *ThreadListItemDeferred) UnmarshalJSON(data []byte) error {
+	type wire ThreadListItemDeferred
+	var s objectScan
+	known, err := s.begin(data, &threadListItemDeferredSpec)
+	if err != nil {
+		return err
+	}
+	if !known {
+		v.TypeValue = s.tag
+		v.RawJSON = append(v.RawJSON[:0], data...)
+		return nil
+	}
+	if err := s.finish((*wire)(v)); err != nil {
+		return err
+	}
+	v.RawJSON = nil
+	switch v.TypeValue {
+	case "userMessage":
+		if !s.has("content") {
+			return DecodeError{Field: "content", Reason: "missing required field for type userMessage"}
+		}
+		if s.isNull("content") {
+			return DecodeError{Field: "content", Reason: "cannot be null"}
+		}
+		if !s.has("id") {
+			return DecodeError{Field: "id", Reason: "missing required field for type userMessage"}
+		}
+		if s.isNull("id") {
+			return DecodeError{Field: "id", Reason: "cannot be null"}
+		}
+	case "imageGeneration":
+		if !s.has("id") {
+			return DecodeError{Field: "id", Reason: "missing required field for type imageGeneration"}
+		}
+		if s.isNull("id") {
+			return DecodeError{Field: "id", Reason: "cannot be null"}
+		}
+		if !s.has("imageRef") {
+			return DecodeError{Field: "imageRef", Reason: "missing required field for type imageGeneration"}
+		}
+		if s.isNull("imageRef") {
+			return DecodeError{Field: "imageRef", Reason: "cannot be null"}
+		}
+		if !s.has("status") {
+			return DecodeError{Field: "status", Reason: "missing required field for type imageGeneration"}
+		}
+		if s.isNull("status") {
+			return DecodeError{Field: "status", Reason: "cannot be null"}
+		}
+	default:
+		v.RawJSON = append(v.RawJSON[:0], data...)
+	}
+	return nil
+}
 
 type ThreadListParams struct {
 	AncestorThreadID       Optional[string]              `json:"ancestorThreadId,omitzero"`

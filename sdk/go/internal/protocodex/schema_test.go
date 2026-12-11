@@ -46,6 +46,15 @@ func TestSchemaBundleParsesCurrentShapes(t *testing.T) {
 	if len(requestID.AnyOf) != 2 {
 		t.Fatalf("RequestId anyOf count = %d, want string or int", len(requestID.AnyOf))
 	}
+
+	dynamicToolResponse := mustDefinition(t, bundle, "DynamicToolCallResponse")
+	if len(dynamicToolResponse.AnyOf) != 3 || len(dynamicToolResponse.OneOf) != 3 {
+		t.Fatalf("DynamicToolCallResponse anyOf/oneOf = %d/%d, want three variants and three required-key branches", len(dynamicToolResponse.AnyOf), len(dynamicToolResponse.OneOf))
+	}
+	errorSuccess := mustProperty(t, dynamicToolResponse.AnyOf[2], "success")
+	if string(errorSuccess.Const) != "false" {
+		t.Fatalf("DynamicToolCallResponse error variant success const = %q, want false", errorSuccess.Const)
+	}
 }
 
 func TestLoadManifestRejectsDirectionMismatch(t *testing.T) {

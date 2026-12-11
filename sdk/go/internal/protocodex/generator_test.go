@@ -2,6 +2,7 @@ package protocodex
 
 import (
 	"encoding/json"
+	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +114,7 @@ func TestSchemaIsUnconstrained(t *testing.T) {
 		{name: "anyOf", schema: Schema{AnyOf: []Schema{{Type: "string"}}}},
 		{name: "items", schema: Schema{Items: &Schema{}}},
 		{name: "minimum", schema: Schema{Minimum: &minimum}},
+		{name: "const", schema: Schema{Const: json.RawMessage(`false`)}},
 	} {
 		if got := schemaIsUnconstrained(tc.schema); got != tc.want {
 			t.Errorf("%s: schemaIsUnconstrained = %v, want %v", tc.name, got, tc.want)
@@ -268,9 +270,23 @@ func TestGenerateWritesProtocol(t *testing.T) {
 		"type NullableGetAccountTokenUsageParams = Optional[GetAccountTokenUsageParams]",
 		"type NullableRemoteControlDisableParams = Optional[RemoteControlDisableParams]",
 		"type NullableRemoteControlEnableParams = Optional[RemoteControlEnableParams]",
+		"type DynamicToolCallResponse struct {",
+		"func NewDynamicToolCallResponseContentItems(value DynamicToolCallContentItems) DynamicToolCallResponse {",
+		"func (v DynamicToolCallResponse) ErrorMessage() (DynamicToolCallResponseErrorMessage, bool) {",
+		"type ThreadListItem struct {",
+		"func (v ThreadListItem) ThreadItem() (ThreadItem, bool) {",
+		"func (v ThreadListItem) Deferred() (ThreadListItemDeferred, bool) {",
 	} {
 		if !strings.Contains(types, required) {
 			t.Fatalf("types_generated.go missing %q\n%s", required, generatedExcerpt(types, "type AppScreenshot struct"))
+		}
+	}
+	for _, untyped := range []string{
+		"type DynamicToolCallResponse = json.RawMessage",
+		"type ThreadListItem = json.RawMessage",
+	} {
+		if strings.Contains(types, untyped) {
+			t.Fatalf("types_generated.go renders a mixed $ref/inline union untyped: %q", untyped)
 		}
 	}
 	for _, forbidden := range []string{
@@ -1209,5 +1225,227 @@ func TestUint8IntegerFormatMapsToUint8(t *testing.T) {
 	}
 	if got := integerGoType("uint8"); got != "uint8" {
 		t.Fatalf(`integerGoType("uint8") = %q, want "uint8"`, got)
+	}
+}
+
+// An anyOf of a $ref and inline objects distinguished by required keys (the shape of
+// DynamicToolCallResponse) renders as a typed union chosen by those keys.
+func TestRenderMixedRefObjectUnionSelectsVariantsByRequiredKeys(t *testing.T) {
+	anyValue := true
+	bundle := &SchemaBundle{Definitions: map[string]Schema{
+		"Items": {
+			Type:     "object",
+			Required: []string{"items", "success"},
+			Properties: map[string]Schema{
+				"items":   {Type: "array", Items: &Schema{Type: "string"}},
+				"success": {Type: "boolean"},
+			},
+		},
+	}}
+	schema := Schema{
+		AnyOf: []Schema{
+			{Ref: "#/definitions/Items"},
+			{
+				Type:     "object",
+				Required: []string{"structuredContent", "success"},
+				Properties: map[string]Schema{
+					"structuredContent": {BooleanSchema: &anyValue},
+					"success":           {Type: "boolean"},
+				},
+			},
+			{
+				Type:     "object",
+				Required: []string{"errorMessage", "success"},
+				Properties: map[string]Schema{
+					"errorMessage": {Type: "string"},
+					"success":      {Type: "boolean", Const: json.RawMessage(`false`)},
+				},
+			},
+		},
+		OneOf: []Schema{
+			{Required: []string{"items"}},
+			{Required: []string{"structuredContent"}},
+			{Required: []string{"errorMessage"}},
+		},
+	}
+	names := map[string]string{"Items": "Items", "Reply": "Reply"}
+	rendered := mustRenderDefinitionType(t, "Reply", "Reply", schema, names, nil, nil, bundle)
+	for _, required := range []string{
+		"type Reply struct {",
+		"\titems *Items\n",
+		"\tstructuredContent *ReplyStructuredContent\n",
+		"\terrorMessage *ReplyErrorMessage\n",
+		"\tRawJSON json.RawMessage\n",
+		"func NewReplyItems(value Items) Reply {",
+		"func (v Reply) Items() (Items, bool) {",
+		"func NewReplyStructuredContent(value ReplyStructuredContent) Reply {",
+		"func (v Reply) StructuredContent() (ReplyStructuredContent, bool) {",
+		"func NewReplyErrorMessage(value ReplyErrorMessage) Reply {",
+		"func (v Reply) ErrorMessage() (ReplyErrorMessage, bool) {",
+		"type ReplyStructuredContent struct {",
+		"type ReplyErrorMessage struct {",
+		`if raw["items"] != nil { selected++ }`,
+		`if selected > 1 { return DecodeError{Field: "", Reason: "matches multiple Reply variants"} }`,
+		`if !bytes.Equal(bytes.TrimSpace(raw["success"]), []byte("false")) { return DecodeError{Field: "success", Reason: "must be false"} }`,
+		`if !bytes.Equal(bytes.TrimSpace(fields["success"]), []byte("false")) { return nil, DecodeError{Field: "success", Reason: "must be false"} }`,
+		"*v = Reply{RawJSON: append([]byte(nil), trimmed...)}",
+	} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("mixed union rendering missing %q\n%s", required, rendered)
+		}
+	}
+	// Variants chosen by a key are not also tried in order.
+	if strings.Contains(rendered, "matched := json.Unmarshal(data, &value) == nil") {
+		t.Fatalf("keyed variants fell back to ordered trial\n%s", rendered)
+	}
+	if strings.Contains(rendered, "type Reply = json.RawMessage") {
+		t.Fatalf("mixed union degraded to json.RawMessage\n%s", rendered)
+	}
+	assertRenderedGoParses(t, rendered)
+}
+
+// An anyOf of a tagged $ref and an inline tagged object without keys of their own (the
+// shape of ThreadListItem) is tried in schema order. The $ref variant is checked against
+// its own branch types for the tags the later variant also knows, because the merged Go
+// struct holds the conflicting field as json.RawMessage.
+func TestRenderMixedRefObjectUnionProbesTagsALaterVariantKnows(t *testing.T) {
+	tag := func(value string) Schema {
+		return Schema{Type: "string", Enum: []json.RawMessage{json.RawMessage(`"` + value + `"`)}}
+	}
+	bundle := &SchemaBundle{Definitions: map[string]Schema{
+		"Input": {Type: "object", Required: []string{"url"}, Properties: map[string]Schema{"url": {Type: "string"}}},
+		"Item": {Type: "object", OneOf: []Schema{
+			{
+				Type:     "object",
+				Required: []string{"type", "id", "content"},
+				Properties: map[string]Schema{
+					"type":    tag("user"),
+					"id":      {Type: "string"},
+					"content": {Type: "array", Items: &Schema{Ref: "#/definitions/Input"}},
+				},
+			},
+			{
+				Type:     "object",
+				Required: []string{"type", "id"},
+				Properties: map[string]Schema{
+					"type":    tag("reasoning"),
+					"id":      {Type: "string"},
+					"content": {Type: "array", Items: &Schema{Type: "string"}},
+				},
+			},
+		}},
+	}}
+	schema := Schema{AnyOf: []Schema{
+		{Ref: "#/definitions/Item"},
+		{
+			Type: "object",
+			OneOf: []Schema{{
+				Type:     "object",
+				Required: []string{"type", "id", "content"},
+				Properties: map[string]Schema{
+					"type":    tag("user"),
+					"id":      {Type: "string"},
+					"content": {Type: "array", Items: &Schema{Type: "object"}},
+				},
+			}},
+			Properties: map[string]Schema{"startedAtMs": {Types: []string{"integer", "null"}, Format: "int64"}},
+		},
+	}}
+	names := map[string]string{"Input": "Input", "Item": "Item", "ThreadListItem": "ThreadListItem"}
+	rendered := mustRenderDefinitionType(t, "ThreadListItem", "v2/ThreadListItem", schema, names, nil, nil, bundle)
+	for _, required := range []string{
+		"\titem *Item\n",
+		"\tdeferred *ThreadListItemDeferred\n",
+		"func NewThreadListItemItem(value Item) ThreadListItem {",
+		"func (v ThreadListItem) Deferred() (ThreadListItemDeferred, bool) {",
+		"type ThreadListItemDeferred struct {",
+		`if rawTag, ok := raw["type"]; ok { _ = json.Unmarshal(rawTag, &unionTagType) }`,
+		"case \"user\":\n",
+		"var probe []Input\n",
+		"matched = matched && len(value.RawJSON) == 0\n",
+		"*v = ThreadListItem{RawJSON: append([]byte(nil), trimmed...)}",
+	} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("ordered mixed union rendering missing %q\n%s", required, rendered)
+		}
+	}
+	if strings.Contains(rendered, `case "reasoning":`) {
+		t.Fatalf("probed a tag no later variant knows\n%s", rendered)
+	}
+	if strings.Contains(rendered, "selected") {
+		t.Fatalf("variants without keys of their own were chosen by key\n%s", rendered)
+	}
+	itemTrial := strings.Index(rendered, "\t\tvar value Item\n")
+	deferredTrial := strings.Index(rendered, "\t\tvar value ThreadListItemDeferred\n")
+	if itemTrial < 0 || deferredTrial < 0 || itemTrial > deferredTrial {
+		t.Fatalf("variants are not tried in schema order (Item at %d, deferred at %d)\n%s", itemTrial, deferredTrial, rendered)
+	}
+	assertRenderedGoParses(t, rendered)
+}
+
+func TestRenderMixedRefObjectUnionNamesUnlabeledInlineVariantsByIndex(t *testing.T) {
+	bundle := &SchemaBundle{Definitions: map[string]Schema{
+		"Plain": {Type: "object", Properties: map[string]Schema{"id": {Type: "string"}}},
+	}}
+	schema := Schema{AnyOf: []Schema{
+		{Ref: "#/definitions/Plain"},
+		{Type: "object", Properties: map[string]Schema{"id": {Type: "string"}, "extra": {Type: "string"}}},
+	}}
+	rendered := mustRenderDefinitionType(t, "Mixed", "Mixed", schema, map[string]string{"Plain": "Plain", "Mixed": "Mixed"}, nil, nil, bundle)
+	for _, required := range []string{
+		"func NewMixedPlain(value Plain) Mixed {",
+		"func NewMixedVariant1(value MixedVariant1) Mixed {",
+		"type MixedVariant1 struct {",
+	} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("mixed union rendering missing %q\n%s", required, rendered)
+		}
+	}
+	assertRenderedGoParses(t, rendered)
+}
+
+// Unions this renderer does not cover keep the json.RawMessage fallback: inline-only
+// anyOf (ResourceContent, ThreadImageReadResponse) and a $ref that names no object.
+func TestRenderMixedRefObjectUnionLeavesOtherAnyOfRaw(t *testing.T) {
+	inline := func(key string) Schema {
+		return Schema{Type: "object", Required: []string{key}, Properties: map[string]Schema{key: {Type: "string"}}}
+	}
+	bundle := &SchemaBundle{Definitions: map[string]Schema{
+		"Mode": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"a"`)}},
+	}}
+	for _, tc := range []struct {
+		name   string
+		schema Schema
+	}{
+		{name: "InlineOnly", schema: Schema{AnyOf: []Schema{inline("url"), inline("result")}}},
+		{name: "ScalarRef", schema: Schema{AnyOf: []Schema{{Ref: "#/definitions/Mode"}, inline("url")}}},
+		{name: "MissingRef", schema: Schema{AnyOf: []Schema{{Ref: "#/definitions/Missing"}, inline("url")}}},
+	} {
+		rendered := mustRenderDefinitionType(t, tc.name, tc.name, tc.schema, map[string]string{"Mode": "Mode"}, nil, nil, bundle)
+		if want := "type " + tc.name + " = json.RawMessage\n"; rendered != want {
+			t.Fatalf("%s rendered %q, want %q", tc.name, rendered, want)
+		}
+	}
+}
+
+func TestRenderMixedRefObjectUnionRejectsCollidingVariantType(t *testing.T) {
+	bundle := &SchemaBundle{Definitions: map[string]Schema{
+		"Items": {Type: "object", Required: []string{"items"}, Properties: map[string]Schema{"items": {Type: "array"}}},
+	}}
+	schema := Schema{AnyOf: []Schema{
+		{Ref: "#/definitions/Items"},
+		{Type: "object", Required: []string{"errorMessage"}, Properties: map[string]Schema{"errorMessage": {Type: "string"}}},
+	}}
+	names := map[string]string{"Items": "Items", "Reply": "Reply", "ReplyErrorMessage": "ReplyErrorMessage"}
+	_, _, err := renderDefinitionType("Reply", "Reply", schema, names, nil, nil, bundle)
+	if err == nil || !strings.Contains(err.Error(), "ReplyErrorMessage collides with a schema definition") {
+		t.Fatalf("renderDefinitionType error = %v, want a variant type collision", err)
+	}
+}
+
+func assertRenderedGoParses(t *testing.T, rendered string) {
+	t.Helper()
+	if _, err := format.Source([]byte("package protocol\n\n" + rendered)); err != nil {
+		t.Fatalf("rendered code does not parse: %v\n%s", err, rendered)
 	}
 }

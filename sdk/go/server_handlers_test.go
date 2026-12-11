@@ -221,6 +221,66 @@ func TestSDKServerHandlerCallbackIntoSameClientUsesNormalRequestPath(t *testing.
 	waitForMethod(t, transport, "account/usage/read")
 }
 
+func TestSDKServerHandlerDynamicToolResponseIsEncodedOnTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response protocol.DynamicToolCallResponse
+		want     string
+	}{
+		{
+			name: "content items",
+			response: protocol.NewDynamicToolCallResponseContentItems(protocol.DynamicToolCallContentItems{
+				ContentItems: []protocol.DynamicToolCallOutputContentItem{{TypeValue: "inputText", Text: protocol.SomeNonNull("42")}},
+				Success:      true,
+			}),
+			want: `{"contentItems":[{"type":"inputText","text":"42"}],"success":true}`,
+		},
+		{
+			name: "structured content",
+			response: protocol.NewDynamicToolCallResponseStructuredContent(protocol.DynamicToolCallResponseStructuredContent{
+				StructuredContent: json.RawMessage(`{"answer":42}`),
+				Success:           true,
+			}),
+			want: `{"structuredContent":{"answer":42},"success":true}`,
+		},
+		{
+			name:     "error message",
+			response: protocol.NewDynamicToolCallResponseErrorMessage(protocol.DynamicToolCallResponseErrorMessage{ErrorMessage: "lookup failed"}),
+			want:     `{"errorMessage":"lookup failed","success":false}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := newScriptedInitializedTransport(t, nil)
+			client, err := NewClient(context.Background(), ClientConfig{
+				Transport: transport,
+				Handlers: ServerHandlers{
+					DynamicTools: DynamicToolsItemToolCallFunc(func(_ context.Context, params protocol.DynamicToolCallParams) (protocol.DynamicToolCallResponse, error) {
+						if params.CallID != "call-1" || params.Tool != "lookup" || string(params.Arguments) != `{"q":"answer"}` {
+							t.Errorf("params = %#v", params)
+						}
+						return tc.response, nil
+					}),
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+
+			requestID := protocol.IntRequestID(205)
+			transport.deliverServerRequestWithID(t, requestID, "item/tool/call", json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","callId":"call-1","tool":"lookup","arguments":{"q":"answer"}}`), nil)
+
+			reply := waitForServerReply(t, transport, requestID)
+			if reply.Error != nil {
+				t.Fatalf("reply error = %#v", reply.Error)
+			}
+			if !jsonEqual(reply.Result, json.RawMessage(tc.want)) {
+				t.Fatalf("reply result = %s, want %s", reply.Result, tc.want)
+			}
+		})
+	}
+}
+
 func (t *scriptedTransport) deliverServerRequestWithID(tb testing.TB, id protocol.RequestID, method string, params json.RawMessage, trace json.RawMessage) {
 	tb.Helper()
 	env := jsonrpc.Envelope{ID: &id, Method: method, Params: params, Trace: trace}
