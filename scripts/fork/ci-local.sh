@@ -87,6 +87,7 @@ fork_clippy_packages=(
   codex-app-server-transport
   codex-arg0
   codex-client
+  codex-code-mode
   codex-code-mode-host
   codex-code-mode-protocol
   codex-code-mode-runtime
@@ -138,6 +139,7 @@ default_test_packages=(
   codex-app-server-transport
   codex-arg0
   codex-client
+  codex-code-mode
   codex-code-mode-host
   codex-code-mode-protocol
   codex-code-mode-runtime
