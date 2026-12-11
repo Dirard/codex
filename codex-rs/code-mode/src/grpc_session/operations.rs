@@ -84,7 +84,8 @@ impl SessionInner {
                 .iter()
                 .any(|tool| tool.signature.is_some())
         {
-            return Err("code-mode host does not support structured ALL_TOOLS metadata; upgrade the host or disable code_mode_all_tools_schema".to_string());
+            // Fork: F7, the model reads this error and the fork's catalog global is EXEC_TOOLS.
+            return Err("code-mode host does not support structured EXEC_TOOLS metadata; upgrade the host or disable code_mode_all_tools_schema".to_string());
         }
         let execution_id = Uuid::new_v4().to_string();
         let execute_span = tracing::info_span!(

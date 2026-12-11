@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -1126,6 +1127,12 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
         client_request(&manifest.experimental.client_requests, "thread/start"),
         &[
             (
+                "use_search_mcp",
+                "thread/start.useSearchMcp",
+                "ThreadStartParams",
+                true,
+            ),
+            (
                 "allow_provider_model_fallback",
                 "thread/start.allowProviderModelFallback",
                 "ThreadStartParams",
@@ -1186,6 +1193,12 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
                 true,
             ),
             (
+                "daybreak_program_propagation_enrolled",
+                "thread/start.daybreakProgramPropagationEnrolled",
+                "ThreadStartParams",
+                true,
+            ),
+            (
                 "mock_experimental_field",
                 "thread/start.mockExperimentalField",
                 "ThreadStartParams",
@@ -1228,6 +1241,12 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
         client_request(&manifest.experimental.client_requests, "thread/resume"),
         &[
             (
+                "use_search_mcp",
+                "thread/resume.useSearchMcp",
+                "ThreadResumeParams",
+                true,
+            ),
+            (
                 "history",
                 "thread/resume.history",
                 "ThreadResumeParams",
@@ -1249,12 +1268,6 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
             (
                 "permissions",
                 "thread/resume.permissions",
-                "ThreadResumeParams",
-                true,
-            ),
-            (
-                "exclude_turns",
-                "thread/resume.excludeTurns",
                 "ThreadResumeParams",
                 true,
             ),
@@ -1306,6 +1319,12 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
     assert_experimental_fields_exact(
         client_request(&manifest.experimental.client_requests, "thread/fork"),
         &[
+            (
+                "use_search_mcp",
+                "thread/fork.useSearchMcp",
+                "ThreadForkParams",
+                true,
+            ),
             ("path", "thread/fork.path", "ThreadForkParams", true),
             (
                 "runtime_workspace_roots",
@@ -1322,12 +1341,6 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
             (
                 "permissions",
                 "thread/fork.permissions",
-                "ThreadForkParams",
-                true,
-            ),
-            (
-                "exclude_turns",
-                "thread/fork.excludeTurns",
                 "ThreadForkParams",
                 true,
             ),
@@ -1356,6 +1369,16 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
                 false,
             ),
         ],
+    );
+
+    assert_experimental_fields_exact(
+        client_request(&manifest.experimental.client_requests, "thread/delete"),
+        &[(
+            "saved_side_chat_ids",
+            "thread/delete.savedSideChatIds",
+            "ThreadDeleteParams",
+            true,
+        )],
     );
 
     assert_experimental_fields_exact(
@@ -1395,6 +1418,12 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
         client_request(&manifest.experimental.client_requests, "thread/list"),
         &[
             (
+                "include_attached_threads",
+                "thread/list.includeAttachedThreads",
+                "ThreadListParams",
+                true,
+            ),
+            (
                 "parent_thread_id",
                 "thread/list.parentThreadId",
                 "ThreadListParams",
@@ -1410,11 +1439,41 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
     );
 
     assert_experimental_fields_exact(
+        client_request(&manifest.experimental.client_requests, "thread/turns/list"),
+        &[
+            (
+                "defer_images",
+                "thread/turns/list.deferImages",
+                "ThreadTurnsListParams",
+                true,
+            ),
+            (
+                "data.*.metadata",
+                "thread/turns/list.metadata",
+                "ThreadTurnsListTurn",
+                false,
+            ),
+        ],
+    );
+
+    assert_experimental_fields_exact(
         client_request(&manifest.experimental.client_requests, "thread/items/list"),
         &[
             (
+                "defer_images",
+                "thread/items/list.deferImages",
+                "ThreadItemsListParams",
+                true,
+            ),
+            (
                 "defer_output.command_execution",
                 "thread/items/list.deferOutput.commandExecution",
+                "ThreadItemsListParams",
+                true,
+            ),
+            (
+                "defer_output.mcp_tool_call",
+                "thread/items/list.deferOutput.mcpToolCall",
                 "ThreadItemsListParams",
                 true,
             ),
@@ -1655,6 +1714,120 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
             wire_value: "openai/userVerification",
         })
     );
+}
+
+/// Field-level gates of stable methods that `go_manifest/visibility.rs` does not list yet: the
+/// R1 backlog in docs/fork/04-app-server-protocol.md. A stable-mode Go client gets the server's
+/// experimentalApi error for them instead of a local `ConfigError`. Drop a row once its marker
+/// is in the table.
+const KNOWN_UNLISTED_STABLE_METHOD_EXPERIMENTAL_FIELDS: &[&str] = &[
+    "configRequirements/read.application",
+    "thread/fork.attachToSource",
+    "thread/fork.beforeTurnId",
+    "thread/fork.deferGoalContinuation",
+    "thread/fork.experimentalDisablePredictionMcp",
+    "thread/fork.experimentalPredictionMode",
+    "thread/list.attachedToThreadId",
+    "thread/list.projectId",
+    "thread/list.readStates",
+    "thread/read.readState",
+    "thread/start.projectId",
+    "turn/start.cyberAccessProgram",
+    "turn/start.responsesapiClientMetadataPatch",
+    "turn/steer.responsesapiClientMetadataPatch",
+];
+
+/// Enum-variant gates without a wire discriminator in the manifest. The derive registers
+/// struct fields only, so `experimental_fields()` never contains these reasons.
+const VARIANT_LEVEL_EXPERIMENTAL_REASONS: &[&str] = &["askForApproval.granular"];
+
+#[test]
+fn stable_method_experimental_fields_match_registered_inventory() {
+    let manifest = crate::go_manifest::go_sdk_manifest();
+    let registered = crate::experimental_api::experimental_fields();
+    let stable_entries = manifest
+        .stable
+        .client_requests
+        .iter()
+        .chain(manifest.stable.server_requests.iter())
+        .map(|entry| (entry.method, entry))
+        .collect::<BTreeMap<_, _>>();
+
+    // Every `#[experimental("<stable method>.<field>")]` field must be in that method's manifest
+    // entry; otherwise the Go SDK's stable mode lets the field through to the server.
+    let mut unlisted = Vec::new();
+    for field in &registered {
+        let Some((method, _)) = field.reason.split_once('.') else {
+            continue;
+        };
+        // Experimental methods are gated as a whole, and type-level reasons such as
+        // `thread.daybreakEnabled` name no method.
+        let Some(entry) = stable_entries.get(method) else {
+            continue;
+        };
+        let listed = entry.experimental_fields.iter().any(|marker| {
+            marker.reason == field.reason && marker_names_registered_field(marker, field)
+        });
+        if KNOWN_UNLISTED_STABLE_METHOD_EXPERIMENTAL_FIELDS.contains(&field.reason) {
+            assert!(
+                !listed,
+                "{} is now listed in go_manifest/visibility.rs; drop it from \
+                 KNOWN_UNLISTED_STABLE_METHOD_EXPERIMENTAL_FIELDS",
+                field.reason
+            );
+            continue;
+        }
+        if !listed {
+            unlisted.push(format!(
+                "{}.{} ({})",
+                field.type_name, field.field_name, field.reason
+            ));
+        }
+    }
+    unlisted.sort();
+    assert_eq!(
+        unlisted,
+        Vec::<String>::new(),
+        "add these field-level gates of stable methods to go_manifest/visibility.rs"
+    );
+
+    for reason in KNOWN_UNLISTED_STABLE_METHOD_EXPERIMENTAL_FIELDS {
+        assert!(
+            registered.iter().any(|field| field.reason == *reason
+                && field
+                    .reason
+                    .split_once('.')
+                    .is_some_and(|(method, _)| stable_entries.contains_key(method))),
+            "{reason} is no longer a field-level gate of a stable method; drop it from \
+             KNOWN_UNLISTED_STABLE_METHOD_EXPERIMENTAL_FIELDS"
+        );
+    }
+
+    // The reverse direction: a marker without a registered field gates a stable field locally
+    // (as `thread/resume.excludeTurns` did after upstream promoted it).
+    for entry in manifest
+        .experimental
+        .client_requests
+        .iter()
+        .chain(manifest.experimental.server_requests.iter())
+    {
+        for marker in &entry.experimental_fields {
+            if marker.reason == "nested"
+                || marker.discriminator.is_some()
+                || VARIANT_LEVEL_EXPERIMENTAL_REASONS.contains(&marker.reason)
+            {
+                continue;
+            }
+            assert!(
+                registered.iter().any(|field| field.reason == marker.reason
+                    && marker_names_registered_field(marker, field)),
+                "{} lists {} ({}) but no #[experimental] field registers it",
+                entry.method,
+                marker.field_path,
+                marker.reason
+            );
+        }
+    }
 }
 
 #[test]
@@ -2036,6 +2209,36 @@ fn assert_experimental_fields_exact(
     );
 }
 
+/// Whether `marker` points at the registered field: its last path segment is the field's wire
+/// name, and a top-level path also names the field's own type.
+fn marker_names_registered_field(
+    marker: &crate::go_manifest::ExperimentalFieldMarker,
+    field: &crate::experimental_api::ExperimentalField,
+) -> bool {
+    let (parent_path, leaf) = marker
+        .field_path
+        .rsplit_once('.')
+        .unwrap_or(("", marker.field_path));
+    snake_to_camel(leaf) == field.field_name
+        && (!parent_path.is_empty() || marker.containing_type == field.type_name)
+}
+
+fn snake_to_camel(value: &str) -> String {
+    let mut camel = String::with_capacity(value.len());
+    let mut upper_next = false;
+    for ch in value.chars() {
+        if ch == '_' {
+            upper_next = true;
+        } else if upper_next {
+            camel.push(ch.to_ascii_uppercase());
+            upper_next = false;
+        } else {
+            camel.push(ch);
+        }
+    }
+    camel
+}
+
 fn assert_serde_shape_row_is_complete(
     shapes: &[crate::go_manifest::SerdeShapeEntry],
     rust_type: &str,
@@ -2386,6 +2589,10 @@ fn expected_server_notification_routes() -> Vec<(&'static str, ExpectedRouting)>
         (
             "thread/tokenUsage/updated",
             ExpectedRouting::Routed(&["threadId", "turnId"]),
+        ),
+        (
+            "thread/sample/textDelta",
+            ExpectedRouting::Routed(&["requestId"]),
         ),
         (
             "turn/started",

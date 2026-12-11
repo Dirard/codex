@@ -168,6 +168,9 @@ pub(crate) fn notification_routing_strategy(method: &'static str) -> Notificatio
         "fs/changed" => routed_notification(method, &[("watchId", false)]),
         // Partial results of a streamed `thread/search`, addressed to its request (#62132).
         "thread/search/partial" => routed_notification(method, &[("requestId", false)]),
+        // Provisional text of a streamed `thread/sample` (`stream: true`), addressed to its
+        // request (#65167).
+        "thread/sample/textDelta" => routed_notification(method, &[("requestId", false)]),
         "item/reasoning/summaryTextDelta" | "item/reasoning/summaryPartAdded" => {
             routed_notification(
                 method,

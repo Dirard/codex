@@ -158,6 +158,7 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
         "thread/start" => experimental_fields(
             "ThreadStartParams",
             &[
+                ("use_search_mcp", "thread/start.useSearchMcp"),
                 (
                     "allow_provider_model_fallback",
                     "thread/start.allowProviderModelFallback",
@@ -178,6 +179,10 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
                 ),
                 ("daybreak_enabled", "thread/start.daybreakEnabled"),
                 (
+                    "daybreak_program_propagation_enrolled",
+                    "thread/start.daybreakProgramPropagationEnrolled",
+                ),
+                (
                     "mock_experimental_field",
                     "thread/start.mockExperimentalField",
                 ),
@@ -187,9 +192,12 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
                 ),
             ],
         ),
+        // `exclude_turns` of `thread/resume` and `thread/fork` is stable since upstream #40673;
+        // gating it here would reject a stable field locally in the Go SDK's stable mode.
         "thread/resume" => experimental_fields(
             "ThreadResumeParams",
             &[
+                ("use_search_mcp", "thread/resume.useSearchMcp"),
                 ("history", "thread/resume.history"),
                 ("path", "thread/resume.path"),
                 (
@@ -198,7 +206,6 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
                 ),
                 ("approval_policy.granular", "askForApproval.granular"),
                 ("permissions", "thread/resume.permissions"),
-                ("exclude_turns", "thread/resume.excludeTurns"),
                 ("initial_turns_page", "thread/resume.initialTurnsPage"),
                 ("dynamic_tools", "thread/resume.dynamicTools"),
             ],
@@ -206,6 +213,7 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
         "thread/fork" => experimental_fields(
             "ThreadForkParams",
             &[
+                ("use_search_mcp", "thread/fork.useSearchMcp"),
                 ("path", "thread/fork.path"),
                 (
                     "runtime_workspace_roots",
@@ -213,8 +221,11 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
                 ),
                 ("approval_policy.granular", "askForApproval.granular"),
                 ("permissions", "thread/fork.permissions"),
-                ("exclude_turns", "thread/fork.excludeTurns"),
             ],
+        ),
+        "thread/delete" => experimental_fields(
+            "ThreadDeleteParams",
+            &[("saved_side_chat_ids", "thread/delete.savedSideChatIds")],
         ),
         "thread/settings/update" => experimental_fields(
             "ThreadSettingsUpdateParams",
@@ -231,18 +242,33 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
         "thread/list" => experimental_fields(
             "ThreadListParams",
             &[
+                (
+                    "include_attached_threads",
+                    "thread/list.includeAttachedThreads",
+                ),
                 ("parent_thread_id", "thread/list.parentThreadId"),
                 ("ancestor_thread_id", "thread/list.ancestorThreadId"),
             ],
         ),
-        // `defer_output` is `#[experimental(nested)]`; only `ThreadItemOutputDeferral::
-        // command_execution` carries the gate, so an empty `deferOutput` object stays stable.
+        "thread/turns/list" => experimental_fields(
+            "ThreadTurnsListParams",
+            &[("defer_images", "thread/turns/list.deferImages")],
+        ),
+        // `defer_output` is `#[experimental(nested)]`; only the `ThreadItemOutputDeferral`
+        // flags carry the gate, so an empty `deferOutput` object stays stable.
         "thread/items/list" => experimental_fields(
             "ThreadItemsListParams",
-            &[(
-                "defer_output.command_execution",
-                "thread/items/list.deferOutput.commandExecution",
-            )],
+            &[
+                ("defer_images", "thread/items/list.deferImages"),
+                (
+                    "defer_output.command_execution",
+                    "thread/items/list.deferOutput.commandExecution",
+                ),
+                (
+                    "defer_output.mcp_tool_call",
+                    "thread/items/list.deferOutput.mcpToolCall",
+                ),
+            ],
         ),
         "thread/metadata/update" => experimental_fields(
             "ThreadMetadataUpdateParams",
@@ -349,6 +375,11 @@ fn request_response_experimental_fields(method: &'static str) -> Vec<Experimenta
                 ),
                 ("multi_agent_mode", "thread/fork.multiAgentMode"),
             ],
+        ),
+        // The first saved-metadata page of each turn; the stable schema omits the field.
+        "thread/turns/list" => experimental_response_fields(
+            "ThreadTurnsListTurn",
+            &[("data.*.metadata", "thread/turns/list.metadata")],
         ),
         // Set only for entries whose output the experimental `deferOutput` request omitted.
         "thread/items/list" => experimental_response_fields(
