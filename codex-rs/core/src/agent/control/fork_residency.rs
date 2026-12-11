@@ -38,7 +38,7 @@ impl ResidencyPool {
 }
 
 impl V2ResidencyState {
-    /// The residents and pending slots of `pool`.
+    /// The residents and pending reservations of `pool`.
     pub(super) fn pool(&mut self, pool: ResidencyPool) -> &mut Self {
         match pool {
             ResidencyPool::Agents => self,
@@ -46,12 +46,12 @@ impl V2ResidencyState {
         }
     }
 
-    /// The pool that holds `thread_id`: a workflow child stays in its own pool.
+    /// The pool that holds `thread_id`, as a resident or a pending reservation: a workflow
+    /// child stays in its own pool.
     pub(super) fn pool_of(&mut self, thread_id: ThreadId) -> &mut Self {
-        let in_workflow_pool = self
-            .workflow
-            .as_ref()
-            .is_some_and(|workflow| workflow.residents.contains(&thread_id));
+        let in_workflow_pool = self.workflow.as_ref().is_some_and(|workflow| {
+            workflow.residents.contains(&thread_id) || workflow.pending.contains(&thread_id)
+        });
         if in_workflow_pool {
             self.pool(ResidencyPool::Workflow)
         } else {
@@ -73,23 +73,22 @@ impl V2ResidencyState {
 
 impl LocalAgentControl {
     /// A reloaded workflow child returns to the workflow pool.
-    pub(super) fn reload_pool(&self, protected_thread_id: Option<ThreadId>) -> ResidencyPool {
-        if protected_thread_id
-            .is_some_and(|thread_id| self.runtime.workflow_children.is_workflow_thread(thread_id))
-        {
+    pub(super) fn reload_pool(&self, thread_id: ThreadId) -> ResidencyPool {
+        if self.runtime.workflow_children.is_workflow_thread(thread_id) {
             ResidencyPool::Workflow
         } else {
             ResidencyPool::Agents
         }
     }
 
-    /// Reserve a slot in `pool`.
+    /// Reserve a slot for `thread_id` in `pool`; a spawn names its pool before the workflow
+    /// run binds the new thread.
     pub(in crate::agent::control) async fn reserve_v2_residency_slot_in(
         &self,
         state: &Arc<ThreadManagerState>,
         config: &Config,
         membership: &AgentTreeMembership,
-        protected_thread_id: Option<ThreadId>,
+        thread_id: ThreadId,
         pool: ResidencyPool,
     ) -> CodexResult<V2ResidencySlot> {
         let capacity = pool.capacity(
@@ -99,7 +98,7 @@ impl LocalAgentControl {
                 .unwrap_or(usize::MAX),
         );
         Arc::clone(&self.runtime.residency)
-            .reserve_slot(state, capacity, membership, protected_thread_id, pool)
+            .reserve_slot(state, capacity, membership, thread_id, pool)
             .await
     }
 }

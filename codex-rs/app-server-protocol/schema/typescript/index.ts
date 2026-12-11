@@ -94,7 +94,6 @@ export type { WebSearchContextSize } from "./WebSearchContextSize";
 export type { WebSearchItem } from "./WebSearchItem";
 export type { WebSearchLocation } from "./WebSearchLocation";
 export type { WebSearchMode } from "./WebSearchMode";
-export type { WebSearchProvider } from "./WebSearchProvider";
 export type { WebSearchToolConfig } from "./WebSearchToolConfig";
 export type { WorkflowItem } from "./WorkflowItem";
 export type { WorkflowRunStatus } from "./WorkflowRunStatus";

@@ -26,13 +26,14 @@ use crate::session::multi_agents::resolve_usage_hints;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use codex_features::AgentIsolation;
-use codex_prompts::ResolvedModelMessages;
+use codex_features::Feature;
+use codex_prompts::ResolvedMultiAgentMessages;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErr;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_tool_call_id::ToolCallId;
 
 /// Child creation options; omitted overrides retain native MAv2 inheritance and role rules.
 pub struct ThreadCreateRequest {
@@ -42,6 +43,7 @@ pub struct ThreadCreateRequest {
     pub agent_type: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
+    pub service_tier: Option<String>,
 }
 
 pub(crate) struct ThreadSpawnRequest {
@@ -53,6 +55,7 @@ pub(crate) struct ThreadSpawnRequest {
     pub agent_type: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
+    pub service_tier: Option<String>,
     /// Fork: `None` uses the prepared child config's default, so a role config file can choose.
     pub isolation: Option<AgentIsolation>,
 }
@@ -76,6 +79,7 @@ impl ThreadSpawnRequest {
                 agent_type: self.agent_type,
                 model: self.model,
                 reasoning_effort: self.reasoning_effort,
+                service_tier: self.service_tier,
             },
             self.message,
         ))
@@ -120,14 +124,16 @@ pub enum ThreadSpawnError {
 pub(crate) async fn spawn(
     session: &Session,
     step_context: &StepContext,
-    call_id: &str,
+    call_id: &ToolCallId,
     request: ThreadSpawnRequest,
+    environment_ids: Option<Vec<String>>,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     spawn_with(
         session,
         step_context,
         call_id,
         request,
+        environment_ids,
         /*workflow*/ None,
     )
     .await
@@ -142,23 +148,41 @@ pub(crate) async fn spawn_workflow_child(
     request: ThreadSpawnRequest,
     workflow: WorkflowSpawnOptions,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
-    spawn_with(session, step_context, call_id, request, Some(workflow)).await
+    spawn_with(
+        session,
+        step_context,
+        &ToolCallId::from(call_id),
+        request,
+        /*environment_ids*/ None,
+        Some(workflow),
+    )
+    .await
 }
 
 /// Fork: the upstream `spawn` body; a child's prepared worktree is discarded when the backend
-/// refuses the child.
+/// refuses the child. The parent's environment grant is applied in `prepare_with`, before the
+/// worktree is made from it.
 async fn spawn_with(
     session: &Session,
     step_context: &StepContext,
-    call_id: &str,
+    call_id: &ToolCallId,
     request: ThreadSpawnRequest,
+    environment_ids: Option<Vec<String>>,
     workflow: Option<WorkflowSpawnOptions>,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     // Fork: isolation is not part of the host-facing `ThreadCreateRequest`.
     let isolation = request.isolation;
     let (request, message) = request.into_parts()?;
-    let (settings, task_name, prepared_worktree) =
-        prepare_with(session, step_context, call_id, request, isolation, workflow).await?;
+    let (settings, task_name, prepared_worktree) = prepare_with(
+        session,
+        step_context,
+        call_id,
+        request,
+        isolation,
+        environment_ids,
+        workflow,
+    )
+    .await?;
     let request = SpawnRequest {
         caller: session.thread_id,
         config: settings.config,
@@ -169,7 +193,7 @@ async fn spawn_with(
                 .services
                 .rollout_thread_trace
                 .is_enabled()
-                .then(|| call_id.to_owned()),
+                .then(|| call_id.clone()),
         },
         source: settings.source,
         options: settings.options,
@@ -215,20 +239,23 @@ pub(crate) async fn prepare(
         call_id,
         request,
         Some(AgentIsolation::None),
+        /*environment_ids*/ None,
         /*workflow*/ None,
     )
     .await?;
     Ok((settings, task_name))
 }
 
-/// Fork: the upstream `prepare` body. It also resolves the child's isolation and returns its
-/// prepared worktree, which the caller owns.
+/// Fork: the upstream `prepare` body. It also applies the parent's environment grant of
+/// `spawn`, resolves the child's isolation and returns its prepared worktree, which the caller
+/// owns.
 async fn prepare_with(
     session: &Session,
     step_context: &StepContext,
     call_id: &str,
     request: ThreadCreateRequest,
     isolation: Option<AgentIsolation>,
+    environment_ids: Option<Vec<String>>,
     workflow: Option<WorkflowSpawnOptions>,
 ) -> Result<(ChildSpawnSettings, AgentPath, Option<PreparedAgentWorktree>), ThreadSpawnError> {
     let turn = &step_context.turn;
@@ -238,6 +265,7 @@ async fn prepare_with(
         agent_type,
         model,
         reasoning_effort,
+        service_tier,
     } = request;
     let role_name = agent_type
         .as_deref()
@@ -252,6 +280,7 @@ async fn prepare_with(
             role_name,
             model: model.as_deref(),
             reasoning_effort,
+            service_tier,
         },
     )
     .await
@@ -273,6 +302,19 @@ async fn prepare_with(
         .unwrap_or_else(AgentPath::root)
         .join(&task_name)
         .map_err(ThreadSpawnError::Preparation)?;
+    // Fork: upstream applies the grant in `spawn`; here it narrows the inherited environments
+    // first, so a worktree is made only from an environment the child is granted.
+    let inherited_environments = match environment_ids {
+        Some(ids) => {
+            let selected = step_context
+                .inherited_environments
+                .select_for_child(&ids)
+                .map_err(ThreadSpawnError::Preparation)?;
+            config.spawn_environment_ids = Some(ids);
+            selected
+        }
+        None => step_context.inherited_environments.clone(),
+    };
     // Fork: resolve isolation after the role config file has shaped the child config, then
     // move the child into its own worktree before anything captures its cwd (spec UC1, UC2).
     // Fork: a read-only explorer gets a worktree only when the spawn asks for one explicitly
@@ -290,15 +332,16 @@ async fn prepare_with(
                 "worktree isolation requires the local agent backend".to_string(),
             ));
         }
-        let thread_id = session.services.local_agent_runtime.generate_thread_id();
+        let thread_id = session
+            .services
+            .local_agent_runtime
+            .generate_child_thread_id(session.thread_id);
         // An explorer's worktree note judges the parent checkout by its read-only access and
         // gives no edit instructions (explorer-and-questions spec, R9.2, R9.3).
         let inherited = if explorer {
-            crate::agent::explorer_profile::clamp_environment_snapshot(
-                &step_context.inherited_environments,
-            )
+            crate::agent::explorer_profile::clamp_environment_snapshot(&inherited_environments)
         } else {
-            step_context.inherited_environments.clone()
+            inherited_environments.clone()
         };
         Some(
             prepare_agent_worktree(thread_id, &inherited, &mut config, &task_name, explorer)
@@ -311,7 +354,7 @@ async fn prepare_with(
     let environments = prepared_worktree
         .as_ref()
         .map(|prepared| prepared.environments.clone())
-        .unwrap_or_else(|| step_context.inherited_environments.clone());
+        .unwrap_or(inherited_environments);
     let spawn_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: session.thread_id,
         depth: next_thread_spawn_depth(&turn.session_source),
@@ -320,7 +363,7 @@ async fn prepare_with(
         agent_role: prepared.role_name,
     });
     let multi_agent_v2_usage_hints = if matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory))
-        && turn.multi_agent_version == MultiAgentVersion::V2
+        && turn.multi_agent_version.uses_v2_runtime()
     {
         let child_model_info = match config.model.as_deref() {
             Some(model) if model != turn.model_info().slug => Some(
@@ -332,14 +375,19 @@ async fn prepare_with(
             ),
             _ => None,
         };
-        let child_multi_agent_messages = ResolvedModelMessages::from_model(
-            child_model_info.as_ref().unwrap_or(turn.model_info()),
-        )
-        .multi_agent();
+        let child_multi_agent_messages = ResolvedMultiAgentMessages::for_roles(
+            turn.multi_agent_version,
+            Some(child_model_info.as_ref().unwrap_or(turn.model_info())),
+        );
         Some(resolve_usage_hints(
             &config.multi_agent_v2,
             child_multi_agent_messages,
             !config.update_plan_enabled && config.model_catalog.is_none(),
+            session
+                .services
+                .local_agent_runtime
+                .subagent_limit_override(),
+            config.features.enabled(Feature::ConfigTools),
         ))
     } else {
         None
@@ -349,6 +397,7 @@ async fn prepare_with(
             config,
             source: spawn_source,
             options: SpawnAgentOptions {
+                service_tier: prepared.service_tier,
                 request_country: step_context.settings.request_country().clone(),
                 fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.to_string()),
                 fork_mode,

@@ -286,6 +286,7 @@ fn retained_history_budget_uses_full_item_estimator_for_image_only_message() {
 
     assert_eq!(
         truncate_retained_messages(
+            &Default::default(),
             vec![image_only],
             budget,
             RetainedImageBudget::Enabled,
@@ -303,6 +304,7 @@ fn retained_history_truncates_text_only_message_to_full_item_budget() {
         .expect("positive message estimate");
 
     let retained = truncate_retained_messages_for_remote_compaction(
+        &Default::default(),
         vec![item],
         budget,
         &FileAudioDurations::default(),
@@ -338,6 +340,7 @@ fn retained_history_keeps_mixed_fixed_content_that_exactly_fits() {
     let fixed_cost = usize::try_from(estimate_item_token_count(&text_free.item))
         .expect("positive fixed-content estimate");
     let retained = truncate_retained_messages(
+        &Default::default(),
         vec![mixed],
         fixed_cost,
         RetainedImageBudget::Enabled,
@@ -353,6 +356,7 @@ fn retained_history_truncation_rechecks_final_item_cost() {
         "text that crosses the estimator rounding boundary",
     ));
     let retained = truncate_retained_messages_for_remote_compaction(
+        &Default::default(),
         vec![item],
         /*max_tokens*/ 1,
         &FileAudioDurations::default(),

@@ -17,9 +17,11 @@ pub(super) fn basic_tool_router(
     step_store: &ExtensionData,
     mut registry: ToolRegistry,
 ) -> CodexResult<ToolRouter> {
+    // No Search MCP tool reaches a reviewer, so it never takes over from native search.
     let _standalone_web_search_tool = append_extension_tool_executors(
         turn_context,
         model_info,
+        /*suppress_native*/ false,
         extension_tool_executors(session, step_store),
         &mut registry,
     );
@@ -92,7 +94,7 @@ impl<'a> CodeModeTools<'a> {
         self.direct_tool_stubs.extend(
             collect_code_mode_exec_prompt_tool_definitions(
                 std::iter::once(spec),
-                self.turn_context.config.code_mode.tool_input_schema_max_bytes,
+                code_mode_schema_options(&self.turn_context.config),
             )
             .into_iter()
             .map(|mut definition| {
@@ -116,20 +118,18 @@ pub(super) fn exec_exit_notifications_enabled(turn_context: &TurnContext) -> boo
     features.enabled(Feature::UnifiedExec) && features.enabled(Feature::ExecExitNotifications)
 }
 
-/// A catalog description replaces the bundled `wait_agent` one, so it gets the fork's
+/// A catalog or V3 description replaces the bundled `wait_agent` one, so it gets the fork's
 /// additions too (background-exec-notifications R4.6, `specs/fork-tool-guidance-2026-11-08.md`
 /// UC2, R2.2).
 pub(super) fn wait_agent_description(
-    model_messages: ResolvedModelMessages<'_>,
+    description: Option<&str>,
     options: crate::tools::handlers::multi_agents_spec::WaitAgentForkOptions,
 ) -> Option<String> {
-    model_messages
-        .multi_agent_tool_description_override("wait_agent")
-        .map(|description| {
-            let guidance =
-                crate::tools::handlers::multi_agents_spec::wait_agent_catalog_guidance(options);
-            format!("{description}{guidance}")
-        })
+    description.map(|description| {
+        let guidance =
+            crate::tools::handlers::multi_agents_spec::wait_agent_catalog_guidance(options);
+        format!("{description}{guidance}")
+    })
 }
 
 /// What the `wait_agent` description adds for this turn: background terminals, whether agent

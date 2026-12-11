@@ -207,11 +207,13 @@ impl App {
             return None;
         }
         PickerLayout::build(
-            self.agent_navigation
+            self.threads
+                .agent_navigation
                 .picker_row_ids
                 .iter()
                 .map(|thread_id| {
-                    self.agent_navigation
+                    self.threads
+                        .agent_navigation
                         .get(thread_id)
                         .and_then(|entry| entry.agent_path.as_deref())
                 }),
@@ -230,13 +232,13 @@ impl App {
         initial: Option<usize>,
     ) -> (Vec<SelectionItem>, Option<usize>) {
         let Some(layout) = self.fork_workflow_picker_layout() else {
-            self.agent_navigation.fork_picker_layout = None;
+            self.threads.agent_navigation.fork_picker_layout = None;
             return (items, initial);
         };
         let labels = self.workflow_run_labels();
         let primary_thread_id = self.primary_thread_id;
-        let row_ids = &self.agent_navigation.picker_row_ids;
-        let pending = &self.agent_navigation.pending_approvals;
+        let row_ids = &self.threads.agent_navigation.picker_row_ids;
+        let pending = &self.threads.agent_navigation.pending_approvals;
         let items = layout.group_items(
             items,
             |row| row_ids.get(row).is_some_and(|id| pending.contains(id)),
@@ -245,14 +247,14 @@ impl App {
             },
         );
         let initial = initial.and_then(|row| layout.display_index(row));
-        self.agent_navigation.fork_picker_layout = Some(layout);
+        self.threads.agent_navigation.fork_picker_layout = Some(layout);
         (items, initial)
     }
 
     /// Hook of `refresh_agent_picker`: the `picker_row_ids` index shown at row `display` of the
     /// rendered picker; `None` for a run row.
     pub(super) fn fork_picker_visible_index(&self, display: usize) -> Option<usize> {
-        match &self.agent_navigation.fork_picker_layout {
+        match &self.threads.agent_navigation.fork_picker_layout {
             Some(layout) => layout.visible_index(display),
             None => Some(display),
         }
@@ -265,7 +267,8 @@ impl App {
         let display = self
             .chat_widget
             .selected_index_for_present_view(AGENT_PICKER_VIEW_ID)?;
-        self.agent_navigation
+        self.threads
+            .agent_navigation
             .fork_picker_layout
             .as_ref()?
             .run_at(display)
@@ -280,7 +283,8 @@ impl App {
         run_id: Option<String>,
     ) -> SelectionViewParams {
         if let Some(row) = run_id.and_then(|run_id| {
-            self.agent_navigation
+            self.threads
+                .agent_navigation
                 .fork_picker_layout
                 .as_ref()?
                 .run_row(&run_id)
@@ -305,7 +309,7 @@ impl App {
         };
         if let Some(store) = self
             .primary_thread_id
-            .and_then(|thread_id| self.thread_event_channels.get(&thread_id))
+            .and_then(|thread_id| self.threads.thread_event_channels.get(&thread_id))
             .and_then(|channel| channel.store.try_lock().ok())
         {
             for item in store.turns.iter().flat_map(|turn| turn.items.iter()) {

@@ -23,11 +23,18 @@ fn guaranteed_delivery_covers_only_terminal_workflow_snapshots() {
             },
         )
     };
-    assert!(!server_notification_requires_delivery(&workflow_update(
-        tracker.snapshot(/*include_agents*/ false)
-    )));
+    // Every embedder, `codex exec` included, gets the same answer for workflow snapshots.
+    for client_name in ["codex_exec", "test"] {
+        assert!(!server_notification_requires_delivery(
+            client_name,
+            &workflow_update(tracker.snapshot(/*include_agents*/ false))
+        ));
+    }
     tracker.finish(codex_workflow::RunStatus::Completed, 1, None, None);
-    assert!(server_notification_requires_delivery(&workflow_update(
-        tracker.snapshot(/*include_agents*/ false)
-    )));
+    for client_name in ["codex_exec", "test"] {
+        assert!(server_notification_requires_delivery(
+            client_name,
+            &workflow_update(tracker.snapshot(/*include_agents*/ false))
+        ));
+    }
 }

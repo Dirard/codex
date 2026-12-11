@@ -318,11 +318,12 @@ pub struct ConfigToml {
     #[serde(default)]
     pub mcp_enterprise_managed_auth: Option<McpEnterpriseManagedAuthConfig>,
 
-    /// Preferred backend for storing MCP OAuth credentials.
+    /// Local MCP OAuth credential storage policy.
     /// keyring: Use an OS-specific keyring service.
     ///          https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/oauth.rs#L2
     /// file: Use a file in the Codex home directory.
     /// auto (default): Use the OS-specific keyring service if available, otherwise use a file.
+    /// disabled: Skip local credential reads, writes, deletes, and OAuth login.
     #[serde(default)]
     pub mcp_oauth_credentials_store: Option<OAuthCredentialsStoreMode>,
 
@@ -715,7 +716,6 @@ pub enum RealtimeTransport {
 }
 
 pub use codex_protocol::protocol::RealtimeConversationVersion as RealtimeWsVersion;
-pub use codex_protocol::protocol::RealtimeVoice;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -724,7 +724,6 @@ pub struct RealtimeConfig {
     #[serde(rename = "type")]
     pub session_type: RealtimeWsMode,
     pub transport: RealtimeTransport,
-    pub voice: Option<RealtimeVoice>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
@@ -734,7 +733,9 @@ pub struct RealtimeToml {
     #[serde(rename = "type")]
     pub session_type: Option<RealtimeWsMode>,
     pub transport: Option<RealtimeTransport>,
-    pub voice: Option<RealtimeVoice>,
+    #[serde(rename = "voice", skip_serializing)]
+    #[schemars(skip)]
+    pub legacy_voice: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
@@ -749,8 +750,6 @@ pub struct RealtimeAudioToml {
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ToolsToml {
-    /// Client provider preference when the model does not select a provider.
-    pub client_search_provider: Option<codex_protocol::openai_models::WebSearchProvider>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_web_search_tool_config"
@@ -993,6 +992,11 @@ impl ConfigToml {
     }
 }
 
+/// Whether this ID is reserved for a built-in provider, even when it allows some overrides.
+pub fn is_reserved_model_provider_id(provider_id: &str) -> bool {
+    RESERVED_MODEL_PROVIDER_IDS.contains(&provider_id)
+}
+
 pub fn validate_reserved_model_provider_ids(
     model_providers: &HashMap<String, ModelProviderInfo>,
 ) -> Result<(), String> {
@@ -1010,7 +1014,7 @@ pub fn validate_reserved_model_provider_ids(
             !matches!(
                 key.as_str(),
                 AMAZON_BEDROCK_PROVIDER_ID | AMAZON_BEDROCK_RUNTIME_PROVIDER_ID | GCP_PROVIDER_ID
-            ) && RESERVED_MODEL_PROVIDER_IDS.contains(&key.as_str())
+            ) && is_reserved_model_provider_id(key)
         })
         .map(|key| format!("`{key}`"))
         .collect::<Vec<_>>();
@@ -1080,6 +1084,14 @@ where
 #[cfg(test)]
 #[path = "bedrock_runtime_tests.rs"]
 mod bedrock_runtime_tests;
+
+#[cfg(test)]
+#[path = "config_toml_tests.rs"]
+mod config_toml_tests;
+
+#[cfg(test)]
+#[path = "tui_config_tests.rs"]
+mod tui_config_tests;
 
 pub fn validate_oss_provider(provider: &str) -> std::io::Result<()> {
     match provider {

@@ -46,6 +46,30 @@ impl WorktreeRegistration {
     pub(super) fn commit(mut self) {
         self.registered = None;
     }
+
+    /// The thread ID an isolated child's worktree is reserved for; the child starts under it.
+    pub(super) fn reserved_thread_id(
+        options: &crate::agent::types::SpawnAgentOptions,
+    ) -> Option<ThreadId> {
+        options
+            .worktree
+            .as_ref()
+            .map(|worktree| worktree.binding.thread_id)
+    }
+}
+
+impl LocalAgentRuntime {
+    /// The thread ID to reserve a child's worktree for, allocated as a local child's ID is
+    /// (#65359): the host's parent-aware generator first, then the regular one.
+    pub(crate) fn generate_child_thread_id(&self, parent_thread_id: ThreadId) -> ThreadId {
+        match self.upgrade() {
+            Ok(state) => match &state.child_thread_id_generator {
+                Some(generate) => generate(parent_thread_id),
+                None => self.generate_thread_id(),
+            },
+            Err(_) => self.generate_thread_id(),
+        }
+    }
 }
 
 impl Drop for WorktreeRegistration {

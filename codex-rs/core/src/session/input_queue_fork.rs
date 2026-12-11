@@ -15,7 +15,6 @@ use super::InputQueueEntry;
 use super::PendingMailboxCommunication;
 use super::TurnInput;
 use super::TurnInputQueue;
-use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
 use crate::context::BackgroundTerminalNotification;
 use crate::context::ContextualUserFragment;
 use crate::context::WorkflowNotification;
@@ -383,27 +382,36 @@ impl InputQueue {
     ) {
         let input: Vec<InputQueueEntry> = input.into_iter().map(Into::into).collect();
         let (notifications, rest) = take_background_notification_items(input);
-        let mails: Vec<_> = rest
-            .into_iter()
-            .filter_map(|entry| match entry.input {
-                TurnInput::InterAgentCommunication(communication) => Some(communication),
+        let mut mails: Vec<PendingMailboxCommunication> = Vec::new();
+        for entry in rest {
+            match entry.input {
+                TurnInput::InterAgentCommunication(communication) => {
+                    let start_options = if communication.trigger_turn {
+                        start_options.clone()
+                    } else {
+                        TurnStartOptions::default()
+                    };
+                    mails.push(PendingMailboxCommunication::new(
+                        communication,
+                        start_options,
+                    ));
+                }
+                // Agent messages queued behind a mail (`injected_after`) go back with it.
+                TurnInput::ResponseItem(envelope)
+                    if matches!(envelope.item, ResponseItem::AgentMessage { .. }) =>
+                {
+                    if let Some(mail) = mails.last_mut() {
+                        mail.injected_after.push(envelope);
+                    }
+                }
                 // Dropped before any queue lock is taken.
-                _ => None,
-            })
-            .collect();
+                _ => {}
+            }
+        }
         if !mails.is_empty() {
             let mut pending = self.mailbox_pending_mails.lock().await;
-            for communication in mails.into_iter().rev() {
-                let start_options = if communication.trigger_turn {
-                    start_options.clone()
-                } else {
-                    TurnStartOptions::default()
-                };
-                pending.push_front(PendingMailboxCommunication {
-                    communication,
-                    start_options,
-                    _diagnostics_guard: PENDING_MAILBOX_MESSAGES.track(),
-                });
+            for mail in mails.into_iter().rev() {
+                pending.push_front(mail);
             }
             drop(pending);
             self.activity_tx.send_replace(InputQueueActivity::Mailbox);

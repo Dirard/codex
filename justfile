@@ -168,12 +168,19 @@ bazel-argument-comment-lint:
 
 build-for-release:
     bazel build //codex-rs/cli:release_binaries
+
+# Regenerate the UI extensions manifest and bundled provider references.
+write-ui-extensions-versioning:
+    npm exec --yes --ignore-scripts --package=typescript@5.9.2 -- node tui/tests/fixtures/ui_tree/write-references.cjs
+
 # Regenerate the json schema for config.toml from the current config types.
 write-config-schema:
     cargo run -p codex-config-schema --bin codex-write-config-schema
+
 # Regenerate app-server protocol schemas and the Python SDK derived from them.
 write-app-server-schema *args:
     {{ python }} app-server-protocol/scripts/write_schema_fixtures.py {args}
+
 [no-cd]
 write-hooks-schema:
     cargo run --manifest-path {{ justfile_directory() }}/codex-rs/Cargo.toml -p codex-hooks --bin write_hooks_schema_fixtures

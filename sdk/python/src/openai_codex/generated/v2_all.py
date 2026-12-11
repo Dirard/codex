@@ -100,6 +100,24 @@ class AccountUpdateReason(Enum):
     unknown = "unknown"
 
 
+class AccountVoiceOption(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    accent: str | None = None
+    description: str | None = None
+    name: str
+    preview_url: Annotated[str | None, Field(alias="previewUrl")] = None
+    voice: str
+
+
+class AccountVoiceSettingsReadParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    spoken_language: Annotated[str | None, Field(alias="spokenLanguage")] = None
+
+
 class ActivePermissionProfile(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -453,6 +471,25 @@ class AutoReviewRequirements(BaseModel):
     required_on_models: Annotated[list[str] | None, Field(alias="requiredOnModels")] = None
 
 
+class AutomationDeleteStatus(Enum):
+    deleted = "deleted"
+    not_found = "not_found"
+
+
+class AutomationKind(Enum):
+    cron = "cron"
+    heartbeat = "heartbeat"
+
+
+class AutomationSnapshot(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    kind: AutomationKind
+    name: str
+    rrule: str
+
+
 class BedrockProviderId(Enum):
     amazon_bedrock = "amazon-bedrock"
     amazon_bedrock_runtime = "amazon-bedrock-runtime"
@@ -482,6 +519,24 @@ class KindBlockReason(BaseModel):
 
 class BlockReason(RootModel[BlockReason1 | KindBlockReason]):
     root: BlockReason1 | KindBlockReason
+
+
+class BrowserHistory(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    browser_id: str
+    provider: str
+
+
+class BrowserTab(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    favicon_url: Annotated[str | None, Field(alias="faviconUrl")] = None
+    id: Annotated[int, Field(ge=0)]
+    title: str | None = None
+    url: str | None = None
 
 
 class BrowserUseAccessApprovalLifetime(Enum):
@@ -575,6 +630,7 @@ class CodexErrorInfoValue(str, Enum):
     api_key_spend_limit_exceeded = "apiKeySpendLimitExceeded"
     project_spend_limit_exceeded = "projectSpendLimitExceeded"
     organization_spend_limit_exceeded = "organizationSpendLimitExceeded"
+    gateway_spend_limit_exceeded = "gatewaySpendLimitExceeded"
     rate_limit_exceeded = "rateLimitExceeded"
     flex_unavailable = "flexUnavailable"
     server_overloaded = "serverOverloaded"
@@ -846,6 +902,26 @@ class CommandMigration(BaseModel):
     name: str
 
 
+class ComputerUseApp1(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    app_id: Annotated[str, Field(alias="appId")]
+    kind: Literal["appId"]
+
+
+class ComputerUseApp2(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    display_name: Annotated[str, Field(alias="displayName")]
+    kind: Literal["displayName"]
+
+
+class ComputerUseApp(RootModel[ComputerUseApp1 | ComputerUseApp2]):
+    root: ComputerUseApp1 | ComputerUseApp2
+
+
 class ComputerUseMacosConfig(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1032,6 +1108,11 @@ class ConfigReadParams(BaseModel):
     include_layers: Annotated[bool | None, Field(alias="includeLayers")] = None
 
 
+class ConfiguredHookFailurePolicy(Enum):
+    continue_ = "continue"
+    block = "block"
+
+
 class CommandConfiguredHookHandler(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1047,6 +1128,14 @@ class CommandConfiguredHookHandler(BaseModel):
     async_: Annotated[bool, Field(alias="async")]
     command: str
     command_windows: Annotated[str | None, Field(alias="commandWindows")] = None
+    include_workspace_roots: Annotated[
+        bool | None,
+        Field(
+            alias="includeWorkspaceRoots",
+            description="Request authoritative workspace roots in supported hook events.",
+        ),
+    ] = None
+    on_failure: Annotated[ConfiguredHookFailurePolicy | None, Field(alias="onFailure")] = None
     status_message: Annotated[str | None, Field(alias="statusMessage")] = None
     timeout_sec: Annotated[int | None, Field(alias="timeoutSec", ge=0)] = None
     type: Annotated[Literal["command"], Field(title="CommandConfiguredHookHandlerType")]
@@ -1056,7 +1145,23 @@ class McpToolConfiguredHookHandler(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    additional_context_limit: Annotated[
+        int | None,
+        Field(
+            alias="additionalContextLimit",
+            description="Approximate token threshold for spilling plaintext `additionalContext` to disk. Defaults to 2,500. For MCP hooks, `0` and values above 10,000 trigger a warning and use 10,000. Command hooks can disable spilling with `0` or set a higher threshold. The MCP ceiling mirrors the current default tool-output budget and may change in the future. Encrypted hook output has a separate byte limit.",
+            ge=0,
+        ),
+    ] = None
+    include_workspace_roots: Annotated[
+        bool | None,
+        Field(
+            alias="includeWorkspaceRoots",
+            description="Request authoritative workspace roots in supported hook events.",
+        ),
+    ] = None
     input: dict[str, Any]
+    on_failure: Annotated[ConfiguredHookFailurePolicy | None, Field(alias="onFailure")] = None
     server: str
     status_message: Annotated[str | None, Field(alias="statusMessage")] = None
     timeout_sec: Annotated[int | None, Field(alias="timeoutSec", ge=0)] = None
@@ -1303,6 +1408,13 @@ class FunctionDynamicToolNamespaceTool(BaseModel):
     description: str
     input_schema: Annotated[Any, Field(alias="inputSchema")]
     name: str
+    output_schema: Annotated[
+        Any | None,
+        Field(
+            alias="outputSchema",
+            description="JSON Schema for the `structuredContent` payload. Supply this for tools that return `structuredContent` on success and `errorMessage` on failure in Code Mode.",
+        ),
+    ] = None
     type: Annotated[Literal["function"], Field(title="FunctionDynamicToolNamespaceToolType")]
 
 
@@ -1318,6 +1430,13 @@ class FunctionDynamicToolSpec(BaseModel):
     description: str
     input_schema: Annotated[Any, Field(alias="inputSchema")]
     name: str
+    output_schema: Annotated[
+        Any | None,
+        Field(
+            alias="outputSchema",
+            description="JSON Schema for the `structuredContent` payload. Supply this for tools that return `structuredContent` on success and `errorMessage` on failure in Code Mode.",
+        ),
+    ] = None
     type: Annotated[Literal["function"], Field(title="FunctionDynamicToolSpecType")]
 
 
@@ -1933,23 +2052,6 @@ class GatewayOAuthCancelResponse(BaseModel):
     )
 
 
-class GatewayOAuthLoginParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    device_auth: Annotated[
-        bool | None,
-        Field(
-            alias="deviceAuth",
-            description="Select device authorization when the server advertises support for it.",
-        ),
-    ] = None
-    model_provider: Annotated[
-        str | None,
-        Field(alias="modelProvider", description="Defaults to the current provider when omitted."),
-    ] = None
-
-
 class GatewayOAuthPrompt(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1974,6 +2076,22 @@ class GatewayOAuthStatus(Enum):
     started = "started"
     succeeded = "succeeded"
     failed = "failed"
+
+
+class ConfigServerGatewayOAuthTarget(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    kind: Literal["configServer"]
+
+
+class GatewayOAuthTarget(RootModel[ConfigServerGatewayOAuthTarget]):
+    root: Annotated[
+        ConfigServerGatewayOAuthTarget,
+        Field(
+            description="An explicit service to authorize instead of the selected model provider."
+        ),
+    ]
 
 
 class GcpProviderId(RootModel[Literal["gcp"]]):
@@ -2009,6 +2127,13 @@ class GetAccountRateLimitsParams(BaseModel):
         Field(
             alias="supportsLunaReserve",
             description="The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users, allow the backend to record experiment exposure after ordinary usage is blocked.",
+        ),
+    ] = None
+    thread_id: Annotated[
+        str | None,
+        Field(
+            alias="threadId",
+            description="Use the loaded thread's provider for this account-wide read. Omit for the default provider.",
         ),
     ] = None
 
@@ -2242,17 +2367,6 @@ class UsageLimitExceededImageGenerationFailure(BaseModel):
 
 class ImageGenerationFailure(RootModel[UsageLimitExceededImageGenerationFailure]):
     root: UsageLimitExceededImageGenerationFailure
-
-
-class ImageGenerationInputImage(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    path: AbsolutePathBuf
-    sha256: Annotated[
-        str,
-        Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
-    ]
 
 
 class InAppBrowserRequirements(BaseModel):
@@ -2835,6 +2949,14 @@ class McpServerStatusUpdatedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    duration_ms: Annotated[
+        int | None,
+        Field(
+            alias="durationMs",
+            description="Elapsed startup time for a measured attempt. Older servers omit this field.",
+            ge=0,
+        ),
+    ] = None
     environment_id: Annotated[
         str | None,
         Field(
@@ -3268,10 +3390,6 @@ class NonSteerableTurnKind(Enum):
     compact = "compact"
 
 
-class NullableGatewayOAuthLoginParams(RootModel[GatewayOAuthLoginParams | None]):
-    root: Annotated[GatewayOAuthLoginParams | None, Field(title="Nullable_GatewayOAuthLoginParams")]
-
-
 class NullableGatewayOAuthReadParams(RootModel[GatewayOAuthReadParams | None]):
     root: Annotated[GatewayOAuthReadParams | None, Field(title="Nullable_GatewayOAuthReadParams")]
 
@@ -3353,46 +3471,6 @@ class PathUri(RootModel[str]):
     root: str
 
 
-class PendingBackgroundTerminal(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    command: str
-    notify_on_exit: Annotated[
-        bool | None,
-        Field(
-            alias="notifyOnExit",
-            description="`notify_on_exit` is on: the terminal is awaited until it exits, not only while its output watch expects news.",
-        ),
-    ] = False
-    output_watch: Annotated[
-        str | None,
-        Field(
-            alias="outputWatch",
-            description="The pattern of the terminal's output watch, if one is on.",
-        ),
-    ] = None
-    output_watch_matched: Annotated[
-        bool | None,
-        Field(
-            alias="outputWatchMatched",
-            description="The output watch matched (or took over from a watch that did), so it is awaited only while matching lines keep coming.",
-        ),
-    ] = False
-    output_watch_wait_ms: Annotated[
-        int | None,
-        Field(
-            alias="outputWatchWaitMs",
-            description="How much longer, in milliseconds, the output watch keeps the terminal awaited without news: until its first matching line or, after one, until it goes quiet. Absent without a watch that is still awaited.",
-            ge=0,
-        ),
-    ] = None
-    process_id: Annotated[
-        str, Field(alias="processId", description="The `session_id` of the terminal.")
-    ]
-    running_for_ms: Annotated[int, Field(alias="runningForMs", ge=0)]
-
-
 class PermissionProfileListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -3450,6 +3528,9 @@ class PlanType(str, Enum):
     self_serve_business_usage_based = "self_serve_business_usage_based"
     business = "business"
     ent26 = "ent26"
+    hc_consumption = "hc_consumption"
+    law = "law"
+    finserv = "finserv"
     enterprise_cbp_automation = "enterprise_cbp_automation"
     enterprise_cbp_usage_based = "enterprise_cbp_usage_based"
     enterprise = "enterprise"
@@ -3967,6 +4048,15 @@ class ProjectRoot(BaseModel):
 class ProjectSortKey(Enum):
     position = "position"
     recency_at = "recencyAt"
+
+
+class PromptWellbeingResult(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    input_item_id: Annotated[str, Field(alias="inputItemId")]
+    labels: list[str]
+    scores: dict[str, float]
 
 
 class OpenaiProviderSettings(BaseModel):
@@ -5298,6 +5388,58 @@ class Settings(BaseModel):
     reasoning_effort: ReasoningEffort | None = None
 
 
+class SiteAutomation(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    display_schedule: str | None = None
+    id: str
+    is_enabled: bool
+    next_run_times: Annotated[
+        list[str] | None, Field(description="Only the first upcoming run is displayed.")
+    ] = None
+    schedule: str
+    title: str
+
+
+class SiteMcpConnection(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+
+
+class SitePublication(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    current_live_url: str | None = None
+    current_preview_url: str | None = None
+    deployment_url: str | None = None
+    error: bool | None = None
+    has_mcp: bool | None = None
+    id: str | None = None
+    is_async_publication: bool | None = None
+    is_current: bool | None = None
+    kind: str | None = None
+    mcp_connection: SiteMcpConnection | None = None
+    project_id: str | None = None
+    slug: str | None = None
+    status: str | None = None
+    title: str | None = None
+    type: str | None = None
+    updated_at: str | None = None
+    url: str | None = None
+    version_id: str | None = None
+
+
+class SiteScheduleSuggestion(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    schedule: str | None = None
+    title: str
+
+
 class SkillErrorInfo(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -5421,14 +5563,18 @@ class SortDirection(Enum):
     desc = "desc"
 
 
-class SpendControlLimitSnapshot(BaseModel):
+class SpendControlUnit(Enum):
+    credit = "credit"
+    usd = "usd"
+
+
+class StartupGatewayOAuthChangedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    limit: str
-    remaining_percent: Annotated[int, Field(alias="remainingPercent")]
-    resets_at: Annotated[int, Field(alias="resetsAt")]
-    used: str
+    auth_url: Annotated[str, Field(alias="authUrl")]
+    status: GatewayOAuthStatus
+    target: GatewayOAuthTarget
 
 
 class StrictReviewRequiredNotification(BaseModel):
@@ -5525,12 +5671,6 @@ class TextRange(BaseModel):
 class ThreadActiveFlag(Enum):
     waiting_on_approval = "waitingOnApproval"
     waiting_on_user_input = "waitingOnUserInput"
-
-
-class ThreadAgentWorktreeStatus(Enum):
-    changed = "changed"
-    clean = "clean"
-    removed = "removed"
 
 
 class ThreadApproveGuardianDeniedActionParams(BaseModel):
@@ -6054,93 +6194,6 @@ class SleepThreadItem(BaseModel):
     type: Annotated[Literal["sleep"], Field(title="SleepThreadItemType")]
 
 
-class FileIdThreadItem(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    completed_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="completedAtMs",
-            description="Unix timestamp in milliseconds when the item completed, if recorded.",
-        ),
-    ] = None
-    failure: ImageGenerationFailure | None = None
-    generation_id: Annotated[
-        str | None,
-        Field(
-            alias="generationId",
-            description="Image generation identifier for the generated image, when provided by the image backend.",
-        ),
-    ] = None
-    id: str
-    input_images: Annotated[
-        list[ImageGenerationInputImage] | None,
-        Field(
-            alias="inputImages",
-            description="Observed local inputs for a completed generation, absent on older items.",
-        ),
-    ] = None
-    revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
-    started_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="startedAtMs",
-            description="Unix timestamp in milliseconds when the item started, if recorded.",
-        ),
-    ] = None
-    status: str
-    transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
-    type: Annotated[Literal["imageGeneration"], Field(title="ImageGenerationThreadItemType")]
-    file_id: Annotated[str, Field(alias="fileId")]
-
-
-class ResultThreadItem(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    completed_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="completedAtMs",
-            description="Unix timestamp in milliseconds when the item completed, if recorded.",
-        ),
-    ] = None
-    failure: ImageGenerationFailure | None = None
-    generation_id: Annotated[
-        str | None,
-        Field(
-            alias="generationId",
-            description="Image generation identifier for the generated image, when provided by the image backend.",
-        ),
-    ] = None
-    id: str
-    input_images: Annotated[
-        list[ImageGenerationInputImage] | None,
-        Field(
-            alias="inputImages",
-            description="Observed local inputs for a completed generation, absent on older items.",
-        ),
-    ] = None
-    revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
-    started_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="startedAtMs",
-            description="Unix timestamp in milliseconds when the item started, if recorded.",
-        ),
-    ] = None
-    status: str
-    transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
-    type: Annotated[Literal["imageGeneration"], Field(title="ImageGenerationThreadItemType")]
-    result: str
-
-
-ImageGenerationThreadItem = ResultThreadItem
-
-
 class EnteredReviewModeThreadItem(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6302,26 +6355,6 @@ class ThreadLoadedListResponse(BaseModel):
             description="Opaque cursor to pass to the next call to continue after the last item. if None, there are no more items to return.",
         ),
     ] = None
-
-
-class ThreadLoop(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    ends_at: Annotated[int, Field(alias="endsAt", description="Unix time in seconds.")]
-    id: str
-    interval_seconds: Annotated[
-        int | None,
-        Field(
-            alias="intervalSeconds",
-            description="Null for a self-paced loop, whose next iteration the model schedules.",
-            ge=0,
-        ),
-    ] = None
-    iteration: Annotated[int, Field(description="Iterations started so far.", ge=0)]
-    max_iterations: Annotated[int, Field(alias="maxIterations", ge=0)]
-    prompt: Annotated[str, Field(description="The user's prompt each iteration runs.")]
-    started_at: Annotated[int, Field(alias="startedAt", description="Unix time in seconds.")]
 
 
 class ThreadMemoryMode(Enum):
@@ -6810,6 +6843,25 @@ class ThreadRevertedNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class ThreadSampleTextDeltaNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    delta: Annotated[
+        str,
+        Field(
+            description="Provisional text. The final RPC response determines whether the sample is usable."
+        ),
+    ]
+    request_id: Annotated[
+        RequestId,
+        Field(
+            alias="requestId",
+            description="The ID of the `thread/sample` request on this connection.",
+        ),
+    ]
+
+
 class ThreadSearchSortKey(Enum):
     created_at = "created_at"
     updated_at = "updated_at"
@@ -7057,9 +7109,272 @@ class TurnStartedThreadTimelineEntry(BaseModel):
         populate_by_name=True,
     )
     position: Annotated[int, Field(ge=0)]
-    started_at: Annotated[int | None, Field(alias="startedAt")] = None
-    turn_id: Annotated[str, Field(alias="turnId")]
+    started_at: int | None = None
+    turn_id: str
     type: Annotated[Literal["turnStarted"], Field(title="TurnStartedThreadTimelineEntryType")]
+
+
+class LifecycleThreadTurnAgentActivity(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    agent_path: Annotated[str, Field(alias="agentPath")]
+    agent_thread_id: Annotated[str, Field(alias="agentThreadId")]
+    kind: SubAgentActivityKind
+    model: str | None = None
+    type: Annotated[Literal["lifecycle"], Field(title="LifecycleThreadTurnAgentActivityType")]
+
+
+class CollaborationThreadTurnAgentActivity(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    assignment_preview: Annotated[
+        str | None,
+        Field(
+            alias="assignmentPreview",
+            description="Bounded title input for each recipient. Null preserves the prior assignment unless deferred.",
+        ),
+    ] = None
+    assignment_preview_deferred: Annotated[
+        bool | None,
+        Field(
+            alias="assignmentPreviewDeferred",
+            description="The assignment changed. Read the source item to display its title.",
+        ),
+    ] = None
+    model: str | None = None
+    sender_thread_id: Annotated[str, Field(alias="senderThreadId")]
+    status: CollabAgentToolCallStatus
+    tool: CollabAgentTool
+    type: Annotated[
+        Literal["collaboration"], Field(title="CollaborationThreadTurnAgentActivityType")
+    ]
+
+
+class ParticipantThreadTurnAgentActivity(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    receiver_index: Annotated[int | None, Field(alias="receiverIndex", ge=0)] = None
+    status: CollabAgentStatus | None = None
+    thread_id: Annotated[str, Field(alias="threadId")]
+    type: Annotated[Literal["participant"], Field(title="ParticipantThreadTurnAgentActivityType")]
+
+
+class ThreadTurnAgentActivity(
+    RootModel[
+        LifecycleThreadTurnAgentActivity
+        | CollaborationThreadTurnAgentActivity
+        | ParticipantThreadTurnAgentActivity
+    ]
+):
+    root: (
+        LifecycleThreadTurnAgentActivity
+        | CollaborationThreadTurnAgentActivity
+        | ParticipantThreadTurnAgentActivity
+    )
+
+
+class ThreadTurnMetadataFileEdit(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    added: Annotated[int | None, Field(ge=0)] = None
+    path: LegacyAppPathString
+    removed: Annotated[int | None, Field(ge=0)] = None
+    renamed_to: Annotated[LegacyAppPathString | None, Field(alias="renamedTo")] = None
+
+
+class FileEditsThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    cwd: LegacyAppPathString | None = None
+    files: list[ThreadTurnMetadataFileEdit]
+    type: Annotated[Literal["fileEdits"], Field(title="FileEditsThreadTurnMetadataRecordType")]
+
+
+class AgentThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    activity: ThreadTurnAgentActivity
+    type: Annotated[Literal["agent"], Field(title="AgentThreadTurnMetadataRecordType")]
+
+
+class CommandThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    type: Annotated[Literal["command"], Field(title="CommandThreadTurnMetadataRecordType")]
+
+
+class ReasoningThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    type: Annotated[Literal["reasoning"], Field(title="ReasoningThreadTurnMetadataRecordType")]
+
+
+class CommentaryThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    type: Annotated[Literal["commentary"], Field(title="CommentaryThreadTurnMetadataRecordType")]
+
+
+class SteerInlineImageThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    client_id: Annotated[
+        str | None,
+        Field(
+            alias="clientId",
+            description="Original message ID supplied by the client, only at content index zero.",
+        ),
+    ] = None
+    content_index: Annotated[int, Field(alias="contentIndex", ge=0)]
+    type: Annotated[
+        Literal["steerInlineImage"], Field(title="SteerInlineImageThreadTurnMetadataRecordType")
+    ]
+
+
+class AttachmentThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    path: LegacyAppPathString
+    type: Annotated[Literal["attachment"], Field(title="AttachmentThreadTurnMetadataRecordType")]
+
+
+class GeneratedImageThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    failure: ImageGenerationFailure | None = None
+    file_id: Annotated[str | None, Field(alias="fileId")] = None
+    has_panorama_prompt: Annotated[bool | None, Field(alias="hasPanoramaPrompt")] = None
+    saved_path: Annotated[LegacyAppPathString | None, Field(alias="savedPath")] = None
+    status: str
+    transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
+    type: Annotated[
+        Literal["generatedImage"], Field(title="GeneratedImageThreadTurnMetadataRecordType")
+    ]
+
+
+class ThreadTurnMetadataResourceActivity(Enum):
+    read = "read"
+    created = "created"
+    updated = "updated"
+
+
+class ThreadTurnProviderIcon(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    src: str
+    theme: str | None = None
+
+
+class ThreadTurnSearchLink(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    title: str | None = None
+    url: str
+
+
+class PageThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    activity: ThreadTurnMetadataResourceActivity
+    page_id: Annotated[str, Field(alias="pageId")]
+    title: str | None = None
+    type: Annotated[Literal["page"], Field(title="PageThreadTurnToolCardType")]
+
+
+class DriveThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    mime_type: Annotated[str | None, Field(alias="mimeType")] = None
+    title: str | None = None
+    type: Annotated[Literal["drive"], Field(title="DriveThreadTurnToolCardType")]
+    urls: list[str]
+
+
+class SiteScheduleThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    automation: SiteAutomation
+    type: Annotated[Literal["siteSchedule"], Field(title="SiteScheduleThreadTurnToolCardType")]
+
+
+class EnvironmentReviewThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    type: Annotated[
+        Literal["environmentReview"], Field(title="EnvironmentReviewThreadTurnToolCardType")
+    ]
+
+
+class CreatedTaskThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    client_thread_id: Annotated[str | None, Field(alias="clientThreadId")] = None
+    host_id: Annotated[str | None, Field(alias="hostId")] = None
+    kind: str
+    target: str | None = None
+    thread_id: Annotated[str | None, Field(alias="threadId")] = None
+    type: Annotated[Literal["createdTask"], Field(title="CreatedTaskThreadTurnToolCardType")]
+
+
+class AutomationViewThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    automation_id: Annotated[str, Field(alias="automationId")]
+    type: Annotated[Literal["automationView"], Field(title="AutomationViewThreadTurnToolCardType")]
+
+
+class AutomationDeleteThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    automation_id: Annotated[str, Field(alias="automationId")]
+    snapshot: AutomationSnapshot | None = None
+    status: AutomationDeleteStatus
+    type: Annotated[
+        Literal["automationDelete"], Field(title="AutomationDeleteThreadTurnToolCardType")
+    ]
+
+
+class EnvironmentSetupThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    access: str
+    name: str
+    network_domains: Annotated[
+        list[str] | None,
+        Field(
+            alias="networkDomains",
+            description="A missing domain list is distinct from an explicitly empty list.",
+        ),
+    ] = None
+    network_enabled: Annotated[bool, Field(alias="networkEnabled")]
+    repositories: list[str]
+    secret_names: Annotated[list[str], Field(alias="secretNames")]
+    success: bool
+    type: Annotated[
+        Literal["environmentSetup"], Field(title="EnvironmentSetupThreadTurnToolCardType")
+    ]
 
 
 class ThreadUnarchiveParams(BaseModel):
@@ -7123,46 +7438,6 @@ class ThreadUsageBreakdownGroup(BaseModel):
     total_tokens: Annotated[int | None, Field(alias="totalTokens")] = None
 
 
-class ThreadWakeupCancelReason(Enum):
-    model = "model"
-    user = "user"
-    interrupt = "interrupt"
-    limit = "limit"
-    failures = "failures"
-    replaced = "replaced"
-    completed = "completed"
-    thread_closed = "threadClosed"
-
-
-class ThreadWakeupChain(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    ends_at: Annotated[
-        int | None,
-        Field(
-            alias="endsAt",
-            description="Unix time in seconds; null before the chain's first wakeup.",
-        ),
-    ] = None
-    fired: Annotated[int, Field(ge=0)]
-    max_wakeups: Annotated[int, Field(alias="maxWakeups", ge=0)]
-
-
-class ThreadWakeupChange(Enum):
-    scheduled = "scheduled"
-    replaced = "replaced"
-    fired = "fired"
-    cancelled = "cancelled"
-    loop_started = "loopStarted"
-    loop_ended = "loopEnded"
-
-
-class ThreadWakeupOrigin(Enum):
-    model = "model"
-    loop = "loop"
-
-
 class TokenUsageBreakdown(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -7193,6 +7468,14 @@ class ToolExposureSurface(Enum):
     code_mode = "code_mode"
     deferred = "deferred"
     direct = "direct"
+
+
+class ComputerUseToolSurface(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    app: ComputerUseApp | None = None
+    kind: Literal["computerUse"]
 
 
 class TrustedContacts(Enum):
@@ -7403,6 +7686,11 @@ class WarningNotification(BaseModel):
     ] = None
 
 
+class WebMcpCallKind(Enum):
+    list_tools = "listTools"
+    invoke_tool = "invokeTool"
+
+
 class SearchWebSearchAction(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -7476,11 +7764,6 @@ class WebSearchMode(Enum):
     live = "live"
 
 
-class WebSearchProvider(Enum):
-    standalone = "standalone"
-    search_mcp = "search_mcp"
-
-
 class WebSearchToolConfig(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -7537,64 +7820,6 @@ class WindowsWorldWritableWarningNotification(BaseModel):
     extra_count: Annotated[int, Field(alias="extraCount", ge=0)]
     failed_scan: Annotated[bool, Field(alias="failedScan")]
     sample_paths: Annotated[list[str], Field(alias="samplePaths")]
-
-
-class WorkflowAgentCounts(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    awaiting_approval: Annotated[int, Field(alias="awaitingApproval", ge=0)]
-    completed: Annotated[int, Field(ge=0)]
-    null: Annotated[int, Field(description="Calls that resolved to null.", ge=0)]
-    queued: Annotated[int, Field(ge=0)]
-    running: Annotated[int, Field(ge=0)]
-
-
-class WorkflowAgentStateValue(Enum):
-    queued = "queued"
-    running = "running"
-    awaiting_approval = "awaitingApproval"
-    completed = "completed"
-
-
-class WorkflowAgentState(RootModel[WorkflowAgentStateValue | Literal["null"]]):
-    root: Annotated[
-        WorkflowAgentStateValue | Literal["null"], Field(description="State of one `agent()` call.")
-    ]
-
-
-class WorkflowPhase(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    finished: Annotated[int, Field(ge=0)]
-    started: Annotated[int, Field(ge=0)]
-    title: str
-
-
-class WorkflowResumeStats(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    from_: Annotated[str, Field(alias="from", description="Id of the run this one resumed.")]
-    served: Annotated[int, Field(description="Calls of this run answered from them.", ge=0)]
-    source_results: Annotated[
-        int,
-        Field(
-            alias="sourceResults",
-            description="Successful agent results in the source journal.",
-            ge=0,
-        ),
-    ]
-    unused: Annotated[int, Field(description="Source results no call of this run used yet.", ge=0)]
-
-
-class WorkflowRunStatus(Enum):
-    running = "running"
-    completed = "completed"
-    failed = "failed"
-    cancelled = "cancelled"
-    interrupted = "interrupted"
 
 
 class WorkspaceMessageType(Enum):
@@ -7656,7 +7881,12 @@ class AccountSessionWorkspace(BaseModel):
         populate_by_name=True,
     )
     account_id: Annotated[str, Field(alias="accountId")]
+    can_access_with_session: Annotated[bool | None, Field(alias="canAccessWithSession")] = None
     image_url: Annotated[str | None, Field(alias="imageUrl")] = None
+    is_deactivated: Annotated[bool | None, Field(alias="isDeactivated")] = False
+    is_fedramp_compliant_workspace: Annotated[
+        bool | None, Field(alias="isFedrampCompliantWorkspace")
+    ] = False
     kind: AccountSessionWorkspaceKind | None = None
     name: str | None = None
 
@@ -8435,18 +8665,6 @@ class AccountGatewayOAuthReadRequest(BaseModel):
         Literal["account/gatewayOAuth/read"], Field(title="Account/gatewayOAuth/readRequestMethod")
     ]
     params: GatewayOAuthReadParams | None = None
-
-
-class AccountGatewayOAuthLoginRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[
-        Literal["account/gatewayOAuth/login"],
-        Field(title="Account/gatewayOAuth/loginRequestMethod"),
-    ]
-    params: GatewayOAuthLoginParams | None = None
 
 
 class AccountGatewayOAuthCancelRequest(BaseModel):
@@ -9372,6 +9590,29 @@ class GatewayOAuthChangedNotification(BaseModel):
     status: GatewayOAuthStatus
 
 
+class GatewayOAuthLoginParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    device_auth: Annotated[
+        bool | None,
+        Field(
+            alias="deviceAuth",
+            description="Select device authorization when the server advertises support for it.",
+        ),
+    ] = None
+    model_provider: Annotated[
+        str | None,
+        Field(alias="modelProvider", description="Defaults to the current provider when omitted."),
+    ] = None
+    target: Annotated[
+        GatewayOAuthTarget | None,
+        Field(
+            description="Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`."
+        ),
+    ] = None
+
+
 class GatewayOAuthLoginResponse(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9487,7 +9728,7 @@ class HookMetadata1(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9524,7 +9765,7 @@ class HookMetadata2(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9561,7 +9802,7 @@ class PromptHookMetadata(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9596,7 +9837,7 @@ class AgentHookMetadata(BaseModel):
         int | None,
         Field(
             alias="additionalContextLimit",
-            description="Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            description="Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             ge=0,
         ),
     ] = None
@@ -9683,10 +9924,28 @@ class HooksListResponse(BaseModel):
     data: list[HooksListEntry]
 
 
+class ImageGenerationInputImage(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    path: LegacyAppPathString
+    sha256: Annotated[
+        str,
+        Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
+    ]
+
+
 class ListMcpServerStatusParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    connector_id: Annotated[
+        str | None,
+        Field(
+            alias="connectorId",
+            description="Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+        ),
+    ] = None
     cursor: Annotated[
         str | None, Field(description="Opaque pagination cursor returned by a previous call.")
     ] = None
@@ -9816,6 +10075,13 @@ class McpServerStatus(BaseModel):
         Field(
             alias="httpOrigin",
             description="HTTP origin of the effective configured endpoint, including plugin servers. Excludes credentials, path, query, and fragment; null for non-HTTP transports.",
+        ),
+    ] = None
+    http_url: Annotated[
+        str | None,
+        Field(
+            alias="httpUrl",
+            description="Full configured HTTP endpoint URL, including any path and query. Null for stdio. Older servers omit this field.",
         ),
     ] = None
     name: str
@@ -10026,6 +10292,10 @@ class NewThreadModelDefaults(BaseModel):
     service_tier: Annotated[str | None, Field(alias="serviceTier")] = None
 
 
+class NullableGatewayOAuthLoginParams(RootModel[GatewayOAuthLoginParams | None]):
+    root: Annotated[GatewayOAuthLoginParams | None, Field(title="Nullable_GatewayOAuthLoginParams")]
+
+
 class OtlpHttp(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -10067,8 +10337,10 @@ class OtlpGrpcOtelExporter(BaseModel):
     otlp_grpc: Annotated[OtlpGrpc, Field(alias="otlp-grpc")]
 
 
-class OtelExporter(RootModel[OtelExporterValue | OtlpHttpOtelExporter | OtlpGrpcOtelExporter]):
-    root: OtelExporterValue | OtlpHttpOtelExporter | OtlpGrpcOtelExporter
+class OtelExporter(
+    RootModel[OtelExporterValue | Literal["gateway"] | OtlpHttpOtelExporter | OtlpGrpcOtelExporter]
+):
+    root: OtelExporterValue | Literal["gateway"] | OtlpHttpOtelExporter | OtlpGrpcOtelExporter
 
 
 class OtelRequirements(BaseModel):
@@ -10253,38 +10525,6 @@ class RateLimitResetCreditsSummary(BaseModel):
         list[RateLimitResetCredit] | None,
         Field(
             description="Detail rows for available reset credits, when the backend provides them.\n\n`null` means only `availableCount` is known, while an empty array means details were fetched and no available credits were returned. The backend may cap this list, so its length can be less than `availableCount`."
-        ),
-    ] = None
-
-
-class RateLimitSnapshot(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    credits: CreditsSnapshot | None = None
-    individual_limit: Annotated[
-        SpendControlLimitSnapshot | None, Field(alias="individualLimit")
-    ] = None
-    limit_id: Annotated[str | None, Field(alias="limitId")] = None
-    limit_name: Annotated[str | None, Field(alias="limitName")] = None
-    normal_model_slug: Annotated[
-        str | None,
-        Field(
-            alias="normalModelSlug",
-            description="Normal model whose display name and reasoning options describe this quota alias.",
-        ),
-    ] = None
-    plan_type: Annotated[PlanType | None, Field(alias="planType")] = None
-    primary: RateLimitWindow | None = None
-    rate_limit_reached_type: Annotated[
-        RateLimitReachedType | None, Field(alias="rateLimitReachedType")
-    ] = None
-    secondary: RateLimitWindow | None = None
-    spend_control_reached: Annotated[
-        bool | None,
-        Field(
-            alias="spendControlReached",
-            description="Backend-reported spend-control state. `None` is unavailable, not a sparse-update recovery.",
         ),
     ] = None
 
@@ -10622,6 +10862,23 @@ class ThreadProjectUpdatedServerNotification(BaseModel):
         Literal["thread/project/updated"], Field(title="Thread/project/updatedNotificationMethod")
     ]
     params: ThreadProjectUpdatedNotification
+
+
+class ThreadSampleTextDeltaServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/sample/textDelta"], Field(title="Thread/sample/textDeltaNotificationMethod")
+    ]
+    params: ThreadSampleTextDeltaNotification
 
 
 class HookStartedServerNotification(BaseModel):
@@ -11017,6 +11274,35 @@ class AccountLoginCompletedServerNotification(BaseModel):
     params: AccountLoginCompletedNotification
 
 
+class SiteReceipt(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    current_live_url: str | None = None
+    current_preview_url: str | None = None
+    deployment: SitePublication | None = None
+    deployment_url: str | None = None
+    error: bool | None = None
+    has_mcp: bool | None = None
+    id: str | None = None
+    is_async_publication: bool | None = None
+    is_current: bool | None = None
+    kind: str | None = None
+    mcp_connection: SiteMcpConnection | None = None
+    project_id: str | None = None
+    schedule_suggestion: Annotated[
+        SiteScheduleSuggestion | None,
+        Field(description="Omission keeps the previous suggestion. Null clears it."),
+    ] = None
+    slug: str | None = None
+    status: str | None = None
+    title: str | None = None
+    type: str | None = None
+    updated_at: str | None = None
+    url: str | None = None
+    version_id: str | None = None
+
+
 class SkillDependencies(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11067,6 +11353,30 @@ class SkillsListResponse(BaseModel):
     data: list[SkillsListEntry]
 
 
+class SpendControlLimitSnapshot(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    limit: Annotated[
+        str, Field(description='Decimal amount, or "unlimited" when the provider has no spend cap.')
+    ]
+    remaining_percent: Annotated[
+        int,
+        Field(
+            alias="remainingPercent",
+            description="For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.",
+        ),
+    ]
+    resets_at: Annotated[int, Field(alias="resetsAt")]
+    unit: Annotated[
+        SpendControlUnit | None,
+        Field(
+            description="Unit of `used` and any numeric `limit`. Older servers omit this for credits."
+        ),
+    ] = "credit"
+    used: str
+
+
 class ThreadSpawn(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11090,20 +11400,6 @@ class SubAgentSource(
     RootModel[SubAgentSourceValue | ThreadSpawnSubAgentSource | OtherSubAgentSource]
 ):
     root: SubAgentSourceValue | ThreadSpawnSubAgentSource | OtherSubAgentSource
-
-
-class ThreadAgentWorktree(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    branch: Annotated[
-        str | None,
-        Field(
-            description="The agent branch that holds the agent's recorded changes; null until it exists."
-        ),
-    ] = None
-    path: Annotated[AbsolutePathBuf, Field(description="Root of the worktree.")]
-    status: ThreadAgentWorktreeStatus
 
 
 class ThreadForkParams(BaseModel):
@@ -11425,7 +11721,7 @@ class WebSearchThreadItem(BaseModel):
     type: Annotated[Literal["webSearch"], Field(title="WebSearchThreadItemType")]
 
 
-class WorkflowThreadItem(BaseModel):
+class FileIdThreadItem(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -11436,15 +11732,31 @@ class WorkflowThreadItem(BaseModel):
             description="Unix timestamp in milliseconds when the item completed, if recorded.",
         ),
     ] = None
-    id: str
-    name: str
-    notification: Annotated[
+    failure: ImageGenerationFailure | None = None
+    generation_id: Annotated[
         str | None,
         Field(
-            description="Completion notification delivered to the model; set once the run is terminal."
+            alias="generationId",
+            description="Image generation identifier for the generated image, when provided by the image backend.",
         ),
     ] = None
-    run_id: Annotated[str, Field(alias="runId")]
+    id: str
+    image_metadata: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="imageMetadata",
+            description="Per-image metadata selected by the backend for the receiving surface.",
+        ),
+    ] = None
+    input_images: Annotated[
+        list[ImageGenerationInputImage] | None,
+        Field(
+            alias="inputImages",
+            description="Observed file inputs for a completed generation, absent on older items.",
+        ),
+    ] = None
+    revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
+    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -11452,8 +11764,62 @@ class WorkflowThreadItem(BaseModel):
             description="Unix timestamp in milliseconds when the item started, if recorded.",
         ),
     ] = None
-    status: WorkflowRunStatus
-    type: Annotated[Literal["workflow"], Field(title="WorkflowThreadItemType")]
+    status: str
+    transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
+    type: Annotated[Literal["imageGeneration"], Field(title="ImageGenerationThreadItemType")]
+    file_id: Annotated[str, Field(alias="fileId")]
+
+
+class ResultThreadItem(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    completed_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="completedAtMs",
+            description="Unix timestamp in milliseconds when the item completed, if recorded.",
+        ),
+    ] = None
+    failure: ImageGenerationFailure | None = None
+    generation_id: Annotated[
+        str | None,
+        Field(
+            alias="generationId",
+            description="Image generation identifier for the generated image, when provided by the image backend.",
+        ),
+    ] = None
+    id: str
+    image_metadata: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="imageMetadata",
+            description="Per-image metadata selected by the backend for the receiving surface.",
+        ),
+    ] = None
+    input_images: Annotated[
+        list[ImageGenerationInputImage] | None,
+        Field(
+            alias="inputImages",
+            description="Observed file inputs for a completed generation, absent on older items.",
+        ),
+    ] = None
+    revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
+    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    started_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="startedAtMs",
+            description="Unix timestamp in milliseconds when the item started, if recorded.",
+        ),
+    ] = None
+    status: str
+    transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
+    type: Annotated[Literal["imageGeneration"], Field(title="ImageGenerationThreadItemType")]
+    result: str
+
+
+ImageGenerationThreadItem = ResultThreadItem
 
 
 class ThreadListParams(BaseModel):
@@ -11867,6 +12233,78 @@ class ThreadTokenUsageUpdatedNotification(BaseModel):
     turn_id: Annotated[str, Field(alias="turnId")]
 
 
+class ThreadTurnMetadataExternalResource(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    activities: list[ThreadTurnMetadataResourceActivity]
+    id: Annotated[str, Field(description="Scoped to the call's provider.")]
+    mime_type: Annotated[str | None, Field(alias="mimeType")] = None
+    title: str | None = None
+    url: str
+
+
+class SteerThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    client_id: Annotated[
+        str | None,
+        Field(
+            alias="clientId",
+            description="Original message ID supplied by the client, only at content index zero.",
+        ),
+    ] = None
+    content_index: Annotated[int, Field(alias="contentIndex", ge=0)]
+    input: UserInput
+    type: Annotated[Literal["steer"], Field(title="SteerThreadTurnMetadataRecordType")]
+
+
+class WebSearchThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    links: list[ThreadTurnSearchLink]
+    queries: list[str]
+    query: Annotated[
+        str | None,
+        Field(
+            description="The search action's singular query, carried only on the item's first record."
+        ),
+    ] = None
+    type: Annotated[Literal["webSearch"], Field(title="WebSearchThreadTurnMetadataRecordType")]
+    viewed_url: Annotated[str | None, Field(alias="viewedUrl")] = None
+
+
+class ThreadTurnProviderCredit(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    access_mode: Annotated[str | None, Field(alias="accessMode")] = None
+    delay_minutes: Annotated[int | None, Field(alias="delayMinutes", ge=0)] = None
+    icons: list[ThreadTurnProviderIcon] | None = None
+    id: str
+    title: str
+
+
+class SiteThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    project_id: Annotated[
+        str | None,
+        Field(
+            alias="projectId",
+            description="Argument fallback only. A result project ID belongs to the receipt.",
+        ),
+    ] = None
+    receipt: Annotated[
+        SiteReceipt,
+        Field(description="Project and deployment fields in the originating tool's schema."),
+    ]
+    type: Annotated[Literal["site"], Field(title="SiteThreadTurnToolCardType")]
+
+
 class ThreadTurnsListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11881,7 +12319,7 @@ class ThreadTurnsListParams(BaseModel):
         TurnItemsView | None,
         Field(
             alias="itemsView",
-            description="How much item detail to include for each returned turn; defaults to summary.",
+            description="How much item detail to include for each returned turn; defaults to summary. With experimental API enabled, summary turns can also carry saved metadata.",
         ),
     ] = None
     limit: Annotated[int | None, Field(description="Optional turn page size.", ge=0)] = None
@@ -11917,47 +12355,6 @@ class ThreadUsage(BaseModel):
         ),
     ] = None
     thread_id: Annotated[str, Field(alias="threadId")]
-
-
-class ThreadWakeup(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    delay_seconds: Annotated[
-        int, Field(alias="delaySeconds", description="The effective delay in seconds.", ge=0)
-    ]
-    due: Annotated[bool, Field(description="Due and waiting for the thread to become idle.")]
-    due_at: Annotated[int, Field(alias="dueAt", description="Unix time in seconds.")]
-    id: str
-    origin: ThreadWakeupOrigin
-    prompt: Annotated[str | None, Field(description="The model's note for the wakeup.")] = None
-    reason: Annotated[
-        str | None, Field(description="Model-authored; control characters are replaced.")
-    ] = None
-    requested_delay_seconds: Annotated[int, Field(alias="requestedDelaySeconds", ge=0)]
-    scheduled_in_turn_id: Annotated[str | None, Field(alias="scheduledInTurnId")] = None
-
-
-class ThreadWakeupState(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    chain: ThreadWakeupChain
-    loop: ThreadLoop | None = None
-    wakeup: ThreadWakeup | None = None
-
-
-class ThreadWakeupUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    cancel_reason: Annotated[ThreadWakeupCancelReason | None, Field(alias="cancelReason")] = None
-    change: ThreadWakeupChange
-    state: ThreadWakeupState
-    thread_id: Annotated[str, Field(alias="threadId")]
-    turn_id: Annotated[
-        str | None, Field(alias="turnId", description="The turn a `fired` change started.")
-    ] = None
 
 
 class ToolsV2(BaseModel):
@@ -12016,6 +12413,17 @@ class TurnSteerParams(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class WebMcpCall(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    has_details: Annotated[bool | None, Field(alias="hasDetails")] = None
+    kind: WebMcpCallKind
+    name: str
+    source_hostname: Annotated[str | None, Field(alias="sourceHostname")] = None
+    title: str | None = None
+
+
 class WindowsSandboxSetupCompletedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12023,86 +12431,6 @@ class WindowsSandboxSetupCompletedNotification(BaseModel):
     error: str | None = None
     mode: WindowsSandboxSetupMode
     success: bool
-
-
-class WorkflowAgent(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    agent_path: Annotated[
-        str | None,
-        Field(alias="agentPath", description="Agent path of the child thread, once spawned."),
-    ] = None
-    cached: Annotated[
-        bool | None,
-        Field(
-            description="Answered from the journal of the resumed run without starting an agent; sent only when true."
-        ),
-    ] = None
-    cached_tokens: Annotated[int, Field(alias="cachedTokens", ge=0)]
-    charged_tokens: Annotated[int, Field(alias="chargedTokens", ge=0)]
-    label: str | None = None
-    phase: str | None = None
-    reason: Annotated[str | None, Field(description="Why the call resolved to null.")] = None
-    seq: Annotated[int, Field(description="Call number in the script, starting at 1.", ge=0)]
-    state: WorkflowAgentState
-    thread_id: Annotated[str | None, Field(alias="threadId")] = None
-
-
-class WorkflowRun(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    agent_counts: Annotated[
-        WorkflowAgentCounts,
-        Field(alias="agentCounts", description="`agent()` calls of the run by state."),
-    ]
-    agents: Annotated[
-        list[WorkflowAgent] | None,
-        Field(description="Every `agent()` call; returned only by `thread/workflow/read`."),
-    ] = None
-    budget_tokens: Annotated[int | None, Field(alias="budgetTokens", ge=0)] = None
-    cached_tokens: Annotated[int, Field(alias="cachedTokens", ge=0)]
-    charged_tokens: Annotated[
-        int,
-        Field(
-            alias="chargedTokens",
-            description="Non-cached input plus output tokens of the run's agents.",
-            ge=0,
-        ),
-    ]
-    current_phase: Annotated[str | None, Field(alias="currentPhase")] = None
-    description: str
-    error: str | None = None
-    finished_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="finishedAtMs",
-            description="Unix time in milliseconds; null while the run is active.",
-        ),
-    ] = None
-    logs_tail: Annotated[
-        list[str], Field(alias="logsTail", description="The last `log()` lines of the script.")
-    ]
-    name: str
-    null_reasons: Annotated[
-        dict[str, int],
-        Field(alias="nullReasons", description="Calls that resolved to null, by reason."),
-    ]
-    phases: list[WorkflowPhase]
-    result_preview: Annotated[str | None, Field(alias="resultPreview")] = None
-    resume: Annotated[
-        WorkflowResumeStats | None,
-        Field(
-            description="How a run started with `resume_from` used the journal of its source run; absent for other runs."
-        ),
-    ] = None
-    revision: Annotated[int, Field(ge=0)]
-    run_id: Annotated[str, Field(alias="runId")]
-    started_at_ms: Annotated[
-        int, Field(alias="startedAtMs", description="Unix time in milliseconds.")
-    ]
-    status: WorkflowRunStatus
 
 
 class WorkspaceMessage(BaseModel):
@@ -12126,13 +12454,6 @@ class WorkspaceMessage(BaseModel):
     message_body: Annotated[str, Field(alias="messageBody")]
     message_id: Annotated[str, Field(alias="messageId")]
     message_type: Annotated[WorkspaceMessageType, Field(alias="messageType")]
-
-
-class AccountRateLimitsUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    rate_limits: Annotated[RateLimitSnapshot, Field(alias="rateLimits")]
 
 
 class AccountSession(BaseModel):
@@ -12188,6 +12509,9 @@ class AgentMessageModeration(BaseModel):
     )
     display: AgentMessageDisplay | None = None
     moderated: bool
+    prompt_wellbeing_results: Annotated[
+        list[PromptWellbeingResult] | None, Field(alias="promptWellbeingResults")
+    ] = None
 
 
 class AppInfo(BaseModel):
@@ -12330,6 +12654,18 @@ class ReviewStartRequest(BaseModel):
     params: ReviewStartParams
 
 
+class AccountGatewayOAuthLoginRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/gatewayOAuth/login"],
+        Field(title="Account/gatewayOAuth/loginRequestMethod"),
+    ]
+    params: GatewayOAuthLoginParams | None = None
+
+
 class ModelProviderConfigWriteRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12436,12 +12772,6 @@ class Config(BaseModel):
         ),
     ] = None
     browser_use: BrowserUseConfig | None = None
-    client_search_provider: Annotated[
-        WebSearchProvider | None,
-        Field(
-            description="Effective tools.client_search_provider hint. Model-selected providers take precedence."
-        ),
-    ] = None
     compact_prompt: str | None = None
     computer_use: ComputerUseConfig | None = None
     desktop: dict[str, Any] | None = None
@@ -12610,50 +12940,6 @@ class FileSystemSandboxEntry(BaseModel):
 
 class FunctionCallOutputBody(RootModel[str | list[FunctionCallOutputContentItem]]):
     root: str | list[FunctionCallOutputContentItem]
-
-
-class GetAccountRateLimitsResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    account_id: Annotated[
-        str | None,
-        Field(
-            alias="accountId",
-            description="Account associated with this usage snapshot, when supplied by the backend.",
-        ),
-    ] = None
-    ordinary_usage_allowed: Annotated[
-        bool | None,
-        Field(
-            alias="ordinaryUsageAllowed",
-            description="Backend permission for ordinary included usage, validated against the active account. Null means unavailable; clients must not infer recovery from percentages or reset times.",
-        ),
-    ] = None
-    rate_limit_reset_credits: Annotated[
-        RateLimitResetCreditsSummary | None, Field(alias="rateLimitResetCredits")
-    ] = None
-    rate_limit_upsell: Annotated[
-        Any | None,
-        Field(
-            alias="rateLimitUpsell",
-            description="Optional backend-owned banner from the same usage read. Its nested keys retain the backend's snake_case contract; an absent banner leaves the client's existing UI unchanged.",
-        ),
-    ] = None
-    rate_limits: Annotated[
-        RateLimitSnapshot,
-        Field(
-            alias="rateLimits",
-            description="Backward-compatible single-bucket view; mirrors the historical payload.",
-        ),
-    ]
-    rate_limits_by_limit_id: Annotated[
-        dict[str, Any] | None,
-        Field(
-            alias="rateLimitsByLimitId",
-            description="Multi-bucket view keyed by metered `limit_id` (for example, `codex`).",
-        ),
-    ] = None
 
 
 class GetAccountTokenUsageResponse(BaseModel):
@@ -12838,6 +13124,38 @@ class PluginSummary(BaseModel):
     ] = None
 
 
+class RateLimitSnapshot(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    credits: CreditsSnapshot | None = None
+    individual_limit: Annotated[
+        SpendControlLimitSnapshot | None, Field(alias="individualLimit")
+    ] = None
+    limit_id: Annotated[str | None, Field(alias="limitId")] = None
+    limit_name: Annotated[str | None, Field(alias="limitName")] = None
+    normal_model_slug: Annotated[
+        str | None,
+        Field(
+            alias="normalModelSlug",
+            description="Normal model whose display name and reasoning options describe this quota alias.",
+        ),
+    ] = None
+    plan_type: Annotated[PlanType | None, Field(alias="planType")] = None
+    primary: RateLimitWindow | None = None
+    rate_limit_reached_type: Annotated[
+        RateLimitReachedType | None, Field(alias="rateLimitReachedType")
+    ] = None
+    secondary: RateLimitWindow | None = None
+    spend_control_reached: Annotated[
+        bool | None,
+        Field(
+            alias="spendControlReached",
+            description="Backend-reported spend-control state. `None` is unavailable, not a sparse-update recovery.",
+        ),
+    ] = None
+
+
 class FunctionCallOutputResponseItem(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12961,23 +13279,6 @@ class ThreadGoalUpdatedServerNotification(BaseModel):
     params: ThreadGoalUpdatedNotification
 
 
-class ThreadWakeupUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/wakeup/updated"], Field(title="Thread/wakeup/updatedNotificationMethod")
-    ]
-    params: ThreadWakeupUpdatedNotification
-
-
 class ThreadSettingsUpdatedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13061,24 +13362,6 @@ class ItemFileChangePatchUpdatedServerNotification(BaseModel):
         Field(title="Item/fileChange/patchUpdatedNotificationMethod"),
     ]
     params: FileChangePatchUpdatedNotification
-
-
-class AccountRateLimitsUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["account/rateLimits/updated"],
-        Field(title="Account/rateLimits/updatedNotificationMethod"),
-    ]
-    params: AccountRateLimitsUpdatedNotification
 
 
 class AppListUpdatedServerNotification(BaseModel):
@@ -13272,7 +13555,6 @@ class ThreadItem(
         | SleepThreadItem
         | FileIdThreadItem
         | ResultThreadItem
-        | WorkflowThreadItem
         | EnteredReviewModeThreadItem
         | ExitedReviewModeThreadItem
         | ContextCompactionThreadItem
@@ -13296,7 +13578,6 @@ class ThreadItem(
         | SleepThreadItem
         | FileIdThreadItem
         | ResultThreadItem
-        | WorkflowThreadItem
         | EnteredReviewModeThreadItem
         | ExitedReviewModeThreadItem
         | ContextCompactionThreadItem,
@@ -13371,13 +13652,13 @@ class TurnCompletedThreadTimelineEntry(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    completed_at: Annotated[int | None, Field(alias="completedAt")] = None
-    duration_ms: Annotated[int | None, Field(alias="durationMs")] = None
+    completed_at: int | None = None
+    duration_ms: int | None = None
     error: TurnError | None = None
     position: Annotated[int, Field(ge=0)]
-    started_at: Annotated[int | None, Field(alias="startedAt")] = None
+    started_at: int | None = None
     status: TurnStatus
-    turn_id: Annotated[str, Field(alias="turnId")]
+    turn_id: str
     type: Annotated[Literal["turnCompleted"], Field(title="TurnCompletedThreadTimelineEntryType")]
 
 
@@ -13398,18 +13679,90 @@ class ThreadTimelineEntry(
     ]
 
 
-class ThreadWorkflowUpdatedNotification(BaseModel):
+class ThreadTurnsListTurn(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    run: Annotated[WorkflowRun, Field(description="The run without `agents`.")]
-    thread_id: Annotated[str, Field(alias="threadId")]
+    client_turn_id: Annotated[
+        str | None,
+        Field(
+            alias="clientTurnId",
+            description="Opaque identifier supplied by the caller when starting this turn, if any.",
+        ),
+    ] = None
+    completed_at: Annotated[
+        int | None,
+        Field(
+            alias="completedAt", description="Unix timestamp (in seconds) when the turn completed."
+        ),
+    ] = None
+    duration_ms: Annotated[
+        int | None,
+        Field(
+            alias="durationMs",
+            description="Duration between turn start and completion in milliseconds, if known.",
+        ),
+    ] = None
+    error: Annotated[
+        TurnError | None, Field(description="Error associated with a failed or interrupted turn.")
+    ] = None
+    id: Annotated[
+        str, Field(description="Identifier for this turn. Codex-generated turn IDs are UUIDv7.")
+    ]
+    items: Annotated[
+        list[ThreadItem], Field(description="Thread items currently included in this turn payload.")
+    ]
+    items_view: Annotated[
+        TurnItemsView | None,
+        Field(
+            alias="itemsView",
+            description="Describes how much of `items` has been loaded for this turn.",
+        ),
+    ] = "full"
+    root_turn_id: Annotated[
+        str | None,
+        Field(
+            alias="rootTurnId",
+            description="ID of the first turn in the chain of work that led to this turn. Pass this as `rootTurnId` when starting work on behalf of this turn. May be null in older history or a `review/start` response.",
+        ),
+    ] = None
+    started_at: Annotated[
+        int | None,
+        Field(alias="startedAt", description="Unix timestamp (in seconds) when the turn started."),
+    ] = None
+    status: TurnStatus
+
+
+class BrowserUseToolSurface(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    backend: str | None = None
+    browser_family: Annotated[str | None, Field(alias="browserFamily")] = None
+    browser_id: Annotated[str | None, Field(alias="browserId")] = None
+    extension_instance_id: Annotated[str | None, Field(alias="extensionInstanceId")] = None
+    history: BrowserHistory | None = None
+    kind: Literal["browserUse"]
+    open_tabs: Annotated[list[BrowserTab] | None, Field(alias="openTabs")] = None
+    session_ended: Annotated[bool | None, Field(alias="sessionEnded")] = None
+    web_mcp_calls: Annotated[list[WebMcpCall] | None, Field(alias="webMcpCalls")] = None
+
+
+class ToolSurface(RootModel[BrowserUseToolSurface | ComputerUseToolSurface]):
+    root: BrowserUseToolSurface | ComputerUseToolSurface
 
 
 class Turn(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    client_turn_id: Annotated[
+        str | None,
+        Field(
+            alias="clientTurnId",
+            description="Opaque identifier supplied by the caller when starting this turn, if any.",
+        ),
+    ] = None
     completed_at: Annotated[
         int | None,
         Field(
@@ -13498,6 +13851,13 @@ class TurnsPage(BaseModel):
     next_cursor: Annotated[str | None, Field(alias="nextCursor")] = None
 
 
+class AccountRateLimitsUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    rate_limits: Annotated[RateLimitSnapshot, Field(alias="rateLimits")]
+
+
 class AdditionalFileSystemPermissions(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13543,6 +13903,13 @@ class ConfigRequirements(BaseModel):
     allow_browser_and_computer_use: Annotated[
         bool | None, Field(alias="allowBrowserAndComputerUse")
     ] = None
+    allow_local: Annotated[
+        bool | None,
+        Field(
+            alias="allowLocal",
+            description="Whether managed requirements allow local Codex sessions. Defaults to true, including when an older server omits this field.",
+        ),
+    ] = True
     allow_login_shell: Annotated[bool | None, Field(alias="allowLoginShell")] = None
     allow_managed_hooks_only: Annotated[bool | None, Field(alias="allowManagedHooksOnly")] = None
     allow_remote_control: Annotated[bool | None, Field(alias="allowRemoteControl")] = None
@@ -13554,6 +13921,13 @@ class ConfigRequirements(BaseModel):
         Field(
             alias="allowedLoginMethods",
             description="Effective login methods after managed, forced-login, and workspace restrictions. An empty list permits no login method. Older servers may omit this field.",
+        ),
+    ] = None
+    allowed_model_providers: Annotated[
+        list[str] | None,
+        Field(
+            alias="allowedModelProviders",
+            description="Permitted inference provider IDs. An empty list permits no inference.",
         ),
     ] = None
     allowed_permission_profiles: Annotated[
@@ -13689,6 +14063,50 @@ class ExternalAgentConfigImportParams(BaseModel):
     source: Annotated[
         str | None,
         Field(description="Optional identifier for the product that initiated the import."),
+    ] = None
+
+
+class GetAccountRateLimitsResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    account_id: Annotated[
+        str | None,
+        Field(
+            alias="accountId",
+            description="Account associated with this usage snapshot, when supplied by the backend.",
+        ),
+    ] = None
+    ordinary_usage_allowed: Annotated[
+        bool | None,
+        Field(
+            alias="ordinaryUsageAllowed",
+            description="Backend permission for ordinary included usage, validated against the active account. Null means unavailable; clients must not infer recovery from percentages or reset times.",
+        ),
+    ] = None
+    rate_limit_reset_credits: Annotated[
+        RateLimitResetCreditsSummary | None, Field(alias="rateLimitResetCredits")
+    ] = None
+    rate_limit_upsell: Annotated[
+        Any | None,
+        Field(
+            alias="rateLimitUpsell",
+            description="Optional backend-owned banner from the same usage read. Its nested keys retain the backend's snake_case contract; an absent banner leaves the client's existing UI unchanged.",
+        ),
+    ] = None
+    rate_limits: Annotated[
+        RateLimitSnapshot,
+        Field(
+            alias="rateLimits",
+            description="Backward-compatible single-bucket view; mirrors the historical payload.",
+        ),
+    ]
+    rate_limits_by_limit_id: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="rateLimitsByLimitId",
+            description="Multi-bucket view keyed by metered `limit_id` (for example, `codex`).",
+        ),
     ] = None
 
 
@@ -13832,23 +14250,6 @@ class ReviewStartResponse(BaseModel):
     turn: Turn
 
 
-class ThreadWorkflowUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/workflow/updated"], Field(title="Thread/workflow/updatedNotificationMethod")
-    ]
-    params: ThreadWorkflowUpdatedNotification
-
-
 class TurnStartedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13907,6 +14308,24 @@ class ItemCompletedServerNotification(BaseModel):
     ] = None
     method: Annotated[Literal["item/completed"], Field(title="Item/completedNotificationMethod")]
     params: ItemCompletedNotification
+
+
+class AccountRateLimitsUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["account/rateLimits/updated"],
+        Field(title="Account/rateLimits/updatedNotificationMethod"),
+    ]
+    params: AccountRateLimitsUpdatedNotification
 
 
 class Thread(BaseModel):
@@ -14185,6 +14604,13 @@ class ThreadResumeResponse(BaseModel):
             description='Opaque cursor for hydrating paginated items backwards.\n\nPass this as `cursor` to `thread/items/list` with `sortDirection: "desc"`. The first page includes the item identified by the cursor.',
         ),
     ] = None
+    items_revision: Annotated[
+        str | None,
+        Field(
+            alias="itemsRevision",
+            description="Opaque revision of the thread's persisted items.\n\nSee `thread/turns/list` for when you can reuse item pages across resume.",
+        ),
+    ] = None
     model: str
     model_provider: Annotated[str, Field(alias="modelProvider")]
     reasoning_effort: Annotated[ReasoningEffort | None, Field(alias="reasoningEffort")] = None
@@ -14287,6 +14713,50 @@ class ThreadStartedNotification(BaseModel):
     thread: Thread
 
 
+class BrowserToolThreadTurnToolCard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    computer_use_chrome: Annotated[bool, Field(alias="computerUseChrome")]
+    page_url: Annotated[str | None, Field(alias="pageUrl")] = None
+    surface: Annotated[
+        ToolSurface | None,
+        Field(
+            description="Display fields from codex/toolSurface, with ordered WebMCP calls for this item."
+        ),
+    ] = None
+    title: str | None = None
+    type: Annotated[Literal["browserTool"], Field(title="BrowserToolThreadTurnToolCardType")]
+
+
+class ThreadTurnToolCard(
+    RootModel[
+        PageThreadTurnToolCard
+        | DriveThreadTurnToolCard
+        | SiteScheduleThreadTurnToolCard
+        | SiteThreadTurnToolCard
+        | BrowserToolThreadTurnToolCard
+        | EnvironmentReviewThreadTurnToolCard
+        | CreatedTaskThreadTurnToolCard
+        | AutomationViewThreadTurnToolCard
+        | AutomationDeleteThreadTurnToolCard
+        | EnvironmentSetupThreadTurnToolCard
+    ]
+):
+    root: (
+        PageThreadTurnToolCard
+        | DriveThreadTurnToolCard
+        | SiteScheduleThreadTurnToolCard
+        | SiteThreadTurnToolCard
+        | BrowserToolThreadTurnToolCard
+        | EnvironmentReviewThreadTurnToolCard
+        | CreatedTaskThreadTurnToolCard
+        | AutomationViewThreadTurnToolCard
+        | AutomationDeleteThreadTurnToolCard
+        | EnvironmentSetupThreadTurnToolCard
+    )
+
+
 class ThreadTurnsListResponse(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14298,7 +14768,14 @@ class ThreadTurnsListResponse(BaseModel):
             description="Opaque cursor to pass as `cursor` when reversing `sortDirection`. This is only populated when the page contains at least one turn. Use it with the opposite `sortDirection` to include the anchor turn again and catch updates to that turn.",
         ),
     ] = None
-    data: list[Turn]
+    data: list[ThreadTurnsListTurn]
+    items_revision: Annotated[
+        str | None,
+        Field(
+            alias="itemsRevision",
+            description='Opaque revision of the thread\'s persisted items. Only available with `itemsView: "notLoaded"`.\n\nTo reuse item pages across `thread/resume`, read this revision before fetching the items and again after both the item reads and resume finish. All three revisions, including the one returned by `thread/resume`, must be non-null and equal.\n\nAlways use fresh turn metadata. Only reuse items for the same range and output options.',
+        ),
+    ] = None
     next_cursor: Annotated[
         str | None,
         Field(
@@ -14856,6 +15333,88 @@ class ThreadSearchPartialNotification(BaseModel):
     request_id: Annotated[RequestId, Field(alias="requestId")]
 
 
+class ToolCardThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    card: ThreadTurnToolCard
+    type: Annotated[Literal["toolCard"], Field(title="ToolCardThreadTurnMetadataRecordType")]
+
+
+class McpToolCallThreadTurnMetadataRecord(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    app_context: Annotated[McpToolCallAppContext | None, Field(alias="appContext")] = None
+    card: ThreadTurnToolCard | None = None
+    has_explicit_resource_activities: Annotated[
+        bool,
+        Field(
+            alias="hasExplicitResourceActivities",
+            description="Use only declared resources when true, even if the declaration is empty.",
+        ),
+    ]
+    plugin_id: Annotated[str | None, Field(alias="pluginId")] = None
+    providers: Annotated[
+        list[ThreadTurnProviderCredit] | None,
+        Field(
+            description="Null uses the tool's default attribution. An empty list explicitly suppresses it."
+        ),
+    ] = None
+    requires_full_item: Annotated[
+        bool | None,
+        Field(
+            alias="requiresFullItem",
+            description="Widgets and errors need the original item for display. Sources remain available.",
+        ),
+    ] = None
+    resource_uri: Annotated[
+        str | None,
+        Field(alias="resourceUri", description="When absent, use the URI from appContext."),
+    ] = None
+    resources: Annotated[
+        list[ThreadTurnMetadataExternalResource],
+        Field(
+            description="Occurrences in source order, including repeated references to the same resource."
+        ),
+    ]
+    server: str
+    tool: str
+    type: Annotated[Literal["mcpToolCall"], Field(title="McpToolCallThreadTurnMetadataRecordType")]
+
+
+class ThreadTurnMetadataRecord(
+    RootModel[
+        FileEditsThreadTurnMetadataRecord
+        | ToolCardThreadTurnMetadataRecord
+        | McpToolCallThreadTurnMetadataRecord
+        | AgentThreadTurnMetadataRecord
+        | CommandThreadTurnMetadataRecord
+        | ReasoningThreadTurnMetadataRecord
+        | CommentaryThreadTurnMetadataRecord
+        | SteerThreadTurnMetadataRecord
+        | SteerInlineImageThreadTurnMetadataRecord
+        | AttachmentThreadTurnMetadataRecord
+        | GeneratedImageThreadTurnMetadataRecord
+        | WebSearchThreadTurnMetadataRecord
+    ]
+):
+    root: (
+        FileEditsThreadTurnMetadataRecord
+        | ToolCardThreadTurnMetadataRecord
+        | McpToolCallThreadTurnMetadataRecord
+        | AgentThreadTurnMetadataRecord
+        | CommandThreadTurnMetadataRecord
+        | ReasoningThreadTurnMetadataRecord
+        | CommentaryThreadTurnMetadataRecord
+        | SteerThreadTurnMetadataRecord
+        | SteerInlineImageThreadTurnMetadataRecord
+        | AttachmentThreadTurnMetadataRecord
+        | GeneratedImageThreadTurnMetadataRecord
+        | WebSearchThreadTurnMetadataRecord
+    )
+
+
 class ThreadSearchPartialServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14892,14 +15451,13 @@ class ServerNotification(
         | ThreadPredictionUpdatedServerNotification
         | ThreadGoalClearedServerNotification
         | ThreadQueueChangedServerNotification
-        | ThreadWorkflowUpdatedServerNotification
-        | ThreadWakeupUpdatedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
         | ThreadEnvironmentConnectedServerNotification
         | ThreadEnvironmentDisconnectedServerNotification
         | ThreadSettingsUpdatedServerNotification
         | ThreadTokenUsageUpdatedServerNotification
+        | ThreadSampleTextDeltaServerNotification
         | TurnStartedServerNotification
         | HookStartedServerNotification
         | TurnCompletedServerNotification
@@ -14984,14 +15542,13 @@ class ServerNotification(
         | ThreadPredictionUpdatedServerNotification
         | ThreadGoalClearedServerNotification
         | ThreadQueueChangedServerNotification
-        | ThreadWorkflowUpdatedServerNotification
-        | ThreadWakeupUpdatedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
         | ThreadEnvironmentConnectedServerNotification
         | ThreadEnvironmentDisconnectedServerNotification
         | ThreadSettingsUpdatedServerNotification
         | ThreadTokenUsageUpdatedServerNotification
+        | ThreadSampleTextDeltaServerNotification
         | TurnStartedServerNotification
         | HookStartedServerNotification
         | TurnCompletedServerNotification
@@ -15061,3 +15618,39 @@ class ServerNotification(
             title="ServerNotification",
         ),
     ]
+
+
+class ThreadMetadataEntry(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    first_seen_ordinal: Annotated[
+        int,
+        Field(
+            alias="firstSeenOrdinal",
+            description="Rollout ordinal of the originating item or completion event.",
+        ),
+    ]
+    record: ThreadTurnMetadataRecord
+    source_item_id: Annotated[
+        str | None,
+        Field(
+            alias="sourceItemId",
+            description="Original history item for disclosure. Null for facts captured at turn completion.",
+        ),
+    ] = None
+    turn_id: Annotated[str, Field(alias="turnId")]
+
+
+class ThreadTurnMetadataPage(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    data: list[ThreadMetadataEntry]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            alias="nextCursor",
+            description="Continue with `thread/metadata/list` in the same scope. Null marks the end.",
+        ),
+    ] = None

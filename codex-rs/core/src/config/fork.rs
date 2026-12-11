@@ -13,7 +13,8 @@
 use codex_config::config_toml::ConfigToml;
 use codex_config::config_toml::OutputTruncationToml;
 use codex_features::AgentIsolation;
-// `config_tests.rs` names these two through `use super::*`.
+// The config test modules (`agent_config_tests.rs`, `fork_tests.rs`) name these two through
+// `use super::*`.
 pub(super) use codex_features::AgentWorktreeBase;
 use codex_features::AgentWorktreeIsolationConfigToml;
 use codex_features::Feature;

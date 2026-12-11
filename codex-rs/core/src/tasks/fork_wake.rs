@@ -1,13 +1,13 @@
 //! Fork (H5 in `docs/fork/01-multi-agent-runtime.md`, review 2026-10-27 P2-2): a wake starts
 //! its task only in the turn reservation it checked.
 //!
-//! `maybe_start_turn_for_pending_work_with_sub_id` checks that its reservation still holds and
-//! calls `start_task`, which awaits plugins, token usage, the thread queue and the
-//! `BeforeTaskRegistration` hooks before it registers the task. An interrupt in that window
-//! takes the reservation; upstream `start_task` then creates a new active turn, so the wake
-//! still runs and calls the model after the interrupt, and the mail it took stays in the
-//! reservation's orphaned turn state. Here `start_task` registers a wake only in its own
-//! reservation; otherwise the wake's input goes back to the thread queues.
+//! `maybe_start_turn_for_pending_work_with_sub_id` calls `register_task` with its reservation,
+//! which awaits plugins, token usage, the thread queue and the `BeforeTaskRegistration` hooks
+//! before it registers the task. An interrupt in that window takes the reservation; upstream
+//! (#67139) then refuses the start as superseded, but the input left in the reservation's
+//! orphaned turn state is lost. Here a wake that loses its reservation puts that input back in
+//! the thread queues, closes the turn start it announced, and starts its V1 follow-up watcher
+//! only with the registered task (H3).
 
 use std::sync::Arc;
 use std::sync::PoisonError;

@@ -12,6 +12,7 @@ use crate::safety_buffering::treatment_from_headers;
 use crate::telemetry::SseTelemetry;
 use codex_client::ByteStream;
 use codex_client::StreamResponse;
+use codex_http_client::CodexHeaderMap;
 use codex_protocol::ResponseUsageMetadata;
 use codex_protocol::error::ResponseIncompleteError;
 use codex_protocol::models::ResponseItem;
@@ -35,7 +36,6 @@ use tracing::trace;
 const X_REASONING_INCLUDED_HEADER: &str = "x-reasoning-included";
 const X_CODEX_TURN_STATE_HEADER: &str = "x-codex-turn-state";
 const OPENAI_MODEL_HEADER: &str = "openai-model";
-const REQUEST_ID_HEADER: &str = "x-request-id";
 const TRUSTED_ACCESS_FOR_CYBER_VERIFICATION: &str = "trusted_access_for_cyber";
 
 pub fn spawn_response_stream(
@@ -59,10 +59,8 @@ pub fn spawn_response_stream(
         .headers
         .get(X_REASONING_INCLUDED_HEADER)
         .is_some();
-    let upstream_request_id = stream_response
-        .headers
-        .get(REQUEST_ID_HEADER)
-        .and_then(|value| value.to_str().ok())
+    let upstream_request_id = CodexHeaderMap::from_http(&stream_response.headers)
+        .preferred_request_id()
         .map(str::to_string);
     let safety_buffering_treatment =
         treatment_from_headers(&stream_response.headers).unwrap_or_default();
@@ -166,6 +164,7 @@ pub struct ResponsesStreamEvent {
     pub(crate) kind: String,
     pub(crate) headers: Option<Value>,
     metadata: Option<Value>,
+    timing_metrics: Option<Value>,
     response: Option<Value>,
     response_id: Option<Value>,
     error: Option<Value>,
@@ -250,6 +249,13 @@ impl ResponsesStreamEvent {
         .collect()
     }
 
+    pub(crate) fn engine_timing(&self) -> Option<crate::ResponseEngineTiming> {
+        if self.kind() != "responsesapi.websocket_timing" {
+            return None;
+        }
+        crate::engine_timing::parse(self.timing_metrics.as_ref()?)
+    }
+
     pub(crate) fn model_verifications(&self) -> Option<Vec<ModelVerification>> {
         if self.kind() != "response.metadata" {
             return None;
@@ -277,17 +283,25 @@ impl ResponsesStreamEvent {
         &self,
         treatment: &SafetyBufferingTreatment,
     ) -> Option<SafetyBuffering> {
-        let value = self.safety_buffering.as_ref().or_else(|| {
-            if self.kind() != "response.metadata" {
-                return None;
-            }
-
+        let value = if let Some(value) = &self.safety_buffering {
+            value
+        } else if self.kind() == "response.metadata" {
             let metadata = self.metadata.as_ref()?;
-            if metadata.get("type").and_then(Value::as_str) != Some("safety_buffering") {
-                return None;
+            match metadata.get("type")?.as_str()? {
+                "safety_buffering" => metadata,
+                "safety_buffering_released" => {
+                    return Some(SafetyBuffering {
+                        use_cases: Vec::new(),
+                        reasons: Vec::new(),
+                        show_buffering_ui: false,
+                        faster_model: None,
+                    });
+                }
+                _ => return None,
             }
-            Some(metadata)
-        })?;
+        } else {
+            return None;
+        };
         let retry_model_present = value.as_object()?.contains_key("retry_model");
         let mut buffering: SafetyBuffering = serde_json::from_value(value.clone()).ok()?;
         buffering.show_buffering_ui = true;
@@ -525,6 +539,7 @@ pub fn process_responses_event(
                         }
                         return Ok(Some(ResponseEvent::Completed {
                             response_id: resp.id,
+                            engine_timing: None,
                             // Fork: partial usage keeps its counters (responses_fork.rs).
                             token_usage: resp.usage.as_ref().and_then(fork::token_usage),
                             usage_metadata: resp.usage_metadata,
@@ -894,12 +909,14 @@ mod tests {
         match &events[2] {
             Ok(ResponseEvent::Completed {
                 response_id,
+                engine_timing,
                 token_usage,
                 usage_metadata,
                 reasoning_removals: _,
                 end_turn,
             }) => {
                 assert_eq!(response_id, "resp1");
+                assert!(engine_timing.is_none());
                 assert!(token_usage.is_none());
                 assert!(usage_metadata.is_none());
                 assert!(end_turn.is_none());
@@ -1093,12 +1110,14 @@ mod tests {
         match &events[0] {
             Ok(ResponseEvent::Completed {
                 response_id,
+                engine_timing,
                 token_usage,
                 usage_metadata,
                 reasoning_removals: _,
                 end_turn,
             }) => {
                 assert_eq!(response_id, "resp1");
+                assert!(engine_timing.is_none());
                 assert!(token_usage.is_none());
                 assert!(usage_metadata.is_none());
                 assert!(end_turn.is_none());
@@ -1648,7 +1667,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_response_stream_emits_header_events() {
         let mut headers = HeaderMap::new();
-        headers.insert(REQUEST_ID_HEADER, HeaderValue::from_static("req-1"));
+        headers.insert("x-request-id", HeaderValue::from_static("req-1"));
         headers.insert(
             OPENAI_MODEL_HEADER,
             HeaderValue::from_static(CYBER_RESTRICTED_MODEL_FOR_TESTS),
@@ -1744,6 +1763,7 @@ mod tests {
             &events[1],
             ResponseEvent::Completed {
                 response_id,
+                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1786,6 +1806,7 @@ mod tests {
             &events[2],
             ResponseEvent::Completed {
                 response_id,
+                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1823,6 +1844,7 @@ mod tests {
             &events[1],
             ResponseEvent::Completed {
                 response_id,
+                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1860,6 +1882,7 @@ mod tests {
             &events[1],
             ResponseEvent::Completed {
                 response_id,
+                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,

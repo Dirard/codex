@@ -4,15 +4,25 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 /// R3: the stub of a direct-only tool does not take the Code Mode name of a nested tool, so a
-/// dynamic `request-user-input` stays callable as `tools.request_user_input`.
+/// dynamic `new-context` stays callable as `tools.new_context` beside the direct-only
+/// `new_context` of the token budget.
 #[tokio::test]
 async fn direct_only_stub_does_not_shadow_a_nested_tool() {
     let plan = probe_with(
-        |turn| set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]),
+        |turn| {
+            set_features(
+                turn,
+                &[
+                    Feature::CodeMode,
+                    Feature::CodeModeOnly,
+                    Feature::TokenBudget,
+                ],
+            )
+        },
         ToolPlanInputs {
             dynamic_tools: vec![dynamic_tool(
                 /*namespace*/ None,
-                "request-user-input",
+                "new-context",
                 /*defer_loading*/ false,
             )],
             ..ToolPlanInputs::default()
@@ -20,29 +30,27 @@ async fn direct_only_stub_does_not_shadow_a_nested_tool() {
     )
     .await;
 
+    assert_eq!(plan.exposure("new_context"), ToolExposure::DirectModelOnly);
     assert_eq!(
-        plan.exposure("request_user_input"),
-        ToolExposure::DirectModelOnly
-    );
-    assert_eq!(
-        plan.code_mode_tool_names.get("request_user_input"),
-        Some(&ToolName::plain("request-user-input"))
+        plan.code_mode_tool_names.get("new_context"),
+        Some(&ToolName::plain("new-context"))
     );
     // The direct tool stays visible to the model; `exec` declares the dynamic tool.
-    plan.assert_visible_contains(&["request_user_input"]);
+    plan.assert_visible_contains(&["new_context"]);
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(exec.description.contains(
-        "### `request_user_input` (`request-user-input`)\nrequest-user-input dynamic tool"
-    ));
-    assert!(exec.description.contains("request_user_input(args:"));
+    assert!(
+        exec.description
+            .contains("### `new_context` (`new-context`)\nnew-context dynamic tool")
+    );
+    assert!(exec.description.contains("new_context(args:"));
 }
 
 /// Explorer-and-questions R2.9: the `multi_env_copy_file` extension tool, stubbed for the plan.
 struct CopyFileStub;
 
-impl<'call> ToolExecutor<ExtensionToolCall<'call>> for CopyFileStub {
+impl ToolExecutor for CopyFileStub {
     fn tool_name(&self) -> ToolName {
         ToolName::plain("multi_env_copy_file")
     }
@@ -58,10 +66,7 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for CopyFileStub {
         })
     }
 
-    fn handle<'a>(&'a self, _call: ExtensionToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, _call: ExtensionToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async { panic!("spec planning should not execute extension tools") })
     }
 }
@@ -151,7 +156,7 @@ async fn explorer_plan_with(
         model_info,
         &mut registry,
         runtimes,
-        vec![Arc::new(CopyFileStub) as Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>],
+        vec![Arc::new(CopyFileStub) as Arc<dyn ToolExecutor>],
         &[dynamic_tool(
             /*namespace*/ None,
             "client_echo",

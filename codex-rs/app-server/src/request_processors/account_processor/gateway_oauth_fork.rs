@@ -28,12 +28,15 @@ impl AccountRequestProcessor {
             return Ok(None);
         };
         let params = params.clone().unwrap_or_default();
-        if session
-            .opted_out_notification_methods()
-            .contains("account/gatewayOAuth/changed")
-        {
+        if session.opts_out("account/gatewayOAuth/changed") {
             return Err(invalid_request(
                 "Gateway login requires account/gatewayOAuth/changed notifications",
+            ));
+        }
+        // Upstream (#62859) rejects explicit targets before it takes the login slot.
+        if params.target.is_some() {
+            return Err(invalid_request(
+                "Explicit gateway OAuth targets are available only during startup",
             ));
         }
         let admission = self.admit_gateway_oauth_login(connection_id, &session.rpc_gate)?;

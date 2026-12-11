@@ -19,6 +19,7 @@ pub(crate) struct PrefixCompactionInstallation<'a> {
     pub(crate) prefix: CompactionPrefix,
     pub(crate) prefix_context: Vec<ResponseItem>,
     pub(crate) initial_context: Vec<ResponseItemEnvelope>,
+    pub(crate) window_prefix_ids: Vec<&'static str>,
     pub(crate) reset_world_state_sections: Vec<&'static str>,
     pub(crate) model_info: &'a ModelInfo,
     pub(crate) compaction_response_id: String,
@@ -55,13 +56,20 @@ impl<'a> PrefixCompactionInstallation<'a> {
             return None;
         }
         let current = state.history.annotated_items();
-        let (replaced, suffix) = current.split_at(self.prefix.len);
-        let mut initial_context = self.initial_context;
-        initial_context.extend(
-            state
-                .additional_context
-                .restore_compacted_items(replaced, &mut items),
-        );
+        let suffix = &current[self.prefix.len..];
+        let initial_context = self.initial_context;
+        // The unchanged suffix already contains updates through this baseline.
+        let previous = state.history.world_state_baseline();
+        // A retained suffix may use short paths assigned by the old prefix. If the
+        // rebuilt prefix changed their meaning we cannot safely splice the two.
+        if self.window_prefix_ids.iter().any(|id| {
+            world_state_baseline.section(id) != previous.and_then(|baseline| baseline.section(id))
+        }) {
+            return None;
+        }
+        if let Some(previous) = previous {
+            world_state_baseline = previous.clone();
+        }
         if suffix.iter().any(|envelope| {
             crate::compact_retained_tool_outputs::is_retained_tool_output(envelope)
                 || compact::is_real_user_or_agent_message(&envelope.item)
@@ -81,7 +89,7 @@ impl<'a> PrefixCompactionInstallation<'a> {
         );
         items.extend_from_slice(suffix);
         // Fork: validate the complete prepared replacement, including the live suffix and the
-        // restored additional context, before advancing the compaction window or mutating
+        // retained active input context, before advancing the compaction window or mutating
         // history (docs/fork/02-compaction-context.md F3).
         if super::fork_compaction::prepared_candidate_overflows(
             &items,
@@ -91,10 +99,6 @@ impl<'a> PrefixCompactionInstallation<'a> {
             self.turn_context,
         ) {
             return None;
-        }
-        // The unchanged suffix already contains updates through this baseline.
-        if let Some(checkpoint) = state.history.world_state_checkpoint() {
-            world_state_baseline = WorldStateSnapshot::from(&checkpoint.state);
         }
         // Volatile sections must refresh in the new window even if their
         // previous messages and comparison state survived in the suffix.
@@ -122,26 +126,8 @@ impl<'a> PrefixCompactionInstallation<'a> {
 }
 
 impl Session {
-    /// Fork: the complete replacement as `replace_compacted_history` installs it, with the
-    /// active additional context it restores (#61390), so the headroom loop (F1) estimates the
-    /// installed history rather than the candidate alone. The installer restores the context
-    /// again under its own lock; context recorded in between is the accepted residual.
-    pub(crate) async fn fork_complete_replacement_preview(
-        &self,
-        mut items: Vec<ResponseItemEnvelope>,
-    ) -> Vec<ResponseItemEnvelope> {
-        let state = self.state.lock().await;
-        let context = state
-            .additional_context
-            .restore_compacted_items(state.history.annotated_items(), &mut items);
-        if context.is_empty() {
-            items
-        } else {
-            compact::insert_initial_context_before_last_real_user_or_summary(items, context)
-        }
-    }
-
-    /// Fork test helper: activates client additional context as a submitted turn does and
+    /// Fork test helper: activates client additional context in the world-state baseline as a
+    /// delivered submission does (`record_delivered_additional_context`, as messages) and
     /// returns its history items for the caller to record.
     #[cfg(test)]
     pub(crate) async fn fork_merge_additional_context_for_test(
@@ -152,11 +138,22 @@ impl Session {
             codex_protocol::protocol::AdditionalContextEntry,
         >,
     ) -> Vec<ResponseItemEnvelope> {
-        self.state.lock().await.additional_context.merge(
-            values,
-            crate::state::AdditionalContextFormat::Messages,
+        let section = crate::context::world_state::AdditionalContextState::new(
+            &values,
+            /*tool_outputs*/ false,
             &turn_context.session_telemetry,
             &self.context_ids,
-        )
+        );
+        let (snapshot, updates, patch) = self
+            .state
+            .lock()
+            .await
+            .history
+            .render_input_world_state(section);
+        self.commit_world_state(snapshot, patch).await;
+        crate::context_manager::updates::merge_world_state_updates(updates)
+            .into_iter()
+            .map(ResponseItemEnvelope::new)
+            .collect()
     }
 }

@@ -217,9 +217,10 @@ async fn build_and_install_compaction(
                 match fallback_result {
                     Ok(attempt) => (attempt, fallback_turn_context),
                     Err(fallback_error)
-                        if crate::responses_retry::is_terminal_sampling_outcome(
-                            &fallback_error,
-                        ) =>
+                        if crate::tasks::ends_turn_as_interrupted(&fallback_error)
+                            || crate::responses_retry::is_terminal_sampling_outcome(
+                                &fallback_error,
+                            ) =>
                     {
                         return Err(fallback_error);
                     }
@@ -251,11 +252,18 @@ async fn build_and_install_compaction(
         RetainedImageBudget::Disabled
     };
     let audio_durations = crate::session::file_audio::snapshot(sess).await;
+    // Fork: the headroom loop (docs/fork/02 F1) rebuilds the candidate with the same active
+    // input context (#65128), so the live history it borrows outlives the loop.
+    let live_history = sess.clone_history().await;
+    let active_context = ActiveInputContext::from_history(&live_history);
+    let quote_guardian_replies = sess.services.model_client.quotes_guardian_replies();
     let mut retained_message_token_budget = RETAINED_MESSAGE_TOKEN_BUDGET;
     let (mut compacted_history, mut retained_images) = build_v2_compacted_history(
+        &active_context,
         &prompt_input,
         &prompt_input_metadata,
         compaction_output.clone(),
+        quote_guardian_replies,
         sess.features().get(),
         retained_message_token_budget,
         retained_image_budget,
@@ -282,13 +290,10 @@ async fn build_and_install_compaction(
                 window_prefix.clone(),
                 context.clone(),
             );
-            // The installer also restores active additional context the candidate does not
-            // retain (#61390); count the history as it installs.
-            let installed_history = sess
-                .fork_complete_replacement_preview(new_history.clone())
-                .await;
+            // The candidate keeps the active input context itself (#65128), so it is the
+            // history the installer installs.
             let candidate_tokens = estimate_candidate_request_tokens(
-                &installed_history,
+                &new_history,
                 &base_instructions,
                 replacement_model_info.as_ref(),
                 tool_tokens,
@@ -332,9 +337,12 @@ async fn build_and_install_compaction(
             attempts += 1;
             // Shrink from what was actually retained; a larger budget rebuilds the same
             // candidate. Pending mail can follow the summary, so the summary is skipped by value.
+            // Active input context is retained whatever the budget, so it is not counted.
             let retained_tokens = compacted_history
                 .iter()
-                .filter(|envelope| envelope.item != compaction_output)
+                .filter(|envelope| {
+                    envelope.item != compaction_output && !active_context.contains(envelope)
+                })
                 .map(|envelope| {
                     estimate_item_token_count_with_audio(&envelope.item, audio_durations.as_ref())
                 })
@@ -347,9 +355,11 @@ async fn build_and_install_compaction(
                     .saturating_sub(usize::try_from(overflow).unwrap_or(usize::MAX))
             };
             (compacted_history, retained_images) = build_v2_compacted_history(
+                &active_context,
                 &prompt_input,
                 &prompt_input_metadata,
                 compaction_output.clone(),
+                quote_guardian_replies,
                 sess.features().get(),
                 retained_message_token_budget,
                 retained_image_budget,
@@ -379,6 +389,10 @@ async fn build_and_install_compaction(
                 prefix,
                 prefix_context,
                 initial_context,
+                window_prefix_ids: cutoff_world_state
+                    .window_prefix_ids()
+                    .chain(world_state.window_prefix_ids())
+                    .collect(),
                 reset_world_state_sections: world_state
                     .full_context_excluded_section_ids()
                     .chain(cutoff_world_state.full_context_excluded_section_ids())

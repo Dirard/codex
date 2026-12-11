@@ -32,12 +32,12 @@ impl LocalAgentControl {
         // Publish only at the handover: a published result stays an unconfirmed write until
         // it is recorded, and a dropped delivery never releases it.
         let publish = || {
-            MessageDelivery::publish(
-                context.sender_thread_id,
-                context.source_tool_call_id.clone(),
+            Some(MessageDelivery::publish(
+                &context,
                 state.extensions.message_lifecycle_contributors(),
-                terminal_result.then_some(&self.runtime.unconfirmed_results),
-            )
+                (terminal_result || context.kind == AgentCommunicationKind::ParentMessage)
+                    .then_some(&self.runtime.unconfirmed_results),
+            ))
         };
         let log_content = crate::agent_communication::send_log_content(&communication);
         // A second attempt observes the registry after an eviction that raced the pin.

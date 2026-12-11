@@ -602,3 +602,230 @@ async fn upstream_unit_test_config_keeps_fork_features_off() -> anyhow::Result<(
     assert_eq!(config.exec_exit_notifications.exec_wait_timeout_ms, 1);
     Ok(())
 }
+
+// The fork's tests below lived in `config_tests.rs` until upstream split it into focused modules
+// (#65511, #65514).
+
+/// Loads `config.toml` with `text` from a fresh home without managed configuration, the way the
+/// former `config_tests.rs` built configs.
+async fn load_without_managed_config(text: &str) -> std::io::Result<Config> {
+    let codex_home = tempfile::TempDir::new()?;
+    std::fs::write(codex_home.path().join(codex_config::CONFIG_TOML_FILE), text)?;
+    crate::config::ConfigBuilder::without_managed_config_for_tests()
+        .codex_home(codex_home.path().to_path_buf())
+        .fallback_cwd(Some(codex_home.path().to_path_buf()))
+        .build()
+        .await
+}
+
+/// UC4, R4.2 of specs/fork-completion-2026-10-26.md: the cumulative spawn budget is gone, but a
+/// config.toml that still sets `agents.max_spawned_threads_per_turn` loads. The key is ignored
+/// with a startup warning, and the upstream agent limits still apply.
+#[tokio::test]
+async fn removed_max_spawned_threads_per_turn_loads_with_a_warning() -> std::io::Result<()> {
+    let config = load_without_managed_config(
+        r#"[agents]
+max_spawned_threads_per_turn = 200
+max_threads = 3
+max_depth = 2
+
+[agents.researcher]
+description = "Research role."
+"#,
+    )
+    .await?;
+
+    assert_eq!(
+        (config.agent_max_threads, config.agent_max_depth),
+        (Some(3), 2)
+    );
+    assert_eq!(
+        config
+            .agent_roles
+            .get("researcher")
+            .and_then(|role| role.description.as_deref()),
+        Some("Research role.")
+    );
+    assert_eq!(
+        config
+            .startup_warnings
+            .iter()
+            .filter(|warning| warning.contains("`agents.max_spawned_threads_per_turn`"))
+            .collect::<Vec<_>>(),
+        vec![
+            "`agents.max_spawned_threads_per_turn` is deprecated and ignored. Codex no longer limits the total number of agents spawned for one input; remove this setting from config.toml or profile configuration files."
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_without_max_spawned_threads_per_turn_has_no_removal_warning() -> std::io::Result<()>
+{
+    let config = load_without_managed_config("[agents]\nmax_threads = 3\n").await?;
+
+    assert!(
+        !config
+            .startup_warnings
+            .iter()
+            .any(|warning| warning.contains("max_spawned_threads_per_turn")),
+        "{:?}",
+        config.startup_warnings
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn multi_agent_v2_plaintext_message_delivery_requires_custom_namespace() -> std::io::Result<()>
+{
+    let err = load_without_managed_config(
+        r#"[features.multi_agent_v2]
+enabled = true
+message_delivery = "plaintext"
+"#,
+    )
+    .await
+    .expect_err("plaintext delivery with the reserved default namespace should fail");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        err.to_string(),
+        "features.multi_agent_v2.message_delivery = \"plaintext\" requires features.multi_agent_v2.tool_namespace to be set to a non-reserved namespace"
+    );
+
+    Ok(())
+}
+
+/// The backend rejects `spawn_agent` with an `isolation` parameter in the reserved default
+/// namespace (R1.5). With worktree isolation enabled, an unset namespace becomes `agents` for
+/// every MultiAgentV2 tool; an explicit reserved namespace turns isolation off for the session
+/// with a startup warning instead of failing the load. Plaintext delivery keeps its own check on
+/// the resulting namespace.
+#[tokio::test]
+async fn agent_worktree_isolation_uses_agents_unless_the_reserved_namespace_is_set()
+-> std::io::Result<()> {
+    let isolation_warnings = |config: &Config| {
+        config
+            .startup_warnings
+            .iter()
+            .filter(|warning| warning.contains("agent_worktree_isolation"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    // An unset namespace: the table form, the boolean form `/experimental` and
+    // `codex features enable` write, and without `features.multi_agent_v2`, because the model
+    // catalog selects MultiAgentV2 for most models without it.
+    for unset in [
+        "[features.multi_agent_v2]\nenabled = true\n\n[features.agent_worktree_isolation]\nenabled = true\nbase = \"head\"\n",
+        "[features]\nmulti_agent_v2 = true\nagent_worktree_isolation = true\n",
+        "[features.agent_worktree_isolation]\nenabled = true\n",
+    ] {
+        let config = load_without_managed_config(unset).await?;
+        assert!(
+            config.features.enabled(Feature::AgentWorktreeIsolation),
+            "{unset}"
+        );
+        assert_eq!(
+            config.multi_agent_v2.tool_namespace.as_deref(),
+            Some("agents"),
+            "{unset}"
+        );
+        assert_eq!(isolation_warnings(&config), Vec::<String>::new(), "{unset}");
+    }
+    let table = load_without_managed_config(
+        "[features.multi_agent_v2]\nenabled = true\n\n[features.agent_worktree_isolation]\nenabled = true\nbase = \"head\"\n",
+    )
+    .await?;
+    assert_eq!(table.agent_worktree_isolation.base, AgentWorktreeBase::Head);
+
+    // The reserved namespace set explicitly: the session loads without isolation and warns.
+    let reserved = load_without_managed_config(
+        "[features.multi_agent_v2]\nenabled = true\ntool_namespace = \"collaboration\"\n\n[features.agent_worktree_isolation]\nenabled = true\n",
+    )
+    .await?;
+    assert!(!reserved.features.enabled(Feature::AgentWorktreeIsolation));
+    assert_eq!(
+        reserved.multi_agent_v2.tool_namespace.as_deref(),
+        Some("collaboration")
+    );
+    assert_eq!(
+        isolation_warnings(&reserved),
+        vec![AGENT_WORKTREE_ISOLATION_RESERVED_NAMESPACE_WARNING.to_string()]
+    );
+
+    // A custom namespace stays, and without isolation the default stays.
+    let custom = load_without_managed_config(
+        "[features.multi_agent_v2]\nenabled = true\ntool_namespace = \"delegation\"\n\n[features.agent_worktree_isolation]\nenabled = true\n",
+    )
+    .await?;
+    assert!(custom.features.enabled(Feature::AgentWorktreeIsolation));
+    assert_eq!(
+        custom.multi_agent_v2.tool_namespace.as_deref(),
+        Some("delegation")
+    );
+    let without_isolation =
+        load_without_managed_config("[features.multi_agent_v2]\nenabled = true\n").await?;
+    assert_eq!(
+        without_isolation.multi_agent_v2.tool_namespace.as_deref(),
+        Some("collaboration")
+    );
+
+    // Plaintext delivery passes with the namespace isolation chose and still fails with the
+    // reserved one, isolation or not.
+    let plaintext = load_without_managed_config(
+        "[features.multi_agent_v2]\nenabled = true\nmessage_delivery = \"plaintext\"\n\n[features.agent_worktree_isolation]\nenabled = true\n",
+    )
+    .await?;
+    assert_eq!(
+        plaintext.multi_agent_v2.tool_namespace.as_deref(),
+        Some("agents")
+    );
+    let err = load_without_managed_config(
+        "[features.multi_agent_v2]\nenabled = true\nmessage_delivery = \"plaintext\"\ntool_namespace = \"collaboration\"\n\n[features.agent_worktree_isolation]\nenabled = true\n",
+    )
+    .await
+    .expect_err("plaintext delivery with the reserved namespace should fail");
+    assert_eq!(
+        err.to_string(),
+        "features.multi_agent_v2.message_delivery = \"plaintext\" requires features.multi_agent_v2.tool_namespace to be set to a non-reserved namespace"
+    );
+    Ok(())
+}
+
+/// `agents.enabled = false` wins over `features.multi_agent_v2`, also over the V3 selection
+/// upstream honors on the V2 runtime (#64735); with agents enabled, the upstream selection holds
+/// (docs/fork/01-multi-agent-runtime.md).
+#[tokio::test]
+async fn disabled_agents_win_over_multi_agent_v2_and_the_model_selection() -> std::io::Result<()> {
+    use codex_protocol::protocol::MultiAgentVersion;
+
+    let disabled = load_without_managed_config(
+        "[agents]\nenabled = false\n\n[features.multi_agent_v2]\nenabled = true\n",
+    )
+    .await?;
+    assert!(disabled.features.enabled(Feature::MultiAgentV2));
+    assert_eq!(
+        (
+            disabled.multi_agent_version_override(Some(MultiAgentVersion::V3)),
+            disabled.multi_agent_version_for_model(Some(MultiAgentVersion::V3)),
+            disabled.multi_agent_version_from_features(),
+        ),
+        (
+            Some(MultiAgentVersion::Disabled),
+            MultiAgentVersion::Disabled,
+            MultiAgentVersion::Disabled,
+        )
+    );
+
+    let enabled =
+        load_without_managed_config("[features.multi_agent_v2]\nenabled = true\n").await?;
+    assert_eq!(
+        (
+            enabled.multi_agent_version_for_model(Some(MultiAgentVersion::V3)),
+            enabled.multi_agent_version_for_model(Some(MultiAgentVersion::V1)),
+        ),
+        (MultiAgentVersion::V3, MultiAgentVersion::V2)
+    );
+    Ok(())
+}

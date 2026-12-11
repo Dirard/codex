@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use codex_history::RolloutEventMetadata;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
@@ -47,13 +48,21 @@ impl Session {
     ///
     /// Not an `async fn`: it returns the body's future, so every event pays no extra future
     /// layer (stack depth matters, see `guardian_ephemeral_retry_preserves_parallel_trunk_and_fork_history`).
-    pub(super) fn send_event_raw_with_persistence(
+    pub(super) fn send_event_raw_with_persistence<T: Send>(
         &self,
         event: Event,
         persist: bool,
-    ) -> impl Future<Output = ()> + Send + '_ {
+        metadata: Option<RolloutEventMetadata>,
+        at_publication: impl FnOnce() -> T + Send,
+    ) -> impl Future<Output = T> + Send {
         let status = agent_status_from_event(&event.msg);
-        self.send_event_raw_with_persistence_and_status(event, persist, status)
+        self.send_event_raw_with_persistence_and_status(
+            event,
+            persist,
+            metadata,
+            at_publication,
+            status,
+        )
     }
 
     /// Fork: upstream's `deliver_event_raw`, publishing the status of the event itself; the
