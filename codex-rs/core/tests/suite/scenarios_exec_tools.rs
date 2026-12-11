@@ -390,11 +390,12 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
     assert!(refreshed.starts_with("Run JavaScript. Await every tool call before returning."));
     assert!(refreshed.contains("revision?: number"));
     assert!(declarations[11].is_empty());
+    // Fork: the catalog's `ALL_TOOLS` reaches the model as `EXEC_TOOLS` (model_info_fork.rs, F7).
     for request in &requests[11..13] {
         let retained_input = serde_json::to_string(&request.input())?;
         for frozen in [
             "Await every tool call and inspect its result",
-            "Find deferred tools by name in ALL_TOOLS.",
+            "Find deferred tools by name in EXEC_TOOLS.",
             "isError?: boolean; _meta?: unknown",
         ] {
             assert!(
@@ -408,7 +409,7 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
         .expect("compacted catalog");
     for expected in [
         "Await every tool call and inspect its result",
-        "Find deferred tools by name in ALL_TOOLS.",
+        "Find deferred tools by name in EXEC_TOOLS.",
         "isError?: boolean; _meta?: unknown",
         "revision?: number",
         "### `mcp__echo_service__echo`",

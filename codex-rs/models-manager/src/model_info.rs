@@ -17,7 +17,12 @@ use tracing::warn;
 pub const BASE_INSTRUCTIONS: &str = include_str!("../prompt.md");
 const PERSONALITY_SECTION_HEADER: &str = "# Personality";
 
+// Fork: catalog texts name the fork's Code Mode catalog global `EXEC_TOOLS` (F7).
+#[path = "model_info_fork.rs"]
+pub(crate) mod fork;
+
 pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
+    fork::name_exec_tools_global(&mut model); // Fork: F7, before user overrides.
     if let Some(context_window) = config.model_context_window {
         model.context_window = Some(
             model

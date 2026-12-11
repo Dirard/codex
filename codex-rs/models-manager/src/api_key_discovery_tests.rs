@@ -101,10 +101,13 @@ async fn api_key_discovery_flag_controls_fetches_and_cached_catalogs() {
             origin: ModelOrigin::Bundled,
         }
     );
+    // Fork: catalog texts name the fork's Code Mode global `EXEC_TOOLS` (F7).
+    let mut fork_bundled_model = bundled_model.clone();
+    crate::model_info::fork::name_exec_tools_global(&mut fork_bundled_model);
     assert_eq!(
         manager.get_model_info(&bundled_model.slug, &config).await,
         CatalogModel {
-            model: bundled_model.clone().into(),
+            model: fork_bundled_model.into(),
             origin: ModelOrigin::Bundled,
         }
     );

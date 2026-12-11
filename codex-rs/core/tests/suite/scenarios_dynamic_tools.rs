@@ -342,11 +342,12 @@ async fn direct_tools_move_to_deferred_discovery(exec_header: Option<&'static st
         - tickets.status
         ");
         } else {
+            // Fork: catalog texts name `EXEC_TOOLS` (models-manager model_info_fork.rs, F7).
             insta::assert_snapshot!(notice, @r"
         The following tools are no longer available. Do not call them:
         - tickets.close
 
-        Find in ALL_TOOLS:
+        Find in EXEC_TOOLS:
         - builds.status → builds__status
         - functions.echo → echo
         - message_user.request_user_input → message_user__request_user_input
