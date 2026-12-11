@@ -8,10 +8,16 @@ import (
 )
 
 type ThreadStartOptions struct {
-	Model                      string
-	ModelProvider              string
-	ProjectID                  string
-	DaybreakEnabled            *bool
+	Model           string
+	ModelProvider   string
+	ProjectID       string
+	DaybreakEnabled *bool
+	// DaybreakProgramPropagationEnrolled false opts the new root thread out of Daybreak
+	// propagation unless managed policy requires it (experimental).
+	DaybreakProgramPropagationEnrolled *bool
+	// UseSearchMcp selects MCP web search (true) or native web search (false); nil keeps
+	// the existing routing (experimental).
+	UseSearchMcp               *bool
 	AllowProviderModelFallback *bool
 	ServiceTier                string
 	CWD                        string
@@ -535,6 +541,12 @@ func threadStartParams(opts ThreadStartOptions) protocol.ThreadStartParams {
 	}
 	if opts.DaybreakEnabled != nil {
 		params.DaybreakEnabled = protocol.Some(*opts.DaybreakEnabled)
+	}
+	if opts.DaybreakProgramPropagationEnrolled != nil {
+		params.DaybreakProgramPropagationEnrolled = protocol.Some(*opts.DaybreakProgramPropagationEnrolled)
+	}
+	if opts.UseSearchMcp != nil {
+		params.UseSearchMcp = protocol.Some(*opts.UseSearchMcp)
 	}
 	if opts.AllowProviderModelFallback != nil {
 		params.AllowProviderModelFallback = protocol.SomeNonNull(*opts.AllowProviderModelFallback)

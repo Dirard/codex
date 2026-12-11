@@ -16,7 +16,7 @@ func TestValidateObjectCodecFailsClosed(t *testing.T) {
 		codec objectCodec
 		want  string
 	}{
-		{"too many fields", tooMany, "supports 64"},
+		{"too many fields", tooMany, "supports 128"},
 		{"invalid tag name", objectCodec{name: "Quoted", fields: []renderedField{{FieldName: "A", WireName: `a"b`, Type: "string"}}}, "not a valid encoding/json tag name"},
 		{"dash tag name", objectCodec{name: "Dash", fields: []renderedField{{FieldName: "A", WireName: "-", Type: "string"}}}, "not a valid encoding/json tag name"},
 		{"bounded nested anyOf", objectCodec{name: "AnyOf", fields: []renderedField{{FieldName: "N", WireName: "n", Type: "int64", Required: true, Minimum: "1", NestedAnyOfTags: []string{"image"}}}}, "nested anyOf"},

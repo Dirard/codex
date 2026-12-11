@@ -117,7 +117,7 @@ func checkObjectScanMatchesMapDecode(t *testing.T, data []byte) {
 	}
 	for i, field := range scanTestSpec.fields {
 		value, ok := raw[field.name]
-		if got := s.present&(1<<i) != 0; got != ok {
+		if got := s.present.has(i); got != ok {
 			t.Fatalf("%q: present[%s] = %v, want %v", data, field.name, got, ok)
 		}
 		if !ok {
@@ -126,7 +126,7 @@ func checkObjectScanMatchesMapDecode(t *testing.T, data []byte) {
 		if got := s.raw(i); !bytes.Equal(got, value) {
 			t.Fatalf("%q: value[%s] = %q, want %q", data, field.name, got, value)
 		}
-		if got, want := s.null&(1<<i) != 0, bytes.Equal(value, jsonNull); got != want {
+		if got, want := s.null.has(i), bytes.Equal(value, jsonNull); got != want {
 			t.Fatalf("%q: null[%s] = %v, want %v", data, field.name, got, want)
 		}
 		if member, ok := s.member(field.name); !ok || !bytes.Equal(member, value) {
@@ -269,5 +269,28 @@ func TestOptionalStringFastPathMatchesUnmarshal(t *testing.T) {
 		if got, _ := nonNull.Value(); got != want {
 			t.Fatalf("OptionalNonNull[string] from %s = %q, want %q", input, got, want)
 		}
+	}
+}
+
+// TestFieldSetCrossesWordBoundaries checks that fields past the first 64 get their own bits.
+func TestFieldSetCrossesWordBoundaries(t *testing.T) {
+	var set fieldSet
+	if !set.empty() {
+		t.Fatal("zero fieldSet is not empty")
+	}
+	for _, i := range []int{0, 63, 64, maxObjectFields - 1} {
+		set.add(i)
+	}
+	for i := range maxObjectFields {
+		want := i == 0 || i == 63 || i == 64 || i == maxObjectFields-1
+		if got := set.has(i); got != want {
+			t.Fatalf("has(%d) = %v, want %v", i, got, want)
+		}
+	}
+	for _, i := range []int{0, 63, 64, maxObjectFields - 1} {
+		set.remove(i)
+	}
+	if !set.empty() {
+		t.Fatalf("fieldSet not empty after removing every field: %v", set)
 	}
 }

@@ -26,7 +26,10 @@ pub fn go_sdk_manifest() -> GoSdkManifest {
         digests: empty_digest_set(),
     };
     append_schema_sufficient_serde_shapes(&mut experimental);
-    let stable = stable_manifest_from_experimental(&experimental);
+    let mut stable = stable_manifest_from_experimental(&experimental);
+    // A request with a separate `stable_schema:` reaches types the experimental schema
+    // never names (`ThreadTurnsListTurn` of `thread/turns/list`); give them shapes too.
+    append_schema_sufficient_serde_shapes(&mut stable);
 
     let mut manifest = GoSdkManifest {
         manifest_schema_version: 1,

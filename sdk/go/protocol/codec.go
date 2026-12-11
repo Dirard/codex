@@ -22,8 +22,26 @@ import (
 // the two).
 
 // maxObjectFields bounds the wire fields of one generated object type; protocodex
-// refuses to render a type with more.
-const maxObjectFields = 64
+// refuses to render a type with more. It is a multiple of 64, the width of a fieldSet word.
+const maxObjectFields = 128
+
+// fieldSet holds one bit per wire field of an objectSpec.
+type fieldSet [maxObjectFields / 64]uint64
+
+func (f *fieldSet) has(i int) bool { return f[i>>6]&(1<<(uint(i)&63)) != 0 }
+
+func (f *fieldSet) add(i int) { f[i>>6] |= 1 << (uint(i) & 63) }
+
+func (f *fieldSet) remove(i int) { f[i>>6] &^= 1 << (uint(i) & 63) }
+
+func (f *fieldSet) empty() bool {
+	for _, word := range f {
+		if word != 0 {
+			return false
+		}
+	}
+	return true
+}
 
 type fieldFlags uint8
 
@@ -162,11 +180,11 @@ type objectScan struct {
 	data []byte
 	// values holds the last value of every wire field's canonical key.
 	values  [maxObjectFields]valueSpan
-	present uint64
-	null    uint64
+	present fieldSet
+	null    fieldSet
 	// excluded marks fields kept out of the alias decode: custom-decoded fields, nested
 	// anyOf alternatives and values taken from an alias, a default or a variant alias.
-	excluded  uint64
+	excluded  fieldSet
 	aliasHits []aliasHit
 	// clean means the alias decode needs a copy of the object without duplicate,
 	// case-folded or excluded members.
@@ -205,10 +223,10 @@ func (s *objectScan) begin(data []byte, spec *objectSpec) (bool, error) {
 		return true, nil
 	}
 	field := &spec.fields[spec.tag]
-	if s.present&(1<<spec.tag) == 0 {
+	if !s.present.has(spec.tag) {
 		return false, DecodeError{Field: field.name, Reason: "missing required field"}
 	}
-	if s.null&(1<<spec.tag) != 0 {
+	if s.null.has(spec.tag) {
 		return false, DecodeError{Field: field.name, Reason: "cannot be null"}
 	}
 	raw := s.raw(spec.tag)
@@ -245,15 +263,14 @@ func (s *objectScan) finish(alias any) error {
 	spec := s.spec
 	for i := range spec.fields {
 		field := &spec.fields[i]
-		bit := uint64(1) << i
-		if s.present&bit == 0 && field.flags&fieldRequired == 0 && field.defaultJSON == "" && field.aliases == nil && field.anyOfTags == nil {
+		if !s.present.has(i) && field.flags&fieldRequired == 0 && field.defaultJSON == "" && field.aliases == nil && field.anyOfTags == nil {
 			continue
 		}
 		anyOf := s.anyOf(i)
 		raw, ok, substituted := s.fieldValue(i)
 		if substituted || anyOf || field.flags&fieldCustom != 0 {
-			s.excluded |= bit
-			if s.present&bit != 0 {
+			s.excluded.add(i)
+			if s.present.has(i) {
 				s.clean = true
 			}
 		}
@@ -285,13 +302,13 @@ func (s *objectScan) finish(alias any) error {
 		}
 		return s.diagnose(alias, err)
 	}
-	if s.excluded == 0 {
+	if s.excluded.empty() {
 		return nil
 	}
 	target := reflect.ValueOf(alias).Elem()
 	for i := range spec.fields {
 		field := &spec.fields[i]
-		if s.excluded&(1<<i) == 0 || field.flags&fieldCustom != 0 {
+		if !s.excluded.has(i) || field.flags&fieldCustom != 0 {
 			continue
 		}
 		value := target.Field(spec.fieldOffset + i)
@@ -321,7 +338,7 @@ func (s *objectScan) finish(alias any) error {
 // a variant alias. substituted reports that it is not the canonical member as written.
 func (s *objectScan) fieldValue(i int) (raw []byte, ok, substituted bool) {
 	field := &s.spec.fields[i]
-	if s.present&(1<<i) != 0 {
+	if s.present.has(i) {
 		raw, ok = s.raw(i), true
 	} else {
 		for _, alias := range field.aliases {
@@ -348,7 +365,7 @@ func (s *objectScan) fieldValue(i int) (raw []byte, ok, substituted bool) {
 // member returns the last value of the member named name, a wire field or an alias.
 func (s *objectScan) member(name string) ([]byte, bool) {
 	if i := s.spec.index(name); i >= 0 {
-		if s.present&(1<<i) == 0 {
+		if !s.present.has(i) {
 			return nil, false
 		}
 		return s.raw(i), true
@@ -375,7 +392,7 @@ func (s *objectScan) anyOf(i int) bool {
 // tagRawIn compares the raw JSON of the discriminator with JSON-encoded tags: variant
 // conditions of fields match the discriminator as written, not its decoded value.
 func (s *objectScan) tagRawIn(tags []string) bool {
-	if s.spec.tags == nil || s.present&(1<<s.spec.tag) == 0 {
+	if s.spec.tags == nil || !s.present.has(s.spec.tag) {
 		return false
 	}
 	raw := s.raw(s.spec.tag)
@@ -390,26 +407,26 @@ func (s *objectScan) tagRawIn(tags []string) bool {
 // has reports whether the canonical key of the named wire field is present.
 func (s *objectScan) has(name string) bool {
 	i := s.spec.index(name)
-	return i >= 0 && s.present&(1<<i) != 0
+	return i >= 0 && s.present.has(i)
 }
 
 // isNull reports whether the canonical key of the named wire field is present and null.
 func (s *objectScan) isNull(name string) bool {
 	i := s.spec.index(name)
-	return i >= 0 && s.present&(1<<i) != 0 && s.null&(1<<i) != 0
+	return i >= 0 && s.present.has(i) && s.null.has(i)
 }
 
 // nonNull reports whether the canonical key of the named wire field is present and not null.
 func (s *objectScan) nonNull(name string) bool {
 	i := s.spec.index(name)
-	return i >= 0 && s.present&(1<<i) != 0 && s.null&(1<<i) == 0
+	return i >= 0 && s.present.has(i) && !s.null.has(i)
 }
 
 // rawEquals reports whether the canonical key of the named wire field is present with
 // exactly the JSON value want.
 func (s *objectScan) rawEquals(name, want string) bool {
 	i := s.spec.index(name)
-	return i >= 0 && s.present&(1<<i) != 0 && string(s.raw(i)) == want
+	return i >= 0 && s.present.has(i) && string(s.raw(i)) == want
 }
 
 // value returns the raw JSON of the named wire field after aliases and defaults.
@@ -427,8 +444,7 @@ func (s *objectScan) value(name string) ([]byte, bool) {
 func (s *objectScan) diagnose(alias any, err error) error {
 	target := reflect.ValueOf(alias).Elem()
 	for i := range s.spec.fields {
-		bit := uint64(1) << i
-		if s.present&bit == 0 || s.excluded&bit != 0 {
+		if !s.present.has(i) || s.excluded.has(i) {
 			continue
 		}
 		value := target.Field(s.spec.fieldOffset + i)
@@ -501,16 +517,15 @@ func (s *objectScan) addMember(quotedKey []byte, valueStart, valueEnd int) bool 
 	}
 	span := valueSpan{start: int32(valueStart), end: int32(valueEnd)}
 	if i := s.spec.lookup(key); i >= 0 {
-		bit := uint64(1) << i
-		if s.present&bit != 0 {
+		if s.present.has(i) {
 			s.clean = true
 		}
-		s.present |= bit
+		s.present.add(i)
 		s.values[i] = span
 		if s.data[valueStart] == 'n' {
-			s.null |= bit
+			s.null.add(i)
 		} else {
-			s.null &^= bit
+			s.null.remove(i)
 		}
 		return true
 	}
@@ -552,7 +567,7 @@ func (s *objectScan) cleaned() []byte {
 	out = append(out, '{')
 	s.members(func(key, quotedKey, value []byte, valueStart int) {
 		i := s.spec.lookup(key)
-		if i < 0 || s.excluded&(1<<i) != 0 || int(s.values[i].start) != valueStart {
+		if i < 0 || s.excluded.has(i) || int(s.values[i].start) != valueStart {
 			return
 		}
 		if len(out) > 1 {

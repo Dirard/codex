@@ -14,7 +14,7 @@ import (
 // a table — union variants, integer bounds, custom hooks — are rendered as code.
 
 // runtimeMaxObjectFields mirrors maxObjectFields in protocol/codec.go.
-const runtimeMaxObjectFields = 64
+const runtimeMaxObjectFields = 128
 
 // objectCodec is what renderStruct knows about one generated object type.
 type objectCodec struct {

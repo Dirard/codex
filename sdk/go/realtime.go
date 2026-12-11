@@ -9,6 +9,9 @@ import (
 	"github.com/openai/codex/sdk/go/protocol"
 )
 
+// RealtimeStartOptions configures RealtimeClient.Start. The voice is not chosen per session:
+// the app server uses the ChatGPT account's voice (protocol RawClient
+// AccountVoiceSettingsRead and AccountVoiceSettingsWrite).
 type RealtimeStartOptions struct {
 	ThreadID                 string
 	Model                    string
@@ -16,7 +19,6 @@ type RealtimeStartOptions struct {
 	Prompt                   string
 	Transport                protocol.ThreadRealtimeStartTransport
 	Version                  protocol.RealtimeConversationVersion
-	Voice                    protocol.RealtimeVoice
 	IncludeStartupContext    *bool
 	ClientManagedHandoffs    *bool
 	BackendReasoningStatus   bool
@@ -348,9 +350,6 @@ func realtimeStartParams(opts RealtimeStartOptions, sessionID string) protocol.T
 	}
 	if opts.Version != "" {
 		params.Version = protocol.Some(opts.Version)
-	}
-	if opts.Voice != "" {
-		params.Voice = protocol.Some(opts.Voice)
 	}
 	if opts.IncludeStartupContext != nil {
 		params.IncludeStartupContext = protocol.Some(*opts.IncludeStartupContext)

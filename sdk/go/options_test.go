@@ -9,33 +9,35 @@ import (
 
 func TestThreadAndTurnOptionCoverageAgainstGeneratedParams(t *testing.T) {
 	assertGeneratedParamCoverage(t, "ThreadStartOptions", reflect.TypeOf(protocol.ThreadStartParams{}), map[string]string{
-		"AllowProviderModelFallback": "ThreadStartOptions.AllowProviderModelFallback",
-		"ApprovalPolicy":             "ThreadStartOptions.ApprovalPolicy",
-		"ApprovalsReviewer":          "ThreadStartOptions.ApprovalsReviewer",
-		"BaseInstructions":           "ThreadStartOptions.BaseInstructions",
-		"Config":                     "ThreadStartOptions.Config",
-		"Cwd":                        "ThreadStartOptions.CWD",
-		"DaybreakEnabled":            "ThreadStartOptions.DaybreakEnabled",
-		"DeveloperInstructions":      "ThreadStartOptions.DeveloperInstructions",
-		"DynamicTools":               "ThreadStartOptions.DynamicTools",
-		"Environments":               "ThreadStartOptions.Environments",
-		"Ephemeral":                  "ThreadStartOptions.Ephemeral",
-		"ExperimentalRawEvents":      "ThreadStartOptions.ExperimentalRawEvents",
-		"HistoryMode":                "ThreadStartOptions.HistoryMode",
-		"MockExperimentalField":      "ThreadStartOptions.MockExperimentalField",
-		"Model":                      "ThreadStartOptions.Model",
-		"ModelProvider":              "ThreadStartOptions.ModelProvider",
-		"MultiAgentMode":             "ThreadStartOptions.MultiAgentMode",
-		"Permissions":                "ThreadStartOptions.Permissions",
-		"Personality":                "ThreadStartOptions.Personality",
-		"ProjectID":                  "ThreadStartOptions.ProjectID",
-		"RuntimeWorkspaceRoots":      "ThreadStartOptions.RuntimeWorkspaceRoots",
-		"Sandbox":                    "ThreadStartOptions.Sandbox",
-		"SelectedCapabilityRoots":    "ThreadStartOptions.SelectedCapabilityRoots",
-		"ServiceName":                "ThreadStartOptions.ServiceName",
-		"ServiceTier":                "ThreadStartOptions.ServiceTier",
-		"SessionStartSource":         "ThreadStartOptions.SessionStartSource",
-		"ThreadSource":               "ThreadStartOptions.ThreadSource",
+		"AllowProviderModelFallback":         "ThreadStartOptions.AllowProviderModelFallback",
+		"ApprovalPolicy":                     "ThreadStartOptions.ApprovalPolicy",
+		"ApprovalsReviewer":                  "ThreadStartOptions.ApprovalsReviewer",
+		"BaseInstructions":                   "ThreadStartOptions.BaseInstructions",
+		"Config":                             "ThreadStartOptions.Config",
+		"Cwd":                                "ThreadStartOptions.CWD",
+		"DaybreakEnabled":                    "ThreadStartOptions.DaybreakEnabled",
+		"DaybreakProgramPropagationEnrolled": "ThreadStartOptions.DaybreakProgramPropagationEnrolled",
+		"DeveloperInstructions":              "ThreadStartOptions.DeveloperInstructions",
+		"DynamicTools":                       "ThreadStartOptions.DynamicTools",
+		"Environments":                       "ThreadStartOptions.Environments",
+		"Ephemeral":                          "ThreadStartOptions.Ephemeral",
+		"ExperimentalRawEvents":              "ThreadStartOptions.ExperimentalRawEvents",
+		"HistoryMode":                        "ThreadStartOptions.HistoryMode",
+		"MockExperimentalField":              "ThreadStartOptions.MockExperimentalField",
+		"Model":                              "ThreadStartOptions.Model",
+		"ModelProvider":                      "ThreadStartOptions.ModelProvider",
+		"MultiAgentMode":                     "ThreadStartOptions.MultiAgentMode",
+		"Permissions":                        "ThreadStartOptions.Permissions",
+		"Personality":                        "ThreadStartOptions.Personality",
+		"ProjectID":                          "ThreadStartOptions.ProjectID",
+		"RuntimeWorkspaceRoots":              "ThreadStartOptions.RuntimeWorkspaceRoots",
+		"Sandbox":                            "ThreadStartOptions.Sandbox",
+		"SelectedCapabilityRoots":            "ThreadStartOptions.SelectedCapabilityRoots",
+		"ServiceName":                        "ThreadStartOptions.ServiceName",
+		"ServiceTier":                        "ThreadStartOptions.ServiceTier",
+		"SessionStartSource":                 "ThreadStartOptions.SessionStartSource",
+		"ThreadSource":                       "ThreadStartOptions.ThreadSource",
+		"UseSearchMcp":                       "ThreadStartOptions.UseSearchMcp",
 	}, nil)
 
 	assertGeneratedParamCoverage(t, "TurnOptions", reflect.TypeOf(protocol.TurnStartParams{}), map[string]string{
@@ -84,10 +86,20 @@ func TestThreadAndTurnOptionCoverageAgainstGeneratedParams(t *testing.T) {
 
 func TestThreadAndTurnOptionsPreserveOptionalEmptyValues(t *testing.T) {
 	daybreakEnabled := false
-	threadParams := threadStartParams(ThreadStartOptions{DaybreakEnabled: &daybreakEnabled})
+	threadParams := threadStartParams(ThreadStartOptions{
+		DaybreakEnabled:                    &daybreakEnabled,
+		DaybreakProgramPropagationEnrolled: &daybreakEnabled,
+		UseSearchMcp:                       &daybreakEnabled,
+	})
 	daybreak, ok := threadParams.DaybreakEnabled.Value()
 	if !ok || daybreak {
 		t.Fatalf("daybreakEnabled = %v, %v; want explicit false", daybreak, ok)
+	}
+	if enrolled, ok := threadParams.DaybreakProgramPropagationEnrolled.Value(); !ok || enrolled {
+		t.Fatalf("daybreakProgramPropagationEnrolled = %v, %v; want explicit false", enrolled, ok)
+	}
+	if searchMcp, ok := threadParams.UseSearchMcp.Value(); !ok || searchMcp {
+		t.Fatalf("useSearchMcp = %v, %v; want explicit false", searchMcp, ok)
 	}
 
 	if turnStartParams("thread-1", nil, TurnOptions{}).DisabledPluginIDs.IsSet() {
@@ -136,6 +148,7 @@ func TestDeferredThreadNamespaceOptionCoverageIsDocumented(t *testing.T) {
 		"Sandbox":               stage5Reason,
 		"ServiceTier":           stage5Reason,
 		"ThreadID":              stage5Reason,
+		"UseSearchMcp":          stage5Reason,
 	})
 	assertGeneratedParamCoverage(t, "ThreadForkOptions deferred", reflect.TypeOf(protocol.ThreadForkParams{}), nil, map[string]string{
 		"ApprovalPolicy":                   stage5Reason,
@@ -161,6 +174,7 @@ func TestDeferredThreadNamespaceOptionCoverageIsDocumented(t *testing.T) {
 		"ServiceTier":                      stage5Reason,
 		"ThreadID":                         stage5Reason,
 		"ThreadSource":                     stage5Reason,
+		"UseSearchMcp":                     stage5Reason,
 	})
 }
 
