@@ -367,12 +367,12 @@ pub struct InitializeDigestSnapshot {
 
 pub fn initialize_digest_snapshot() -> InitializeDigestSnapshot {
     InitializeDigestSnapshot {
-        stable_protocol_digest: "e9b3e129136aa553b08ae4125c60b9c1b47e1846523dbb28e57c0edc49991513",
-        experimental_protocol_digest: "c63f2ff5e174c5d09ffb899d5c22ea579d02555ad4b7d038360d9740c9a85c8d",
+        stable_protocol_digest: "75ca3964309ecf920c0f7695cd0d2b215b94fe383e4ff8451fdd28b66fe45c24",
+        experimental_protocol_digest: "6703b7f6f532c2132c46738c262b30d27a8e6f6e46c832302c91402c9830a0d6",
         stable_schema_digest: "47e2205185da2a18d0645c581ac3648ddfce2ef96e241ffc302ab0ba1e3eeabb",
         experimental_schema_digest: "51c026b6b1ff20667e619140b7943777007ba58cf964b37b3d30f9d9d67db1ca",
-        stable_manifest_digest: "ccdd24efefd217b1927361a8016d86c1c8166158a41a922047c4fc1ec5d2b4f6",
-        experimental_manifest_digest: "c34452d3c6f2d5170d4a339545e48f74ff0eeb7bff09813e3d90265f0a10df32",
+        stable_manifest_digest: "66cfaa7250f424a65325335489c9fff8f92ab4cf8714bb6e052cf71b5b484d8a",
+        experimental_manifest_digest: "8879e4de509388d34edc0a827e7c4bf929b74cb7151bd5d361357b837c4fd2d2",
     }
 }
 

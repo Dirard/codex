@@ -192,6 +192,13 @@
           {
             "containingType": "ThreadStartParams",
             "discriminator": null,
+            "fieldPath": "use_search_mcp",
+            "inspectParams": true,
+            "reason": "thread/start.useSearchMcp"
+          },
+          {
+            "containingType": "ThreadStartParams",
+            "discriminator": null,
             "fieldPath": "allow_provider_model_fallback",
             "inspectParams": true,
             "reason": "thread/start.allowProviderModelFallback"
@@ -262,6 +269,13 @@
           {
             "containingType": "ThreadStartParams",
             "discriminator": null,
+            "fieldPath": "daybreak_program_propagation_enrolled",
+            "inspectParams": true,
+            "reason": "thread/start.daybreakProgramPropagationEnrolled"
+          },
+          {
+            "containingType": "ThreadStartParams",
+            "discriminator": null,
             "fieldPath": "mock_experimental_field",
             "inspectParams": true,
             "reason": "thread/start.mockExperimentalField"
@@ -325,6 +339,13 @@
           {
             "containingType": "ThreadResumeParams",
             "discriminator": null,
+            "fieldPath": "use_search_mcp",
+            "inspectParams": true,
+            "reason": "thread/resume.useSearchMcp"
+          },
+          {
+            "containingType": "ThreadResumeParams",
+            "discriminator": null,
             "fieldPath": "history",
             "inspectParams": true,
             "reason": "thread/resume.history"
@@ -356,13 +377,6 @@
             "fieldPath": "permissions",
             "inspectParams": true,
             "reason": "thread/resume.permissions"
-          },
-          {
-            "containingType": "ThreadResumeParams",
-            "discriminator": null,
-            "fieldPath": "exclude_turns",
-            "inspectParams": true,
-            "reason": "thread/resume.excludeTurns"
           },
           {
             "containingType": "ThreadResumeParams",
@@ -500,6 +514,13 @@
           {
             "containingType": "ThreadForkParams",
             "discriminator": null,
+            "fieldPath": "use_search_mcp",
+            "inspectParams": true,
+            "reason": "thread/fork.useSearchMcp"
+          },
+          {
+            "containingType": "ThreadForkParams",
+            "discriminator": null,
             "fieldPath": "path",
             "inspectParams": true,
             "reason": "thread/fork.path"
@@ -524,13 +545,6 @@
             "fieldPath": "permissions",
             "inspectParams": true,
             "reason": "thread/fork.permissions"
-          },
-          {
-            "containingType": "ThreadForkParams",
-            "discriminator": null,
-            "fieldPath": "exclude_turns",
-            "inspectParams": true,
-            "reason": "thread/fork.excludeTurns"
           },
           {
             "containingType": "ThreadForkResponse",
@@ -724,7 +738,15 @@
         "direction": "clientToServer",
         "exception": null,
         "experimental": null,
-        "experimentalFields": [],
+        "experimentalFields": [
+          {
+            "containingType": "ThreadDeleteParams",
+            "discriminator": null,
+            "fieldPath": "saved_side_chat_ids",
+            "inspectParams": true,
+            "reason": "thread/delete.savedSideChatIds"
+          }
+        ],
         "inspectParams": true,
         "manualPayloadConversion": null,
         "method": "thread/delete",
@@ -2372,6 +2394,13 @@
           {
             "containingType": "ThreadListParams",
             "discriminator": null,
+            "fieldPath": "include_attached_threads",
+            "inspectParams": true,
+            "reason": "thread/list.includeAttachedThreads"
+          },
+          {
+            "containingType": "ThreadListParams",
+            "discriminator": null,
             "fieldPath": "parent_thread_id",
             "inspectParams": true,
             "reason": "thread/list.parentThreadId"
@@ -2940,7 +2969,22 @@
         "direction": "clientToServer",
         "exception": null,
         "experimental": null,
-        "experimentalFields": [],
+        "experimentalFields": [
+          {
+            "containingType": "ThreadTurnsListParams",
+            "discriminator": null,
+            "fieldPath": "defer_images",
+            "inspectParams": true,
+            "reason": "thread/turns/list.deferImages"
+          },
+          {
+            "containingType": "ThreadTurnsListTurn",
+            "discriminator": null,
+            "fieldPath": "data.*.metadata",
+            "inspectParams": false,
+            "reason": "thread/turns/list.metadata"
+          }
+        ],
         "inspectParams": true,
         "manualPayloadConversion": null,
         "method": "thread/turns/list",
@@ -2987,9 +3031,23 @@
           {
             "containingType": "ThreadItemsListParams",
             "discriminator": null,
+            "fieldPath": "defer_images",
+            "inspectParams": true,
+            "reason": "thread/items/list.deferImages"
+          },
+          {
+            "containingType": "ThreadItemsListParams",
+            "discriminator": null,
             "fieldPath": "defer_output.command_execution",
             "inspectParams": true,
             "reason": "thread/items/list.deferOutput.commandExecution"
+          },
+          {
+            "containingType": "ThreadItemsListParams",
+            "discriminator": null,
+            "fieldPath": "defer_output.mcp_tool_call",
+            "inspectParams": true,
+            "reason": "thread/items/list.deferOutput.mcpToolCall"
           },
           {
             "containingType": "ThreadItemEntry",
@@ -6823,8 +6881,8 @@
       }
     ],
     "digests": {
-      "manifestDigest": "c34452d3c6f2d5170d4a339545e48f74ff0eeb7bff09813e3d90265f0a10df32",
-      "protocolDigest": "c63f2ff5e174c5d09ffb899d5c22ea579d02555ad4b7d038360d9740c9a85c8d",
+      "manifestDigest": "8879e4de509388d34edc0a827e7c4bf929b74cb7151bd5d361357b837c4fd2d2",
+      "protocolDigest": "6703b7f6f532c2132c46738c262b30d27a8e6f6e46c832302c91402c9830a0d6",
       "schemaDigest": "51c026b6b1ff20667e619140b7943777007ba58cf964b37b3d30f9d9d67db1ca"
     },
     "protocolMode": "experimental",
@@ -30924,8 +30982,21 @@
         "payloadSchemaRef": "#/definitions/ThreadSampleTextDeltaNotification",
         "payloadType": "ThreadSampleTextDeltaNotification",
         "routingStrategy": {
-          "kind": "internalOnly",
-          "reason": "notification routing must be reviewed before SDK exposure"
+          "kind": "routed",
+          "routes": [
+            {
+              "identityExtractors": [
+                {
+                  "fieldPath": "requestId",
+                  "identityName": "requestId",
+                  "optional": false,
+                  "terminalPredicate": null
+                }
+              ],
+              "resourceDomain": "thread",
+              "wireIdentitySource": "thread/sample/textDelta"
+            }
+          ]
         },
         "schemaExcludedReason": null,
         "sdkVisibility": "public",
@@ -33607,6 +33678,13 @@
           {
             "containingType": "ThreadStartParams",
             "discriminator": null,
+            "fieldPath": "use_search_mcp",
+            "inspectParams": true,
+            "reason": "thread/start.useSearchMcp"
+          },
+          {
+            "containingType": "ThreadStartParams",
+            "discriminator": null,
             "fieldPath": "allow_provider_model_fallback",
             "inspectParams": true,
             "reason": "thread/start.allowProviderModelFallback"
@@ -33677,6 +33755,13 @@
           {
             "containingType": "ThreadStartParams",
             "discriminator": null,
+            "fieldPath": "daybreak_program_propagation_enrolled",
+            "inspectParams": true,
+            "reason": "thread/start.daybreakProgramPropagationEnrolled"
+          },
+          {
+            "containingType": "ThreadStartParams",
+            "discriminator": null,
             "fieldPath": "mock_experimental_field",
             "inspectParams": true,
             "reason": "thread/start.mockExperimentalField"
@@ -33740,6 +33825,13 @@
           {
             "containingType": "ThreadResumeParams",
             "discriminator": null,
+            "fieldPath": "use_search_mcp",
+            "inspectParams": true,
+            "reason": "thread/resume.useSearchMcp"
+          },
+          {
+            "containingType": "ThreadResumeParams",
+            "discriminator": null,
             "fieldPath": "history",
             "inspectParams": true,
             "reason": "thread/resume.history"
@@ -33771,13 +33863,6 @@
             "fieldPath": "permissions",
             "inspectParams": true,
             "reason": "thread/resume.permissions"
-          },
-          {
-            "containingType": "ThreadResumeParams",
-            "discriminator": null,
-            "fieldPath": "exclude_turns",
-            "inspectParams": true,
-            "reason": "thread/resume.excludeTurns"
           },
           {
             "containingType": "ThreadResumeParams",
@@ -33915,6 +34000,13 @@
           {
             "containingType": "ThreadForkParams",
             "discriminator": null,
+            "fieldPath": "use_search_mcp",
+            "inspectParams": true,
+            "reason": "thread/fork.useSearchMcp"
+          },
+          {
+            "containingType": "ThreadForkParams",
+            "discriminator": null,
             "fieldPath": "path",
             "inspectParams": true,
             "reason": "thread/fork.path"
@@ -33939,13 +34031,6 @@
             "fieldPath": "permissions",
             "inspectParams": true,
             "reason": "thread/fork.permissions"
-          },
-          {
-            "containingType": "ThreadForkParams",
-            "discriminator": null,
-            "fieldPath": "exclude_turns",
-            "inspectParams": true,
-            "reason": "thread/fork.excludeTurns"
           },
           {
             "containingType": "ThreadForkResponse",
@@ -34093,7 +34178,15 @@
         "direction": "clientToServer",
         "exception": null,
         "experimental": null,
-        "experimentalFields": [],
+        "experimentalFields": [
+          {
+            "containingType": "ThreadDeleteParams",
+            "discriminator": null,
+            "fieldPath": "saved_side_chat_ids",
+            "inspectParams": true,
+            "reason": "thread/delete.savedSideChatIds"
+          }
+        ],
         "inspectParams": true,
         "manualPayloadConversion": null,
         "method": "thread/delete",
@@ -34677,6 +34770,13 @@
           {
             "containingType": "ThreadListParams",
             "discriminator": null,
+            "fieldPath": "include_attached_threads",
+            "inspectParams": true,
+            "reason": "thread/list.includeAttachedThreads"
+          },
+          {
+            "containingType": "ThreadListParams",
+            "discriminator": null,
             "fieldPath": "parent_thread_id",
             "inspectParams": true,
             "reason": "thread/list.parentThreadId"
@@ -34875,7 +34975,22 @@
         "direction": "clientToServer",
         "exception": null,
         "experimental": null,
-        "experimentalFields": [],
+        "experimentalFields": [
+          {
+            "containingType": "ThreadTurnsListParams",
+            "discriminator": null,
+            "fieldPath": "defer_images",
+            "inspectParams": true,
+            "reason": "thread/turns/list.deferImages"
+          },
+          {
+            "containingType": "ThreadTurnsListTurn",
+            "discriminator": null,
+            "fieldPath": "data.*.metadata",
+            "inspectParams": false,
+            "reason": "thread/turns/list.metadata"
+          }
+        ],
         "inspectParams": true,
         "manualPayloadConversion": null,
         "method": "thread/turns/list",
@@ -34899,9 +35014,23 @@
           {
             "containingType": "ThreadItemsListParams",
             "discriminator": null,
+            "fieldPath": "defer_images",
+            "inspectParams": true,
+            "reason": "thread/items/list.deferImages"
+          },
+          {
+            "containingType": "ThreadItemsListParams",
+            "discriminator": null,
             "fieldPath": "defer_output.command_execution",
             "inspectParams": true,
             "reason": "thread/items/list.deferOutput.commandExecution"
+          },
+          {
+            "containingType": "ThreadItemsListParams",
+            "discriminator": null,
+            "fieldPath": "defer_output.mcp_tool_call",
+            "inspectParams": true,
+            "reason": "thread/items/list.deferOutput.mcpToolCall"
           },
           {
             "containingType": "ThreadItemEntry",
@@ -37289,8 +37418,8 @@
       }
     ],
     "digests": {
-      "manifestDigest": "ccdd24efefd217b1927361a8016d86c1c8166158a41a922047c4fc1ec5d2b4f6",
-      "protocolDigest": "e9b3e129136aa553b08ae4125c60b9c1b47e1846523dbb28e57c0edc49991513",
+      "manifestDigest": "66cfaa7250f424a65325335489c9fff8f92ab4cf8714bb6e052cf71b5b484d8a",
+      "protocolDigest": "75ca3964309ecf920c0f7695cd0d2b215b94fe383e4ff8451fdd28b66fe45c24",
       "schemaDigest": "47e2205185da2a18d0645c581ac3648ddfce2ef96e241ffc302ab0ba1e3eeabb"
     },
     "protocolMode": "stable",
