@@ -54,6 +54,10 @@ jobs:
       - name: cargo fmt --check
         run: scripts/fork/ci-local.sh rust-fmt
 
+      # Prebuild reuse skips snapshots and tests/ directories as build inputs.
+      - name: Test-only files stay out of release binaries
+        run: scripts/fork/ci-local.sh test-inputs
+
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: codex-rs

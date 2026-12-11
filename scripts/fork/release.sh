@@ -16,6 +16,7 @@
 #                                 --dist DIR [--run-url URL] [--ci-run-url URL]
 #                                 [--reused-runs "URL..."] [--dry-run]
 #   scripts/fork/release.sh machinery
+#   scripts/fork/release.sh test-inputs
 #
 # provenance   requires SHA to be the dispatched codex/fork commit --base or one
 #              of its ancestors (GitHub compare), with the same release
@@ -42,8 +43,9 @@
 #              Reuse: for each part of the matrix, the newest unexpired artifact
 #              codex-parts-<version>-<target>-<bundle> of a push run of
 #              fork-rust-release.yml on codex/fork, of any status, whose
-#              commit has the same build inputs as SHA (build_input_paths and the
-#              build job's FORK_BUILD_RECIPE, compared through GitHub compare),
+#              commit has the same build inputs as SHA (build_input_paths without
+#              test-only files, and the build job's FORK_BUILD_RECIPE, compared
+#              through GitHub compare),
 #              whose build job succeeded on the part's runner, and that stays
 #              unexpired for 12 more hours; both Linux parts of a target come
 #              from one run. The output matrix holds only the parts left to
@@ -73,6 +75,17 @@
 #              were reused, in the notes and the summary. --dry-run performs only
 #              the read-only checks and prints the commands.
 # machinery    prints the release machinery paths, one per line.
+# test-inputs  fails when a file that prebuild reuse treats as test-only
+#              (test_only_input) can reach a bundle binary of this checkout: a
+#              normal or build dependency on a package below a tests/
+#              directory; a library, proc-macro or build-script target, or a
+#              bundle binary, built from such a file; a build script naming a
+#              tests/ path; or a string literal naming a tests/ path (include!,
+#              include_str!, #[path], proc-macro arguments) in a source file
+#              outside test code. Test code is a test-only file, a *tests.rs
+#              module, benches/ and examples/, or a file with a cfg(test)
+#              attribute at or above the literal. Needs cargo and jq; fork-ci
+#              runs it.
 #
 # A resumable draft is one this workflow staged and nobody touched since: a
 # draft that was never published, targets SHA, and still has the placeholder
@@ -138,6 +151,22 @@ build_input_paths=(
   .github/actions/setup-rusty-v8/
   .github/scripts/rusty_v8_bazel.py
 )
+
+# test_only_input FILE: succeeds for a file below codex-rs/ that no bundle build
+# reads, so a commit that changes only such files (and non-inputs) reuses the
+# parts of its candidate: an insta snapshot, or a file below a package's tests/
+# directory (integration tests, their fixtures and the test-support crates,
+# which only test targets and dev-dependencies use). A tests/ directory inside
+# src/ holds the crate's own unit-test modules and stays a build input.
+# `release.sh test-inputs`, a fork-ci step, fails when a commit breaks that
+# assumption.
+test_only_input() {
+  local file="$1"
+  [[ "${file}" == codex-rs/* ]] || return 1
+  [[ "${file}" != *.snap ]] || return 0
+  [[ "${file}" == */tests/* ]] || return 1
+  [[ "${file%%/tests/*}/" != */src/* ]]
+}
 # The build job's steps are compared through this env key of the job instead;
 # a commit without it builds with recipe 1.
 recipe_key=FORK_BUILD_RECIPE
@@ -416,13 +445,17 @@ same_build_inputs() {
     log "compare of ${candidate} and ${sha} lists ${count} files, possibly truncated; its parts are not reused"
     return 1
   fi
-  local file path changed=() workflow_changed=false
+  local file path changed=() test_only=0 workflow_changed=false
   while IFS= read -r file; do
     [[ -n "${file}" ]] || continue
     [[ "${file}" != ".github/workflows/${release_workflow}" ]] || workflow_changed=true
     for path in "${build_input_paths[@]}"; do
       if [[ "${file}" == "${path}" || ("${path}" == */ && "${file}" == "${path}"*) ]]; then
-        changed+=("${file}")
+        if test_only_input "${file}"; then
+          test_only=$((test_only + 1))
+        else
+          changed+=("${file}")
+        fi
         break
       fi
     done
@@ -444,6 +477,9 @@ same_build_inputs() {
       log "build recipe ${theirs} of ${candidate} is not ${mine}; its parts are not reused"
       return 1
     fi
+  fi
+  if ((test_only > 0)); then
+    log "${candidate} and ${sha} differ in ${test_only} test-only files (snapshots, tests/ directories), not build inputs"
   fi
 }
 
@@ -590,6 +626,73 @@ cmd_fetch_parts() {
 
 cmd_machinery() {
   printf '%s\n' "${machinery_paths[@]}"
+}
+
+cmd_test_inputs() {
+  [[ $# -eq 0 ]] || die "usage: ${0##*/} test-inputs"
+  command -v cargo >/dev/null 2>&1 || die "cargo is required"
+  local metadata
+  metadata="$(cd -- "${repo_root}/codex-rs" && cargo metadata --no-deps --format-version 1 --offline)" ||
+    die "cargo metadata failed"
+  local target bundle bins=()
+  for target in $(jq -r '.[].target' <<<"${default_matrix}"); do
+    for bundle in "${bundles[@]}"; do
+      # shellcheck disable=SC2207 # bins prints space-separated names
+      bins+=($("${release_package}" bins --target "${target}" --bundle "${bundle}"))
+    done
+  done
+
+  local status=0 found
+  found="$(jq -r --arg root "${repo_root}/" --args '
+    def rel: ltrimstr($root);
+    def test_only:
+      startswith("codex-rs/")
+      and (endswith(".snap")
+        or (contains("/tests/") and ((split("/tests/")[0] + "/") | contains("/src/") | not)));
+    def built_kind: . == "lib" or . == "rlib" or . == "dylib" or . == "cdylib"
+      or . == "staticlib" or . == "proc-macro" or . == "custom-build";
+    $ARGS.positional as $bins
+    | [.packages[] | select(.manifest_path | rel | test_only) | .name] as $test_packages
+    | .packages[] | select(.manifest_path | rel | test_only | not) | . as $package
+    | (.dependencies[]
+        | select((.kind == null or .kind == "build") and (.name as $name | $test_packages | any(. == $name)))
+        | "\($package.name): \(.kind // "normal") dependency on test-only package \(.name)"),
+      (.targets[]
+        | select(.src_path | rel | test_only)
+        | select((.kind | any(built_kind)) or ((.kind | any(. == "bin")) and (.name as $name | $bins | any(. == $name))))
+        | "\($package.name): \(.kind | join(",")) target \(.name) is built from test-only \(.src_path | rel)")
+  ' "${bins[@]}" <<<"${metadata}")" || die "cannot read the cargo metadata"
+  if [[ -n "${found}" ]]; then
+    printf 'error: %s\n' "${found}" >&2
+    status=1
+  fi
+
+  local line file rest number
+  while IFS= read -r line; do
+    file="${line%%:*}"
+    rest="${line#*:}"
+    number="${rest%%:*}"
+    ! test_only_input "${file}" || continue
+    case "${file}" in
+      */build.rs) ;;
+      */benches/* | */examples/* | *tests.rs) continue ;;
+      *)
+        if awk -v n="${number}" 'NR <= n && /cfg\(test\)/ { found = 1 } END { exit !found }' \
+          "${repo_root}/${file}"; then
+          continue
+        fi
+        ;;
+    esac
+    printf 'error: %s:%s names a tests/ path outside test code\n' "${file}" "${number}" >&2
+    status=1
+  done < <(git -C "${repo_root}" grep -nE '"[^"]*tests/' -- 'codex-rs/*.rs')
+
+  if [[ ${status} -eq 0 ]]; then
+    log "test-inputs: test-only files under codex-rs/ reach no bundle binary"
+  else
+    log "prebuild reuse treats these files as test-only (test_only_input); keep them out of the release build"
+  fi
+  return "${status}"
 }
 
 cmd_provenance() {
@@ -967,6 +1070,10 @@ main() {
   shift
   case "${command}" in
     machinery) cmd_machinery "$@" ;;
+    test-inputs)
+      command -v jq >/dev/null 2>&1 || die "jq is required"
+      cmd_test_inputs "$@"
+      ;;
     -h | --help | help) usage ;;
     provenance | preflight | find-run | fetch-parts | draft-check | draft)
       command -v jq >/dev/null 2>&1 || die "jq is required"

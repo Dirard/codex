@@ -641,6 +641,23 @@ for spec in "source codex-rs/core/src/lib.rs" "package-script scripts/fork/relea
   expect "reuse-inputs-${name}-builds-all" test "$(output_value "${work}/reuse-${name}" reused_parts)" = '[]'
 done
 
+# Snapshots and files below a package's tests/ directory are not build inputs;
+# a tests/ directory inside src/ (unit-test modules of the crate) is.
+candidate_state ahead docs/a.md codex-rs/core/tests/suite/snapshots/all__x.snap \
+  codex-rs/core/src/guardian/snapshots/codex_core__y.snap codex-rs/tui/tests/suite/focus_palette.rs \
+  codex-rs/core/tests/common/Cargo.toml codex-rs/http-client/tests/fixtures/test-ca.pem
+prebuild_reuse reuse-test-only reuse-test-only 'differ in 5 test-only files'
+expect reuse-test-only-parts test "$(reused_from reuse-test-only)" = "$(all_from 403)"
+for spec in "src-tests codex-rs/core/src/session/tests/guardian_tests.rs" \
+  "src-dir-tests codex-rs/exec-server/src/tests/x.rs" "lock codex-rs/Cargo.lock" \
+  "rename-from-src codex-rs/core/tests/moved.rs<codex-rs/core/src/moved.rs" \
+  "tests-file-name codex-rs/core/src/tests.rs"; do
+  read -r name file <<<"${spec}"
+  candidate_state ahead codex-rs/core/tests/suite/a.rs "${file}"
+  prebuild_reuse "reuse-test-only-${name}" "reuse-test-only-${name}" 'build inputs differ'
+  expect "reuse-test-only-${name}-builds-all" test "$(output_value "${work}/reuse-test-only-${name}" reused_parts)" = '[]'
+done
+
 mapfile -t many < <(seq -f 'docs/f%g.md' 1 300)
 candidate_state ahead "${many[@]}"
 prebuild_reuse reuse-truncated-compare reuse-truncated 'lists 300 files, possibly truncated'
@@ -1114,6 +1131,83 @@ FAKE_GH_STATE="$(new_state)"
 release_line 94 true 2026-10-01T00:00:00Z "${head}" true >"${FAKE_GH_STATE}/releases"
 check draft-check-once-published fail 'was published' "${draft_check[@]}"
 expect draft-check-read-only no_calls_match '-X DELETE|-X PATCH|-X POST|release create'
+
+# --- test-inputs ---------------------------------------------------------------
+
+# A throwaway checkout with copies of the scripts, a few codex-rs files and a
+# stub cargo whose `metadata` prints $FAKE_CARGO_METADATA with @ROOT@ replaced by
+# the checkout path.
+inputs="${work}/inputs"
+mkdir -p "${inputs}/scripts/fork" "${inputs}/codex-rs/core/src" "${inputs}/codex-rs/core/tests" \
+  "${inputs}/codex-rs/cli/src" "${work}/cargo-bin"
+cp "${release}" "${repo_root}/scripts/fork/release-package.sh" "${inputs}/scripts/fork/"
+printf '#[cfg(test)]\n#[path = "../tests/unit/a_tests.rs"]\nmod a_tests;\n' >"${inputs}/codex-rs/core/src/lib.rs"
+printf 'const A: &str = include_str!("../tests/fixtures/a.txt");\n' >"${inputs}/codex-rs/core/src/a_tests.rs"
+printf 'fn main() {}\n' >"${inputs}/codex-rs/cli/src/main.rs"
+git -C "${inputs}" init -q
+git -C "${inputs}" add -A
+cat >"${work}/cargo-bin/cargo" <<'CARGO'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == metadata ]] || { echo "stub cargo: unexpected $*" >&2; exit 1; }
+root="$(cd .. && pwd)"
+sed "s|@ROOT@|${root}|g" "${FAKE_CARGO_METADATA:?}"
+CARGO
+chmod +x "${work}/cargo-bin/cargo"
+
+# metadata_json EXTRA_PACKAGES: core with a dev-dependency on core_test_support,
+# the test-support package, a test helper binary below tests/ and EXTRA_PACKAGES
+# (a jq array expression) as cargo metadata --no-deps prints them.
+metadata_json() {
+  jq -n --argjson extra "$(jq -nc "${1:-[]}")" '{packages: ([
+    {name: "codex-core", manifest_path: "@ROOT@/codex-rs/core/Cargo.toml",
+     dependencies: [{name: "core_test_support", kind: "dev"}],
+     targets: [{kind: ["lib"], name: "codex_core", src_path: "@ROOT@/codex-rs/core/src/lib.rs"},
+               {kind: ["test"], name: "all", src_path: "@ROOT@/codex-rs/core/tests/all.rs"}]},
+    {name: "core_test_support", manifest_path: "@ROOT@/codex-rs/core/tests/common/Cargo.toml",
+     dependencies: [{name: "codex-core", kind: null}],
+     targets: [{kind: ["lib"], name: "core_test_support", src_path: "@ROOT@/codex-rs/core/tests/common/lib.rs"}]},
+    {name: "codex-plugin-host", manifest_path: "@ROOT@/codex-rs/plugin-host/Cargo.toml",
+     dependencies: [],
+     targets: [{kind: ["bin"], name: "codex-plugin-test-helper",
+                src_path: "@ROOT@/codex-rs/plugin-host/tests/fixtures/plugin_process.rs"}]}
+  ] + $extra)}'
+}
+# test_inputs NAME ok|fail PATTERN [EXTRA_PACKAGES]: runs test-inputs of the
+# throwaway checkout against metadata_json EXTRA_PACKAGES.
+test_inputs() {
+  metadata_json "${4:-[]}" >"${work}/metadata-$1.json"
+  check "$1" "$2" "$3" env PATH="${work}/cargo-bin:${PATH}" FAKE_CARGO_METADATA="${work}/metadata-$1.json" \
+    "${inputs}/scripts/fork/release.sh" test-inputs
+}
+
+test_inputs test-inputs-clean ok 'reach no bundle binary'
+test_inputs test-inputs-normal-dependency fail 'codex-cli: normal dependency on test-only package core_test_support' \
+  '[{name: "codex-cli", manifest_path: "@ROOT@/codex-rs/cli/Cargo.toml",
+     dependencies: [{name: "core_test_support", kind: null}], targets: []}]'
+test_inputs test-inputs-build-dependency fail 'codex-cli: build dependency on test-only package' \
+  '[{name: "codex-cli", manifest_path: "@ROOT@/codex-rs/cli/Cargo.toml",
+     dependencies: [{name: "core_test_support", kind: "build"}], targets: []}]'
+test_inputs test-inputs-library fail 'codex-x: lib target codex_x is built from test-only codex-rs/x/tests/lib\.rs' \
+  '[{name: "codex-x", manifest_path: "@ROOT@/codex-rs/x/Cargo.toml", dependencies: [],
+     targets: [{kind: ["lib"], name: "codex_x", src_path: "@ROOT@/codex-rs/x/tests/lib.rs"}]}]'
+test_inputs test-inputs-build-script fail 'custom-build target build-script-build' \
+  '[{name: "codex-x", manifest_path: "@ROOT@/codex-rs/x/Cargo.toml", dependencies: [],
+     targets: [{kind: ["custom-build"], name: "build-script-build", src_path: "@ROOT@/codex-rs/x/tests/build.rs"}]}]'
+test_inputs test-inputs-bundle-binary fail 'codex-cli: bin target codex is built from test-only' \
+  '[{name: "codex-cli", manifest_path: "@ROOT@/codex-rs/cli/Cargo.toml", dependencies: [],
+     targets: [{kind: ["bin"], name: "codex", src_path: "@ROOT@/codex-rs/cli/tests/main.rs"}]}]'
+test_inputs test-inputs-src-tests-library ok 'reach no bundle binary' \
+  '[{name: "codex-x", manifest_path: "@ROOT@/codex-rs/x/Cargo.toml", dependencies: [],
+     targets: [{kind: ["lib"], name: "codex_x", src_path: "@ROOT@/codex-rs/x/src/tests/lib.rs"}]}]'
+
+printf 'pub const A: &str = include_str!("../tests/fixtures/a.txt");\n' >"${inputs}/codex-rs/core/src/embed.rs"
+printf 'fn main() { println!("cargo:rerun-if-changed=tests/data"); }\n' >"${inputs}/codex-rs/cli/build.rs"
+git -C "${inputs}" add -A
+test_inputs test-inputs-include fail 'codex-rs/core/src/embed\.rs:1 names a tests/ path outside test code'
+expect test-inputs-build-script-literal grep -q 'codex-rs/cli/build\.rs:1 names a tests/ path' \
+  "${work}/test-inputs-include.log"
+expect test-inputs-test-code-allowed test -z "$(grep -E 'src/(lib|a_tests)\.rs' "${work}/test-inputs-include.log")"
 
 # --- workflows (static) ----------------------------------------------------
 

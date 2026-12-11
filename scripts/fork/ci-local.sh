@@ -9,6 +9,8 @@
 # Commands:
 #   rust-fmt              cargo fmt --check (upstream rust-ci flags)
 #   rust-clippy           strict clippy (--tests, -D warnings) for fork-touched crates
+#   test-inputs           release.sh test-inputs: the files prebuild reuse treats
+#                         as test-only reach no release binary
 #   rust-helpers          build helper binaries the integration tests spawn
 #   rust-test [OPTIONS]   build helpers, then nextest with an isolated HOME; fails
 #                         when a passed test printed that a helper was missing
@@ -301,6 +303,11 @@ cmd_rust_clippy() {
   done
   log "cargo clippy --tests (${#fork_clippy_packages[@]} fork-touched packages)"
   cargo_rs clippy --locked --tests "${args[@]}" -- -D warnings
+}
+
+cmd_test_inputs() {
+  log "release.sh test-inputs"
+  "${repo_root}/scripts/fork/release.sh" test-inputs
 }
 
 cmd_rust_helpers() {
@@ -853,6 +860,7 @@ cmd_scripts() {
 cmd_all() {
   cmd_rust_fmt
   cmd_rust_clippy
+  cmd_test_inputs
   cmd_rust_test
   cmd_rust_app_server_test
   cmd_go_static
@@ -874,6 +882,7 @@ main() {
   case "${command}" in
     rust-fmt) cmd_rust_fmt "$@" ;;
     rust-clippy) cmd_rust_clippy "$@" ;;
+    test-inputs) cmd_test_inputs "$@" ;;
     rust-helpers) cmd_rust_helpers "$@" ;;
     rust-test) cmd_rust_test "$@" ;;
     rust-app-server-test) cmd_rust_app_server_test "$@" ;;
