@@ -78,7 +78,7 @@ fn mcp_output(text: &str, truncation: OutputTruncation) -> McpToolOutput {
 
 fn result(output: Box<dyn ToolOutput>) -> AnyToolResult {
     AnyToolResult {
-        call_id: CALL_ID.to_string(),
+        call_id: CALL_ID.into(),
         payload: function_payload(),
         result: output,
         post_tool_use_payload: None,
@@ -485,7 +485,7 @@ fn invocation(
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: CALL_ID.to_string(),
+        call_id: CALL_ID.into(),
         tool_name: ToolName::plain("exec_command"),
         source,
         payload: function_payload(),
@@ -622,12 +622,16 @@ async fn a_cut_nested_exec_result_is_spilled_for_the_script() -> anyhow::Result<
     assert_eq!(std::fs::read_to_string(file)?, full);
     let payload = function_payload();
     let mut expected = original().code_mode_result(&payload);
-    let cut = expected[SCRIPT_TEXT_FIELD]
+    // An exec result reaches the script as plain JSON, and the notice keeps that format.
+    let CodeModeToolResult::Json(expected_json) = &mut expected else {
+        panic!("expected a JSON Code Mode result for exec_command");
+    };
+    let cut = expected_json[SCRIPT_TEXT_FIELD]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| anyhow::anyhow!("no output in {expected}"))?;
+        .ok_or_else(|| anyhow::anyhow!("no output in {expected_json}"))?;
     assert!(cut.contains("truncated"), "{cut}");
-    expected[SCRIPT_TEXT_FIELD] = JsonValue::String(format!(
+    expected_json[SCRIPT_TEXT_FIELD] = JsonValue::String(format!(
         "{cut}\n\nFull output saved to: {} (5000 lines, {} bytes, ~{} tokens). Read only the part you need with tools.exec_command: rg -n 'PATTERN' to find it, then sed -n 'A,Bp' for a range no larger than the preview above; a larger read is cut again.",
         file.canonicalize()?.display(),
         full.len(),
@@ -807,10 +811,7 @@ impl ToolExecutor<ToolInvocation> for LongOutputTool {
         })
     }
 
-    fn handle<'a>(&'a self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         let fail = self.fail;
         Box::pin(async move {
             if fail {

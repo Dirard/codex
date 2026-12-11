@@ -973,7 +973,7 @@ async fn current_time_tool_is_discoverable_in_code_mode() -> Result<()> {
                     CALL_ID,
                     "exec",
                     r#"
-const clock = ALL_TOOLS.find(({name}) => name === "clock__curr_time");
+const clock = EXEC_TOOLS.find(({name}) => name === "clock__curr_time");
 text((await tools[clock.name]({})).current_time);
 "#,
                 ),

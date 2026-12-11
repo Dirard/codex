@@ -3411,6 +3411,8 @@ async fn try_run_sampling_request(
     let mut includes_reasoning = step_context.settings.model_info.use_responses_lite;
     let accept_actor_assessments = turn_context.config.guardian_model_provider.is_none();
     let prompt = Arc::new(prompt);
+    // Fork: the usage estimate after the response reads the request input.
+    let fork_prompt = Arc::clone(&prompt);
     let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
     let wait_for_output = audio_recovery.wait_for_output();
@@ -4085,7 +4087,7 @@ async fn try_run_sampling_request(
                         },
                     )
                     .await;
-                sess.fork_estimate_usage(&step_context, &fork_token_usage, &prompt.input)
+                sess.fork_estimate_usage(&step_context, &fork_token_usage, &fork_prompt.input)
                     .await;
                 should_emit_token_count = true;
                 if let Err(err) = budget_result {

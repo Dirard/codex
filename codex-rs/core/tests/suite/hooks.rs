@@ -417,7 +417,9 @@ fn write_user_prompt_submit_and_stop_hooks(
     write_user_prompt_submit_hook(home, blocked_prompt, additional_context)?;
     let mut hooks = read_hooks()?;
     match stop_hook {
-        StopHookFixture::Pass => write_stop_hook(home, /*block_prompts*/ &[])?,
+        StopHookFixture::Pass => {
+            write_stop_hook(home, /*block_prompts*/ &[], /*on_failure*/ None)?
+        }
         StopHookFixture::Gated(block_prompts) => write_gated_stop_hook(home, block_prompts)?,
     }
     hooks["hooks"]["Stop"] = read_hooks()?["hooks"]["Stop"].take();

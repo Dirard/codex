@@ -45,7 +45,8 @@ impl ResolvedIncrementalToolMessages {
             ),
             deferred_tools_exec_header: resolve(
                 messages.and_then(|m| m.deferred_tools_exec_header.as_ref()),
-                "The following tools are now deferred. Find them in ALL_TOOLS:",
+                // Fork: the Code Mode catalog global is `EXEC_TOOLS` (docs/fork/03-tools-mcp-code-mode.md F7).
+                "The following tools are now deferred. Find them in EXEC_TOOLS:",
             ),
             deferred_tools_search_header: resolve(
                 messages.and_then(|m| m.deferred_tools_search_header.as_ref()),

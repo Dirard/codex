@@ -71,6 +71,11 @@ impl<T> Pending<T> {
         let entries = std::mem::take(&mut *self.entries());
         drop(entries);
     }
+
+    /// Fork: whether no prompt of this family is waiting (dynamic workflow, R10.2).
+    pub(in crate::session) fn is_empty(&self) -> bool {
+        self.entries().is_empty()
+    }
 }
 
 pub(in crate::session) struct Wait<T, R> {

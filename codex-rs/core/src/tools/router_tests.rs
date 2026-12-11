@@ -117,7 +117,7 @@ fn tool_log_payload_redacts_plaintext_multi_agent_messages() {
 fn direct_source_uses_configured_plaintext_policy_without_marker() {
     let call = ToolCall {
         tool_name: ToolName::namespaced("agents", "spawn_agent"),
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },
@@ -144,7 +144,7 @@ fn direct_source_uses_configured_plaintext_policy_without_marker() {
 fn direct_source_preserves_legacy_collaboration_empty_marker() {
     let call = ToolCall {
         tool_name: ToolName::namespaced("collaboration", "spawn_agent"),
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },

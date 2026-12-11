@@ -385,6 +385,7 @@ async fn prepared_prefix_counts_tool_declarations_in_headroom() {
                 "properties": {},
                 "additionalProperties": false,
             }),
+            output_schema: None,
             defer_loading: false,
         },
     );
@@ -673,8 +674,8 @@ impl RestoredContextCase {
         }
     }
 
-    /// The first candidate as the headroom loop builds it, without the restored context, and
-    /// the restored context that the complete installation adds.
+    /// The candidate without the active additional context, and that context, which the
+    /// candidate built by the headroom loop keeps (#65128).
     async fn candidate_and_context_tokens(&self) -> (i64, i64) {
         let (prefix, context, _) = build_compaction_context_for_window(
             self.sess.as_ref(),
@@ -718,14 +719,14 @@ impl RestoredContextCase {
     }
 }
 
-/// A complete installation restores the active additional context that the candidate does
-/// not retain (#61390), so the headroom loop must count it: this candidate leaves the headroom
-/// alone but not with the restored context, and must shrink its retained message instead of
-/// installing past the target.
+/// The candidate keeps the active additional context itself (#65128), instead of the installer
+/// restoring it afterwards (#61390), so the headroom loop counts it: the retained message and
+/// the summary alone leave the headroom, but not together with the active context, so the loop
+/// must shrink the retained message instead of installing past the target.
 #[tokio::test]
 async fn complete_install_counts_restored_additional_context_in_headroom() {
     // Calibrate the limit on an identical history, so the target lies halfway between the
-    // candidate with and without the restored context.
+    // candidate with and without the active context.
     let calibration = RestoredContextCase::start(/*auto_compact_limit*/ None).await;
     let (candidate_tokens, context_tokens) = calibration.candidate_and_context_tokens().await;
     let target = candidate_tokens + context_tokens / 2;
@@ -745,7 +746,7 @@ async fn complete_install_counts_restored_additional_context_in_headroom() {
     );
     assert!(
         case.headroom_overflow(candidate_tokens + context_tokens) > 0,
-        "the restored context must overflow: candidate={candidate_tokens} \
+        "the active context must overflow: candidate={candidate_tokens} \
          context={context_tokens} limit={auto_compact_limit}"
     );
 
@@ -785,7 +786,7 @@ async fn complete_install_counts_restored_additional_context_in_headroom() {
             .filter(|item| item.id().is_some_and(|id| context_ids.contains(&id)))
             .count(),
         RESTORED_CONTEXT_KEYS,
-        "the installer restores every active context item"
+        "the installed candidate keeps every active context item"
     );
     let installed_tokens = estimate_candidate_request_tokens(
         history.annotated_items(),

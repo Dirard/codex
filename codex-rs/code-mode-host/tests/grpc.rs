@@ -1661,7 +1661,7 @@ async fn grpc_preserves_structured_all_tools_metadata() -> Result<()> {
         .create_session()
         .await
         .map_err(anyhow::Error::msg)?;
-    let mut request = request("text(ALL_TOOLS);");
+    let mut request = request("text(EXEC_TOOLS);");
     let mut echo = tool("echo");
     echo.description = "Echo tool guidance".to_string();
     echo.signature = Some("echo(args: { value: string }): Promise<string>;".to_string());

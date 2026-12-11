@@ -381,6 +381,8 @@ impl EventProcessorWithJsonOutput {
             | ThreadItemPayload::EnteredReviewMode { .. }
             | ThreadItemPayload::ExitedReviewMode { .. }
             | ThreadItemPayload::ContextCompaction { .. } => None,
+            // Fork: workflow runs are not exec JSONL items (dynamic workflow, R8.3).
+            ThreadItemPayload::Workflow(_) => None,
         }
     }
 

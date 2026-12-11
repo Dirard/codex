@@ -24,7 +24,6 @@ use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use codex_apply_patch::ApplyPatchAction;
 use codex_apply_patch::ApplyPatchFileChange;
-use codex_apply_patch::MaybeApplyPatchVerified;
 use codex_protocol::ThreadId;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
@@ -91,10 +90,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             handle_apply(invocation)
                 .await
@@ -231,7 +227,7 @@ async fn handle_apply(invocation: ToolInvocation) -> Result<FunctionToolOutput, 
             step_context: Arc::clone(&step_context),
             cancellation_token,
             tracker,
-            call_id,
+            call_id: call_id.into(),
             tool_name,
             binding: Arc::clone(&binding),
             environment,
@@ -377,11 +373,15 @@ async fn apply_branch(call: ApplyCall) -> Result<String, FunctionCallError> {
     let patch = match run_pre_tool_use_hooks(
         &session,
         step_context.as_ref(),
-        call_id.clone(),
-        &HookToolName::apply_patch(),
-        &serde_json::json!({ "command": merged_patch }),
+        &call_id,
+        /*parent_tool_use_id*/ None,
+        &crate::tools::registry::PreToolUsePayload {
+            tool_name: HookToolName::apply_patch(),
+            tool_input: serde_json::json!({ "command": merged_patch }),
+        },
         /*tool_cwd*/ None,
         &hook_environments,
+        crate::hook_runtime::PreToolUseContextPolicy::Publish,
     )
     .await
     {
@@ -449,6 +449,7 @@ async fn apply_branch(call: ApplyCall) -> Result<String, FunctionCallError> {
             tool_cwd: None,
             tool_name: HookToolName::apply_patch(),
             tool_use_id: call_id,
+            parent_tool_use_id: None,
             tool_input: serde_json::json!({ "command": patch }),
             tool_response: serde_json::Value::String(content.clone()),
         },
@@ -653,16 +654,12 @@ async fn verified_action(
         match codex_apply_patch::verify_apply_patch_args(args, &cwd, fs.as_ref(), Some(&sandbox))
             .await
         {
-            MaybeApplyPatchVerified::Body(action) => action,
-            MaybeApplyPatchVerified::CorrectnessError(err) => {
+            Ok(action) => action,
+            Err(err) => {
                 return Err(refuse(
                     "the merged files",
                     &format!("the merge result because your files changed meanwhile ({err})"),
                 ));
-            }
-            MaybeApplyPatchVerified::ShellParseError(_)
-            | MaybeApplyPatchVerified::NotApplyPatch => {
-                return Err(refuse("the merged files", "this change"));
             }
         };
     let Some(merge) = merge else {
@@ -972,7 +969,10 @@ fn failed_write_message(
     err: &FunctionCallError,
     rollback: &RollBack,
 ) -> String {
-    let (FunctionCallError::RespondToModel(error) | FunctionCallError::Fatal(error)) = err;
+    let (FunctionCallError::RespondToModel(error)
+    | FunctionCallError::FailedBeforeExecution(error)
+    | FunctionCallError::Blocked(error)
+    | FunctionCallError::Fatal(error)) = err;
     let error = error.trim();
     let display = |path: &Path| {
         path.strip_prefix(binding.source_root.as_path())

@@ -354,7 +354,7 @@ async fn namespace_init_dies_with_killed_sandbox_launcher() {
     let mut command = linux_sandbox_command(
         &["bash", "-c", &script],
         &PermissionProfile::read_only(),
-        /*allow_network_for_proxy*/ false,
+        /*loopback_ports*/ None,
         env,
     );
     command.process_group(0);

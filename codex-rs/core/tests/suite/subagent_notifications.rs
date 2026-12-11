@@ -2496,10 +2496,7 @@ async fn multi_agent_v2_plaintext_spawn_delivers_task_to_custom_provider() -> Re
 
     test.submit_turn(TURN_1_PROMPT).await?;
 
-    let child_request = wait_for_requests(&child_request_log)
-        .await?
-        .pop()
-        .expect("custom provider child request");
+    let child_request = wait_for_child_request(&child_request_log).await?;
     assert_eq!(child_request.body_json()["model"], CHILD_MODEL);
     assert_eq!(
         strip_response_item_ids_from_json(strip_metadata_from_json(Value::Array(

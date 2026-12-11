@@ -609,6 +609,9 @@ async fn collect_compaction_output(
     })
 }
 
+// Fork: the headroom loop needs the input borrowed as two slices and its own retained budget,
+// two arguments beyond upstream's seven; regrouping them would reshape upstream's parameters.
+#[allow(clippy::too_many_arguments)]
 fn build_v2_compacted_history(
     active: &ActiveInputContext<'_>,
     // Fork: borrowed input and a retained budget let the headroom loop rebuild the candidate.

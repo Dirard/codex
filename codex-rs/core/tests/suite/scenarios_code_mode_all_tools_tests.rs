@@ -77,7 +77,7 @@ async fn code_mode_all_tools_schema(
                     "exec",
                     r#"
 const names = ["view_image", "apply_patch", "mcp__catalog__echo", "exec_command", "write_stdin"];
-const entries = names.map(name => ALL_TOOLS.find(tool => tool.name === name));
+const entries = names.map(name => EXEC_TOOLS.find(tool => tool.name === name));
 text(JSON.stringify(entries, null, 2));
 const echo = entries[2];
 text({echo: (await tools[echo.name]({message: "catalog works"})).structuredContent.echo});

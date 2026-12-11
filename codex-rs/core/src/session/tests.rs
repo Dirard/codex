@@ -1,6 +1,4 @@
 use crate::McpRefreshReason;
-use crate::SleepFuture;
-use crate::SleepRequest;
 use crate::agent::LocalAgentControl;
 use codex_mcp::McpServerKey;
 use codex_protocol::ContextWindowId;
@@ -12479,6 +12477,7 @@ async fn private_event_delivery_preserves_observer_order_and_host_status(
         EventMsg::TurnAborted(TurnAbortedEvent {
             root_turn_id: None,
             turn_id: Some("private-turn".to_string()),
+            client_turn_id: None,
             reason: TurnAbortReason::Interrupted,
             error: None,
             started_at: None,

@@ -19,7 +19,9 @@ pub(crate) mod store;
 
 use std::borrow::Cow;
 
+use codex_code_mode::CodeModeToolResult;
 use codex_features::Feature;
+use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
@@ -136,7 +138,21 @@ fn model_item_is_cut(result: &AnyToolResult, truncation: OutputTruncation, full:
 /// one the script would receive, so the call's own `max_output_tokens` is taken into account.
 fn script_text_is_cut(result: &AnyToolResult, full: &str) -> bool {
     let value = result.result.code_mode_result(&result.payload);
-    script_text(&value).is_some_and(|text| !text.contains(full))
+    script_text(code_mode_json(&value)).is_some_and(|text| !text.contains(full))
+}
+
+/// The script-visible JSON of a Code Mode result, whichever format it carries.
+fn code_mode_json(result: &CodeModeToolResult) -> &JsonValue {
+    match result {
+        CodeModeToolResult::Json(value) | CodeModeToolResult::McpCallToolResult(value) => value,
+    }
+}
+
+/// [`code_mode_json`], to append the notice to.
+fn code_mode_json_mut(result: &mut CodeModeToolResult) -> &mut JsonValue {
+    match result {
+        CodeModeToolResult::Json(value) | CodeModeToolResult::McpCallToolResult(value) => value,
+    }
 }
 
 /// The text of a nested result's Code Mode value that Codex may cut before the script gets it:
@@ -185,9 +201,11 @@ fn exec_command_reference(step: &StepContext, source: &ToolCallSource) -> String
 }
 
 /// Use case 3, step "find a spill directory that the step's exec_command can read": the
-/// thread directory when the step's primary environment is local, `exec_command` is available
-/// to the model (directly, through Code Mode or tool search) and its sandbox can read the
-/// directory but cannot redirect it (R3.4–R3.6).
+/// thread directory when the environment an untargeted `exec_command` runs in is local,
+/// `exec_command` is available to the model (directly, through Code Mode or tool search) and
+/// its sandbox can read the directory but cannot redirect it (R3.4–R3.6). Since upstream
+/// #65434 an untargeted call has a default environment only when one environment is selected;
+/// with several, no directory is offered, because the notice names no environment.
 fn spill_reader_dir(
     step: &StepContext,
     thread_id: codex_protocol::ThreadId,
@@ -195,15 +213,19 @@ fn spill_reader_dir(
     let exposes_exec_command = step
         .tool_router
         .exposes_tool(&ToolName::plain("exec_command"));
-    let primary = step.environments.primary().map(|environment| SpillReader {
-        remote: environment.environment().is_remote(),
-        policy: environment
-            .permission_profile_with_workspace_roots()
-            .file_system_sandbox_policy(),
-        cwd: PathUri::to_abs_path(environment.cwd())
-            .map(|cwd| cwd.as_path().to_path_buf())
-            .unwrap_or_default(),
-    });
+    let primary = step
+        .environments
+        .resolve_env(/*target*/ None)
+        .ok()
+        .map(|environment| SpillReader {
+            remote: environment.environment().is_remote(),
+            policy: environment
+                .permission_profile_with_workspace_roots()
+                .file_system_sandbox_policy(),
+            cwd: PathUri::to_abs_path(environment.cwd())
+                .map(|cwd| cwd.as_path().to_path_buf())
+                .unwrap_or_default(),
+        });
     store::reader_dir(
         primary,
         exposes_exec_command,
@@ -479,14 +501,22 @@ impl ToolOutput for SpilledToolOutput {
         self.original.post_tool_use_response(call_id, payload)
     }
 
-    fn code_mode_result(&self, payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         let mut value = self.original.code_mode_result(payload);
         if matches!(self.target, SpillTarget::Script)
-            && let Some(text) = script_text_mut(&mut value)
+            && let Some(text) = script_text_mut(code_mode_json_mut(&mut value))
         {
             append_text_notice(text, &self.notice);
         }
         value
+    }
+
+    fn mcp_result(&self) -> Option<&CallToolResult> {
+        self.original.mcp_result()
+    }
+
+    fn committed_tool_name(&self) -> Option<&str> {
+        self.original.committed_tool_name()
     }
 
     fn tool_result_metadata(&self) -> ToolResultMetadata {
@@ -553,8 +583,16 @@ impl ToolOutput for ItemTextSpill {
         self.0.post_tool_use_response(call_id, payload)
     }
 
-    fn code_mode_result(&self, payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         self.0.code_mode_result(payload)
+    }
+
+    fn mcp_result(&self) -> Option<&CallToolResult> {
+        self.0.mcp_result()
+    }
+
+    fn committed_tool_name(&self) -> Option<&str> {
+        self.0.committed_tool_name()
     }
 
     fn tool_result_metadata(&self) -> ToolResultMetadata {

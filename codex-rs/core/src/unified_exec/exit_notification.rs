@@ -1452,7 +1452,7 @@ impl super::UnifiedExecProcessManager {
         };
         if let Some(entry) = removed {
             entry.process.cancellation_token().cancel();
-            super::process_manager::unregister_network_approval_for_entry(&entry).await;
+            super::process_manager::unregister_network_approval_for_entry(&entry);
         }
     }
 }

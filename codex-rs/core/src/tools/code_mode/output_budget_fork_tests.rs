@@ -144,6 +144,8 @@ fn bundled_exec_description() -> String {
         codex_code_mode::ImageDetailVisibility::Visible,
         codex_code_mode::DeferredToolDiscovery::Catalog,
         /*incremental_exec_enabled*/ false,
+        codex_code_mode::ToolCatalogFormat::Legacy,
+        codex_code_mode::SchemaComposition::Legacy,
         /*messages*/ None,
     )
     .0

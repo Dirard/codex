@@ -958,7 +958,8 @@ impl Session {
         if active_turn.is_some() || self.turn_starts_closed() {
             return None;
         }
-        let from_recorded_mail = !self.input_queue.has_pending_mailbox_items().await;
+        // Fork: queued background notifications wake without mail (input_queue_fork.rs).
+        let from_recorded_mail = !self.input_queue.has_pending_queued_input().await;
         if from_recorded_mail {
             let mut state = self.state.lock().await;
             // An intervening turn may already have sampled the durable injection.

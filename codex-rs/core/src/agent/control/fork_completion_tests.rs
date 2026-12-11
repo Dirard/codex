@@ -127,6 +127,7 @@ async fn replaced_completion_watcher_keeps_the_newer_record() {
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
                 turn_id: turn.sub_id.clone(),
+                client_turn_id: None,
                 started_at: None,
                 last_agent_message: Some("child completion".to_string()),
                 error: None,
@@ -212,6 +213,7 @@ impl LostWake {
                 EventMsg::TurnComplete(TurnCompleteEvent {
                     root_turn_id: None,
                     turn_id: first_turn.sub_id.clone(),
+                    client_turn_id: None,
                     started_at: None,
                     last_agent_message: Some("first completion".to_string()),
                     error: None,

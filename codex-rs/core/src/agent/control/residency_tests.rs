@@ -533,6 +533,7 @@ async fn spawn_thread_spawn_agent(
             control.clone(),
             Some(parent_thread_id),
             /*inherited_exec_policy*/ None,
+            /*spawn_service_tier*/ None,
         )
         .await
         .expect("spawn thread-spawn agent");

@@ -1549,7 +1549,8 @@ pub(crate) fn fork_annotate_guardian_action(
         | PlannedActionKind::Network { json, .. } => {
             *json = guardian_action_json(&binding, std::mem::take(json));
         }
-        PlannedActionKind::ToolCall(_) => {}
+        // MCP calls, plain or encrypted (#66308), are not writes to the checkout.
+        PlannedActionKind::ToolCall(_) | PlannedActionKind::EncryptedMcp { .. } => {}
     }
 }
 

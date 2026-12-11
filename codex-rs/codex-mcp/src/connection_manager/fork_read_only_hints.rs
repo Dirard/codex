@@ -18,7 +18,7 @@ impl McpConnectionSet {
     ) -> Option<Arc<HashSet<String>>> {
         let client = &self.servers.get(server)?.connection.client;
         if let Some(context) = client.codex_apps_tools_cache_context.as_ref() {
-            let snapshot = context.current_catalog_snapshot()?;
+            let snapshot = context.published_catalog_snapshot()?;
             return Some(read_only_tool_names(snapshot.tools()));
         }
         client

@@ -51,7 +51,8 @@ impl CodeModeSessionDelegate for WorkflowCellDelegate {
         cancellation_token: CancellationToken,
     ) -> ToolInvocationFuture<'a> {
         Box::pin(async move {
-            match invocation.tool_name.name.as_str() {
+            // Host callbacks return plain JSON to the script.
+            let result = match invocation.tool_name.name.as_str() {
                 TOOL_AGENT => Ok(run_agent_call(
                     &self.session,
                     &self.step_context,
@@ -69,7 +70,8 @@ impl CodeModeSessionDelegate for WorkflowCellDelegate {
                     invocation.input,
                 ),
                 other => Err(format!("unknown workflow host call `{other}`")),
-            }
+            };
+            result.map(codex_code_mode::CodeModeToolResult::Json)
         })
     }
 

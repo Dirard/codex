@@ -476,10 +476,7 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
         ToolExposure::DirectModelOnly
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolInvocation {
                 session,
@@ -561,7 +558,7 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
             }
             // R8.3: record the start in the launching turn for clients and replay.
             let item = TurnItem::Extension(ExtensionItem::Workflow(WorkflowItem {
-                id: call_id,
+                id: call_id.into(),
                 run_id: run.id.clone(),
                 name: run.meta.name.clone(),
                 status: WorkflowRunStatus::Running,
@@ -715,7 +712,6 @@ async fn approve_run(
         .await;
     response.is_some_and(|accepted| {
         accepted
-            .response
             .answers
             .get(&question_id)
             .is_some_and(|answer| answer.answers.iter().any(|answer| answer == APPROVE))
@@ -885,10 +881,7 @@ impl ToolExecutor<ToolInvocation> for WorkflowStatusHandler {
         ToolExposure::DirectModelOnly
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolInvocation {
                 session,
@@ -988,10 +981,7 @@ impl ToolExecutor<ToolInvocation> for WorkflowCancelHandler {
         ToolExposure::DirectModelOnly
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolInvocation {
                 session,

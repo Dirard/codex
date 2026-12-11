@@ -246,6 +246,7 @@ async fn archive_and_delete_remove_journals_of_dead_processes() -> Result<()> {
             request_id,
             params: ThreadDeleteParams {
                 thread_id: deleted.clone(),
+                saved_side_chat_ids: None,
             },
         })
         .await?;

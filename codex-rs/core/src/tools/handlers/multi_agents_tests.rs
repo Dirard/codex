@@ -3421,6 +3421,7 @@ async fn multi_agent_v2_wait_agent_timeout_includes_bounded_status_snapshot() {
             msg: EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: "running-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: Some("running-turn".to_string()),
                 trace_id: None,
                 started_at: None,
@@ -3439,6 +3440,7 @@ async fn multi_agent_v2_wait_agent_timeout_includes_bounded_status_snapshot() {
             msg: EventMsg::TurnAborted(TurnAbortedEvent {
                 root_turn_id: None,
                 turn_id: Some("interrupted-turn".to_string()),
+                client_turn_id: None,
                 started_at: None,
                 reason: TurnAbortReason::Interrupted,
                 error: None,

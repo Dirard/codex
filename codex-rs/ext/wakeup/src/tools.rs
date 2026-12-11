@@ -19,6 +19,7 @@ use codex_extension_api::ToolSpec;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
+use codex_tools::CodeModeToolResult;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiNamespace;
 use codex_tools::ResponsesApiNamespaceTool;
@@ -149,8 +150,8 @@ impl ToolOutput for TextOutput {
         }
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> serde_json::Value {
-        serde_json::Value::String(self.text.clone())
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+        CodeModeToolResult::from(serde_json::Value::String(self.text.clone()))
     }
 }
 
@@ -193,7 +194,7 @@ pub(crate) struct ScheduleWakeupTool {
     pub(crate) state: Arc<WakeupThreadState>,
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for ScheduleWakeupTool {
+impl ToolExecutor for ScheduleWakeupTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced(CLOCK_NAMESPACE, SCHEDULE_WAKEUP_TOOL_NAME)
     }
@@ -207,10 +208,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ScheduleWakeupTool {
     }
 
     /// Check the arguments, the loop mode and the chain's limits, then schedule (UC2).
-    fn handle<'a>(&'a self, invocation: ToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, invocation: ToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async move {
             let args = parse_schedule_args(function_arguments(&invocation)?)
                 .map_err(FunctionCallError::RespondToModel)?;
@@ -227,7 +225,7 @@ pub(crate) struct CancelWakeupTool {
     pub(crate) state: Arc<WakeupThreadState>,
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for CancelWakeupTool {
+impl ToolExecutor for CancelWakeupTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced(CLOCK_NAMESPACE, CANCEL_WAKEUP_TOOL_NAME)
     }
@@ -241,10 +239,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for CancelWakeupTool {
     }
 
     /// Stop the timer and the loop; the model cancelled it, so no notice follows (UC4).
-    fn handle<'a>(&'a self, invocation: ToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, invocation: ToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async move {
             let _ = function_arguments(&invocation)?;
             let cancelled = self.state.cancel(CancelReason::Model);

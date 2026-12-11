@@ -298,6 +298,7 @@ macro_rules! go_manifest_client_request_entries {
                 serialization: $serialization:ident $( ( $($serialization_args:tt)* ) )?,
                 $(manual_payload_conversion: $manual_payload_conversion:ident,)?
                 response: $response:ty,
+                $(stable_schema: $stable_schema:ty, experimental_schema: $experimental_schema:ty,)?
             }
         ),* $(,)?
     ) => {
@@ -307,6 +308,9 @@ macro_rules! go_manifest_client_request_entries {
             let mut entries = Vec::new();
             $(
                 let method = $wire;
+                // The stable schema type names the public response in both schema sets,
+                // as upstream's `export_client_response_schemas` does.
+                let response_name = [$(stringify!($stable_schema),)? stringify!($response)][0];
                 entries.push(crate::go_manifest::RequestManifestEntry {
                     variant: stringify!($variant),
                     method,
@@ -320,11 +324,11 @@ macro_rules! go_manifest_client_request_entries {
                         method,
                         stringify!($params),
                     ),
-                    response_type: crate::go_manifest::manifest_type_name(stringify!($response)),
+                    response_type: crate::go_manifest::manifest_type_name(response_name),
                     response_schema_ref: crate::go_manifest::request_manifest_schema_ref(
                         crate::go_manifest::ProtocolDirection::ClientToServer,
                         method,
-                        stringify!($response),
+                        response_name,
                     ),
                     sdk_visibility: crate::go_manifest::request_sdk_visibility(
                         crate::go_manifest::ProtocolDirection::ClientToServer,
@@ -376,6 +380,9 @@ macro_rules! go_manifest_server_request_entries {
             let mut entries = Vec::new();
             $(
                 let method = go_manifest_method_name!($variant $(=> $wire)?);
+                // The response schema is exported as `<Variant>Response`, whatever the Rust
+                // type is called (`DynamicToolCallResult` since #63766).
+                let response_name = concat!(stringify!($variant), "Response");
                 entries.push(crate::go_manifest::RequestManifestEntry {
                     variant: stringify!($variant),
                     method,
@@ -387,11 +394,11 @@ macro_rules! go_manifest_server_request_entries {
                         method,
                         stringify!($params),
                     ),
-                    response_type: crate::go_manifest::manifest_type_name(stringify!($response)),
+                    response_type: crate::go_manifest::manifest_type_name(response_name),
                     response_schema_ref: crate::go_manifest::request_manifest_schema_ref(
                         crate::go_manifest::ProtocolDirection::ServerToClient,
                         method,
-                        stringify!($response),
+                        response_name,
                     ),
                     sdk_visibility: crate::go_manifest::request_sdk_visibility(
                         crate::go_manifest::ProtocolDirection::ServerToClient,

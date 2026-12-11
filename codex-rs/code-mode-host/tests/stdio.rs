@@ -429,7 +429,7 @@ async fn remote_session_persists_values_forwards_delegates_and_controls_cells() 
 
     let mut callback_request = execute_request(
         r#"
-const echo = ALL_TOOLS.find(tool => tool.name === "echo");
+const echo = EXEC_TOOLS.find(tool => tool.name === "echo");
 text(echo);
 const result = await tools[echo.name]({ value: String(load("key")) });
 notify("notice");

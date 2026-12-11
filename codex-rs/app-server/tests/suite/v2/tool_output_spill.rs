@@ -70,6 +70,7 @@ async fn delete_removes_spill_files_and_archive_keeps_them() -> Result<()> {
             request_id,
             params: ThreadDeleteParams {
                 thread_id: deleted.clone(),
+                saved_side_chat_ids: None,
             },
         })
         .await?;

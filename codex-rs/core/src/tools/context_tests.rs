@@ -21,7 +21,7 @@ fn truncation(policy: TruncationPolicy) -> OutputTruncation {
 fn recorded_mcp_output(output: McpToolOutput) -> FunctionCallOutputPayload {
     let truncation = output.truncation;
     let response = AnyToolResult {
-        call_id: "mcp-call".to_string(),
+        call_id: "mcp-call".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },
@@ -826,7 +826,7 @@ fn exec_command_code_mode_result_ignores_model_line_limit() {
         armed_notifications: Default::default(),
     };
 
-    let result = output.code_mode_result(&payload);
+    let result = output.code_mode_result(&payload).into_json();
 
     assert_eq!(result["output"].as_str(), Some(raw_text.as_str()));
 }
@@ -855,7 +855,7 @@ fn exec_command_output_reports_armed_exit_notification() {
         armed.response_text()
     );
     assert_eq!(
-        armed.code_mode_result(&payload)["exit_notification"],
+        armed.code_mode_result(&payload).into_json()["exit_notification"],
         serde_json::json!(true)
     );
 
@@ -868,6 +868,7 @@ fn exec_command_output_reports_armed_exit_notification() {
     assert!(
         unarmed
             .code_mode_result(&payload)
+            .into_json()
             .get("exit_notification")
             .is_none()
     );
@@ -905,7 +906,7 @@ fn exec_command_output_says_how_to_arm_an_unreported_exit() {
             .contains("call write_stdin with this session_id and notify_on_exit true")
     );
     assert_eq!(
-        available.code_mode_result(&payload)["notes"],
+        available.code_mode_result(&payload).into_json()["notes"],
         serde_json::json!([EXIT_NOTIFICATION_NOT_REQUESTED_LINE])
     );
     assert!(EXIT_NOTIFICATION_ARMED_LINE.contains("continue other work or end your turn"));
@@ -983,7 +984,7 @@ fn exec_command_output_reports_the_output_watch() {
         "{text}"
     );
     assert_eq!(
-        watching.code_mode_result(&payload)["output_watch"],
+        watching.code_mode_result(&payload).into_json()["output_watch"],
         serde_json::json!("ready|ERROR")
     );
     // Review of the fixes P3-4: a pattern matched with ASCII classes says so.
@@ -1020,6 +1021,7 @@ fn exec_command_output_reports_the_output_watch() {
     assert!(
         stopped
             .code_mode_result(&payload)
+            .into_json()
             .get("output_watch")
             .is_none()
     );
@@ -1081,6 +1083,7 @@ fn exec_command_output_reports_the_output_watch() {
     assert!(
         exited
             .code_mode_result(&payload)
+            .into_json()
             .get("output_watch")
             .is_none()
     );

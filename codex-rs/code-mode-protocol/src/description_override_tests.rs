@@ -357,23 +357,24 @@ fn exec_catalog_guidance_matches_the_selected_format() {
             .lines()
             .filter(|line| {
                 line.starts_with("- Nested tool")
-                    || line.starts_with("- `ALL_TOOLS`")
+                    || line.starts_with("- `EXEC_TOOLS`")
                     || line.starts_with("To find one,")
             })
             .collect::<Vec<_>>()
             .join("\n")
     };
 
+    // Fork: the catalog global is `EXEC_TOOLS` (F7).
     insta::assert_snapshot!(catalog_guidance(crate::ToolCatalogFormat::Legacy), @r"
     - Nested tool methods take either a string or an object as their input argument.
     - Nested tools return either an object or a string, based on the description.
-    - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
-    To find one, filter `ALL_TOOLS` by `name` and `description`.
+    - `EXEC_TOOLS`: `{ name, description }` of tools in `exec`; call direct-only ones directly, not via `tools.*`.
+    To find one, filter `EXEC_TOOLS` by `name` and `description`.
     ");
     insta::assert_snapshot!(catalog_guidance(crate::ToolCatalogFormat::Structured), @r"
     - Nested tools take a string or an object. Each tool’s signature shows its argument and return types.
-    - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.
-    To find one, filter `ALL_TOOLS` by `name` and `description`.
+    - `EXEC_TOOLS`: `{ name, description, signature }` of tools in `exec`; call direct-only ones directly, not via `tools.*`.
+    To find one, filter `EXEC_TOOLS` by `name` and `description`.
     ");
 }
 

@@ -638,6 +638,7 @@ async fn remote_terminal(
         /*metrics_sidecar*/ None,
         Arc::clone(&process.output_handles().output_buffer),
         Arc::new(AtomicBool::new(false)),
+        /*exit_notifier*/ None,
     );
     let terminal = manager.resolve_terminal(process_id).await.unwrap();
     (context, terminal, observed)
@@ -648,24 +649,18 @@ async fn accepted_terminal_input_starts_the_output_window_immediately() {
     let (context, terminal, _cleanup) =
         remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;
     let manager = &context.session.services.unified_exec_manager;
-    let mut write = Box::pin(
-        manager.write_stdin(
-            &context,
-            WriteStdinRequest {
-                terminal: &terminal,
-                input: "hello\n",
-                yield_time_ms: MIN_YIELD_TIME_MS,
-                max_output_tokens: None,
-                truncation_policy: context
-                    .step_context
-                    .turn
-                    .model_info()
-                    .truncation_policy
-                    .into(),
-                interaction_event: None,
-            },
-        ),
-    );
+    let mut write = Box::pin(manager.write_stdin(
+        &context,
+        WriteStdinRequest {
+            terminal: &terminal,
+            input: "hello\n",
+            yield_time_ms: MIN_YIELD_TIME_MS,
+            max_output_tokens: None,
+            truncation: context.step_context.output_truncation(),
+            interaction_event: None,
+            notifications: Default::default(),
+        },
+    ));
     // The mock acknowledges immediately. Output can arrive anywhere in the yield window.
     let started = Instant::now();
     assert!(futures::poll!(&mut write).is_pending());
@@ -713,13 +708,9 @@ async fn cancelled_write_after_remote_exit_preserves_output_and_normal_cleanup()
         input,
         yield_time_ms: MIN_YIELD_TIME_MS,
         max_output_tokens: None,
-        truncation_policy: context
-            .step_context
-            .turn
-            .model_info()
-            .truncation_policy
-            .into(),
+        truncation: context.step_context.output_truncation(),
         interaction_event: None,
+        notifications: Default::default(),
     };
     context.step_context.turn_cancellation.cancel();
     let write = manager.write_stdin(&context, request("stale")).await;
@@ -962,14 +953,12 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
 async fn paused_output_collection_finishes_when_the_process_exits() {
     let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::<64>::default()));
     let output_notify = Arc::new(Notify::new());
-    let output_closed = Arc::new(AtomicBool::new(false));
-    let output_closed_notify = Arc::new(Notify::new());
+    let output_closed = CancellationToken::new();
     let cancellation_token = CancellationToken::new();
     let output = OutputHandles {
         output_buffer: Arc::clone(&output_buffer),
         output_notify: Arc::clone(&output_notify),
-        output_closed: Arc::clone(&output_closed),
-        output_closed_notify: Arc::clone(&output_closed_notify),
+        output_closed: output_closed.clone(),
         cancellation_token: cancellation_token.clone(),
         collection_finished: CancellationToken::new(),
         drain_policy: OutputDrainPolicy::BoundedAfterExit,
@@ -996,9 +985,8 @@ async fn paused_output_collection_finishes_when_the_process_exits() {
         .await
         .push_chunk(ExecOutputStream::Stdout, b"done");
     output_notify.notify_one();
-    output_closed.store(true, Ordering::Release);
+    output_closed.cancel();
     cancellation_token.cancel();
-    output_closed_notify.notify_waiters();
 
     let collected = tokio::time::timeout(Duration::from_secs(5), collect)
         .await

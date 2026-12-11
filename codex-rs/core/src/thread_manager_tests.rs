@@ -1208,6 +1208,7 @@ async fn child_threads_inherit_parent_dynamic_tools() {
                     "properties": {},
                     "additionalProperties": false
                 }),
+                output_schema: None,
                 defer_loading: false,
             },
         )],
@@ -1235,6 +1236,7 @@ async fn child_threads_inherit_parent_dynamic_tools() {
         manager.agent_control(),
         Some(parent.thread_id),
         /*inherited_exec_policy*/ None,
+        /*spawn_service_tier*/ None,
     ))
     .await
     .expect("start fresh child thread");
@@ -1248,6 +1250,7 @@ async fn child_threads_inherit_parent_dynamic_tools() {
         manager.agent_control(),
         Some(parent.thread_id),
         /*inherited_exec_policy*/ None,
+        /*spawn_service_tier*/ None,
     ))
     .await
     .expect("fork child thread");
@@ -3250,6 +3253,7 @@ async fn resume_active_thread_from_rollout_returns_running_thread() {
             inherited_instructions: None,
             inherited_exec_policy: None,
             client_mcp_extensions: None,
+            required_session_id: None,
         })
         .await
         .expect("identify the active thread");

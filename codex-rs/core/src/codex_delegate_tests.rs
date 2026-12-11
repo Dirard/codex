@@ -459,6 +459,7 @@ async fn delegate_dynamic_tools(
         name: "read_parent_context".to_string(),
         description: "Read parent-provided context.".to_string(),
         input_schema: serde_json::json!({"type": "object", "properties": {}}),
+        output_schema: None,
         defer_loading: false,
     })];
     let (parent_session, parent_ctx, _rx_events) =

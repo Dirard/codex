@@ -358,7 +358,7 @@ async fn placement_and_personality_ignore_the_style() -> Result<()> {
             if let Some(messages) = model_info.model_messages.as_mut() {
                 messages.instructions_template = Some(
                     "Base instructions\n# Personality\nBaked personality\n# General\nGeneral"
-                        .to_string(),
+                        .into(),
                 );
             }
         },

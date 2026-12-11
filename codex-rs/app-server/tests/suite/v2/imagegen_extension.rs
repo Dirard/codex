@@ -1152,7 +1152,7 @@ async fn deferred_gif_edit_from_code_mode_preserves_animation_and_api_defaults()
                     call_id,
                     "exec",
                     r#"
-const imagegen = ALL_TOOLS.find(tool => tool.name === "image_gen__imagegen");
+const imagegen = EXEC_TOOLS.find(tool => tool.name === "image_gen__imagegen");
 const result = await tools[imagegen.name]({
   prompt: "animate the attached image",
   gif: {},

@@ -1849,6 +1849,7 @@ async fn cancelled_cold_resume_finishes_residency_accounting() {
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
                 turn_id: terminal_turn.sub_id.clone(),
+                client_turn_id: None,
                 started_at: None,
                 last_agent_message: Some("done".to_string()),
                 error: None,
@@ -1881,12 +1882,7 @@ async fn cancelled_cold_resume_finishes_residency_accounting() {
         .admit_start()
         .expect("reserve tree membership");
     let eviction_slot = control
-        .reserve_v2_residency_slot(
-            &state,
-            &config,
-            &membership,
-            /*protected_thread_id*/ None,
-        )
+        .reserve_v2_residency_slot(&state, &config, &membership, ThreadId::new())
         .await
         .expect("cold eviction slot");
     drop(eviction_slot);
@@ -1923,7 +1919,7 @@ async fn cancelled_cold_resume_finishes_residency_accounting() {
         spawned_agent.thread_id
     );
     let Err(err) = control
-        .reserve_v2_residency_slot(&state, &config, &membership, Some(spawned_agent.thread_id))
+        .reserve_v2_residency_slot(&state, &config, &membership, spawned_agent.thread_id)
         .await
     else {
         panic!("resumed protected thread should consume the only residency slot");
@@ -2923,6 +2919,7 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
             name: "inherited_echo".to_string(),
             description: "Return a message.".to_string(),
             input_schema: serde_json::json!({"type": "object", "properties": {}}),
+            output_schema: None,
             defer_loading: false,
         },
     )];
@@ -5222,6 +5219,7 @@ async fn multi_agent_v2_terminal_error_is_published_after_parent_mailbox() {
             EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: tester_turn.sub_id.clone(),
+                client_turn_id: None,
                 root_turn_id: Some(tester_turn.sub_id.clone()),
                 trace_id: None,
                 started_at: None,
@@ -5244,7 +5242,6 @@ async fn multi_agent_v2_terminal_error_is_published_after_parent_mailbox() {
                 misalignment: None,
                 message: "terminal-error-marker".to_string(),
                 codex_error_info: Some(CodexErrorInfo::InternalServerError),
-                rejected_audio_file_ids: Vec::new(),
             }),
         )
         .await;
@@ -5283,6 +5280,7 @@ async fn multi_agent_v2_terminal_error_is_published_after_parent_mailbox() {
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
                 turn_id: tester_turn.sub_id.clone(),
+                client_turn_id: None,
                 started_at: None,
                 last_agent_message: Some("done".to_string()),
                 error: None,
@@ -5364,6 +5362,7 @@ async fn multi_agent_v2_terminal_error_status_waits_for_blocked_parent_delivery(
             EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: tester_turn.sub_id.clone(),
+                client_turn_id: None,
                 root_turn_id: Some(tester_turn.sub_id.clone()),
                 trace_id: None,
                 started_at: None,
@@ -5380,7 +5379,6 @@ async fn multi_agent_v2_terminal_error_status_waits_for_blocked_parent_delivery(
                 misalignment: None,
                 message: "terminal-error-marker".to_string(),
                 codex_error_info: Some(CodexErrorInfo::InternalServerError),
-                rejected_audio_file_ids: Vec::new(),
             }),
         )
         .await;
@@ -5405,6 +5403,7 @@ async fn multi_agent_v2_terminal_error_status_waits_for_blocked_parent_delivery(
                     EventMsg::TurnComplete(TurnCompleteEvent {
                         root_turn_id: None,
                         turn_id: tester_turn.sub_id.clone(),
+                        client_turn_id: None,
                         started_at: None,
                         last_agent_message: Some("done".to_string()),
                         error: None,
@@ -5501,6 +5500,7 @@ async fn followup_to_non_v2_child_notifies_parent_on_second_completion() {
             EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: first_turn.sub_id.clone(),
+                client_turn_id: None,
                 root_turn_id: Some(first_turn.sub_id.clone()),
                 trace_id: None,
                 started_at: None,
@@ -5516,6 +5516,7 @@ async fn followup_to_non_v2_child_notifies_parent_on_second_completion() {
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
                 turn_id: first_turn.sub_id.clone(),
+                client_turn_id: None,
                 started_at: None,
                 last_agent_message: Some("first completion".to_string()),
                 error: None,
@@ -5700,6 +5701,7 @@ async fn assert_followup_completion_watcher_replaces_initial_watcher(
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
                 turn_id: previous_turn_context.sub_id.clone(),
+                client_turn_id: None,
                 started_at: None,
                 last_agent_message: Some("initial completion".to_string()),
                 error: None,
@@ -5713,6 +5715,7 @@ async fn assert_followup_completion_watcher_replaces_initial_watcher(
             EventMsg::TurnAborted(TurnAbortedEvent {
                 root_turn_id: None,
                 turn_id: Some(previous_turn_context.sub_id.clone()),
+                client_turn_id: None,
                 reason: TurnAbortReason::Interrupted,
                 started_at: None,
                 error: None,
@@ -5753,6 +5756,7 @@ async fn assert_followup_completion_watcher_replaces_initial_watcher(
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
                 turn_id: followup_turn.sub_id.clone(),
+                client_turn_id: None,
                 started_at: None,
                 last_agent_message: Some("followup completion".to_string()),
                 error: None,

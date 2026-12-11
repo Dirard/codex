@@ -540,7 +540,9 @@ impl CodeModeSessionDelegate for ImmediateToolDelegate {
             {
                 Err("nested-secret-marker".to_string())
             } else {
-                Ok(invocation.input.unwrap_or(JsonValue::Null))
+                Ok(CodeModeToolResult::from(
+                    invocation.input.unwrap_or(JsonValue::Null),
+                ))
             }
         })
     }

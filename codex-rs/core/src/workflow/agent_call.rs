@@ -511,6 +511,7 @@ impl AgentCall<'_> {
                 agent_type: self.options.agent_type.clone(),
                 model: self.options.model.clone(),
                 reasoning_effort: self.options.effort.clone(),
+                service_tier: None,
                 isolation: Some(self.isolation()),
             };
             let workflow = WorkflowSpawnOptions {
@@ -1038,11 +1039,12 @@ async fn sleep_until(deadline: Option<tokio::time::Instant>) {
     }
 }
 
-/// R10.2: the child's active turn waits for an approval.
+/// R10.2: the child's active turn waits for an approval or a permission decision.
 async fn awaits_approval(thread: &CodexThread) -> bool {
     let turn_state = {
         let active = thread.session.active_turn.lock().await;
         match active.as_ref() {
+            Some(turn) if turn.prompts.fork_has_pending_permissions() => return true,
             Some(turn) => Arc::clone(&turn.turn_state),
             None => return false,
         }

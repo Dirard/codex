@@ -1203,7 +1203,7 @@ async fn insert_notifying_terminal(
                 environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
                 permissions: TerminalPermissions::for_launch(
                     turn.initial_environments
-                        .primary()
+                        .resolve_env(/*target*/ None)
                         .expect("turn environment"),
                     turn,
                     TerminalSandboxSource::Native,
@@ -1443,7 +1443,7 @@ async fn shutdown_reports_armed_terminals_it_stops() {
     }
 
     let terminated = manager
-        .terminate_all_processes(TerminationCause::Shutdown)
+        .terminate_all_processes(TerminationCause::Shutdown, /*graceful*/ false)
         .await;
     assert_eq!(
         terminated

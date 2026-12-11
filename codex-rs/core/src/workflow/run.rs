@@ -581,6 +581,7 @@ fn host_tool_definitions() -> Vec<ToolDefinition> {
             tool_name: ToolName::plain(*name),
             description: "Workflow host callback.".to_string(),
             kind: CodeModeToolKind::Function,
+            signature: None,
             input_schema: None,
             input_schema_max_bytes: None,
             output_schema: None,

@@ -56,6 +56,11 @@ impl Prompts {
         self.questions.clear();
         self.permissions.clear();
     }
+
+    /// Fork: whether a permission request waits for its decision (dynamic workflow, R10.2).
+    pub(crate) fn fork_has_pending_permissions(&self) -> bool {
+        !self.permissions.is_empty()
+    }
 }
 
 impl CodexThread {

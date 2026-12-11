@@ -409,7 +409,9 @@ async fn rebase_onto_worktree_moves_cwd_and_roots_inside_the_repository() {
         )
         .expect("rebase local environment");
 
-    let environment = rebased.primary().expect("rebased environment");
+    let environment = rebased
+        .resolve_env(/*target*/ None)
+        .expect("rebased environment");
     let expected_roots = vec![
         path("/codex/worktrees/6d88/demo"),
         path("/codex/worktrees/6d88/demo/sub"),
@@ -424,7 +426,7 @@ async fn rebase_onto_worktree_moves_cwd_and_roots_inside_the_repository() {
     // The parent's own snapshot is left untouched.
     assert_eq!(
         snapshot
-            .primary()
+            .resolve_env(/*target*/ None)
             .expect("parent environment")
             .selection
             .cwd,

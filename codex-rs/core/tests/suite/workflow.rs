@@ -14,6 +14,7 @@ use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
 use codex_workflow::RunSnapshot;
 use codex_workflow::RunStatus;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
@@ -1341,10 +1342,10 @@ async fn on_request_approval_asks_before_starting_the_run() -> Result<()> {
         },
     );
     test.codex
-        .submit(codex_protocol::protocol::Op::UserInputAnswer {
-            id: request.turn_id.clone(),
-            response: codex_protocol::request_user_input::RequestUserInputResponse { answers },
-        })
+        .answer_question(
+            &request,
+            codex_protocol::request_user_input::RequestUserInputResponse { answers },
+        )
         .await?;
     wait_for_turns(&test, 1).await;
     let output =

@@ -1505,6 +1505,7 @@ async fn explorer_calls_only_read_only_mcp_tools(explorer_profile: bool) -> Resu
                     "type": "object",
                     "properties": {"message": {"type": "string"}},
                 }),
+                output_schema: None,
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(config)
