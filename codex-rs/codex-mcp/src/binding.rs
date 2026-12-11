@@ -42,6 +42,8 @@ pub struct McpBinding {
     plugins_available: bool,
     tools: Arc<[ToolInfo]>,
     calls: HashMap<(McpServerKey, String), PreparedMcpCall>,
+    // Fork: `readOnlyHint`s of the cached tools, for read-only explorers (R2.9).
+    fork_read_only_hints: std::collections::HashSet<(McpServerKey, String)>,
 }
 
 impl McpBinding {
@@ -72,6 +74,7 @@ impl McpBinding {
             plugins_available,
             tools: tools.into(),
             calls,
+            fork_read_only_hints: Default::default(), // Fork: set by the catalog capture
         }
     }
 

@@ -499,6 +499,8 @@ impl McpConnectionSet {
             .instrument(tracing::info_span!("mcp.binding.startup_wait"))
             .await;
         let catalog = &config.mcp_server_catalog;
+        // Fork: `readOnlyHint`s of the cached tools, for read-only explorers (R2.9).
+        let fork_read_only_hints = &super::fork_read_only_hints::CachedReadOnlyHints::default();
         let server_results = join_all(server_snapshots.into_iter().map(|(server_name, view, cached_tools)| async move {
             let startup_pending = !view
                 .connection
@@ -563,6 +565,7 @@ impl McpConnectionSet {
                 cacheable = false;
             }
             if client.is_none() {
+                fork_read_only_hints.record(&view.metadata.server_key, &server_tools); // Fork: R2.9
                 for tool in &mut server_tools {
                     if let Some(annotations) = tool.tool.annotations.as_mut() {
                         annotations.read_only_hint = None;
@@ -686,6 +689,7 @@ impl McpConnectionSet {
             tools,
             calls,
         );
+        let binding = binding.fork_with_read_only_hints(fork_read_only_hints.take()); // Fork: R2.9
         (binding, cacheable)
     }
 

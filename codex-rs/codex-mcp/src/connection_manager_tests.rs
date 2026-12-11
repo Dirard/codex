@@ -5,6 +5,9 @@ use crate::McpServerKey;
 mod network_policy_tests;
 #[path = "connection_manager/startup_wait_tests.rs"]
 mod startup_wait_tests;
+// Fork: cached `readOnlyHint`s in a binding (explorer-and-questions spec, R2.9).
+#[path = "connection_manager/fork_read_only_hints_tests.rs"]
+mod fork_read_only_hints_tests;
 use crate::McpBinding;
 use crate::McpServerPermissions;
 use crate::client_tool_catalog::ClientToolCatalog;
