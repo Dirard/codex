@@ -36,5 +36,8 @@ pub(crate) fn make_test_tui_with_size(size: Size) -> io::Result<Tui> {
         stderr_guard,
     );
     tui.clipboard = ClipboardWorker::in_memory(tui.frame_requester());
+    // Fork: as on CI, tests never see the host's PRIMARY selection, which `Tui::new` detects
+    // from DISPLAY/WAYLAND_DISPLAY (the test App used to pin it off before upstream moved it).
+    tui.primary_selection = Default::default();
     Ok(tui)
 }

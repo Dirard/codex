@@ -4466,17 +4466,17 @@ async fn manual_remote_compact_advice_respects_retry_limit(max_retries: u64) {
     assert_eq!(models, vec!["gpt-5.4"; (max_retries + 1) as usize]);
 }
 
-/// Fork: headerless overloads retry with backoff within the overload budget. Remote V2 caps
-/// stream retries at two, and the capacity floor raises an unset budget, or an explicit one at
-/// least as large as the floor (the default five included), to three; a smaller explicit
-/// budget is honored exactly.
-#[test_case::test_case(None, 3; "unset_uses_floor")]
-#[test_case::test_case(Some(5), 3; "explicit_default_uses_floor")]
+/// Fork: headerless overloads retry with backoff within the overload budget. Manual remote
+/// compaction uses the provider's stream retry budget (the default five when unset), which is
+/// at least the capacity floor of three; a smaller explicit budget is honored exactly. Only
+/// post-turn remote compaction caps retries at two, where the floor raises them.
+#[test_case::test_case(None, 5; "unset_uses_stream_budget")]
+#[test_case::test_case(Some(5), 5; "explicit_default_uses_stream_budget")]
 #[test_case::test_case(Some(2), 2; "explicit_two_retries")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn manual_remote_compact_headerless_overload_retry_budget(
     stream_max_retries: Option<u64>,
-    floor_retries: u64,
+    max_retries: u64,
 ) {
     skip_if_no_network!();
 
@@ -4484,7 +4484,7 @@ async fn manual_remote_compact_headerless_overload_retry_budget(
     let overload = wiremock::ResponseTemplate::new(/*s*/ 503)
         .set_body_json(json!({ "error": { "code": "server_is_overloaded" } }));
     let request_log =
-        mount_response_sequence(&server, vec![overload; (floor_retries + 1) as usize]).await;
+        mount_response_sequence(&server, vec![overload; (max_retries + 1) as usize]).await;
     let mut model_provider = openai_model_provider(&server);
     model_provider.request_max_retries = Some(0);
     model_provider.stream_max_retries = stream_max_retries;
@@ -4516,11 +4516,11 @@ async fn manual_remote_compact_headerless_overload_retry_budget(
     }
     assert_eq!(
         reconnect_messages,
-        (1..=floor_retries)
-            .map(|retry| format!("Reconnecting... {retry}/{floor_retries}"))
+        (1..=max_retries)
+            .map(|retry| format!("Reconnecting... {retry}/{max_retries}"))
             .collect::<Vec<_>>()
     );
-    assert_eq!(request_log.requests().len(), (floor_retries + 1) as usize);
+    assert_eq!(request_log.requests().len(), (max_retries + 1) as usize);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

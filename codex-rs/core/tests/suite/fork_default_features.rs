@@ -249,8 +249,9 @@ fn request_tools(body: &Value) -> Vec<Value> {
 /// R7.1, R7.2: the root's first request with the production defaults and a config that names no
 /// fork feature (only `multi_agent_v2`, which the fork does not own) offers the MultiAgentV2
 /// tools under `agents` with `isolation`, explorers and `apply_agent_worktree`, the notification
-/// parameters of `exec_command` and `write_stdin`, the workflow tools, and `request_user_input`
-/// for Plan mode only. The snapshot shows any later growth of the fork's tool text.
+/// parameters of `exec_command` and `write_stdin`, and the workflow tools. Since upstream 0.177
+/// (#65952) `message_user.request_user_input` waits behind `tool_search` and is not in this
+/// request. The snapshot shows any later growth of the fork's tool text.
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn default_root_tool_list_with_fork_defaults() -> Result<()> {
@@ -299,10 +300,19 @@ async fn default_root_tool_list_with_fork_defaults() -> Result<()> {
         "workflow",
         "workflow_status",
         "workflow_cancel",
-        "request_user_input",
     ] {
         assert!(names.iter().any(|tool| tool == name), "{name} in {names:?}");
     }
+    assert!(
+        !names
+            .iter()
+            .any(|tool| tool.ends_with("request_user_input")),
+        "{names:?}"
+    );
+    assert!(
+        tools.iter().any(|tool| tool["type"] == "tool_search"),
+        "{names:?}"
+    );
     assert!(
         !names.iter().any(|tool| tool.starts_with("collaboration.")),
         "{names:?}"
@@ -314,7 +324,6 @@ async fn default_root_tool_list_with_fork_defaults() -> Result<()> {
         "notify_on_exit",
         "notify_on_output",
         "stop_output_watch",
-        "This tool is only available in Plan mode.",
     ] {
         assert!(text.contains(needle), "{needle}");
     }

@@ -774,7 +774,9 @@ async fn hook_updates_use_validated_payload_bytes_for_freshness() -> anyhow::Res
             Default::default(),
             Default::default(),
         )?;
-        let (session, mut turn) = crate::session::tests::make_session_and_context().await;
+        let (mut session, mut turn) = crate::session::tests::make_session_and_context().await;
+        // Fork: `wait_agent` lists the live agents before it waits (quiet wait).
+        let _manager = session.bind_agent_runtime_for_test();
         Arc::make_mut(&mut turn.config)
             .multi_agent_v2
             .min_wait_timeout_ms = 1;

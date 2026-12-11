@@ -6179,6 +6179,11 @@ async fn remote_resume_rejects_explicit_permission_override() -> Result<()> {
     app.config.codex_home = home.path().to_path_buf().abs();
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let backend_id = server.backend_id();
+    // Fork: configs rebuilt from disk keep the test config's upstream feature defaults
+    // (fork-features-default-on UC6); otherwise the parked root fails the feature check of
+    // `matches_backend_config` before the permission override is rejected.
+    app.cli_kv_overrides
+        .extend(codex_config::upstream_test_feature_overrides());
     app.cli_kv_overrides
         .push(("default_permissions".into(), ":workspace".into()));
     assert!(

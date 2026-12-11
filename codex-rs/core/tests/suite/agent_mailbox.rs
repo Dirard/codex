@@ -374,6 +374,26 @@ async fn v3_message_wakes_require_a_slot_only_for_idle_workers() -> Result<()> {
         .await
     };
     wait(SECOND_TASK, "spawn-second").await;
+    // Fork: `wait_agent` without active descendants answers `No active agents.` at once
+    // (quiet wait), so a waiting worker samples again before its message arrives. Keep it
+    // waiting, and thereby active, until the message is in its input.
+    let rewaits = std::sync::atomic::AtomicUsize::new(0);
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path_regex(".*/responses$"))
+        .and(|r: &wiremock::Request| {
+            has_function_call_output(r, "waiting") && !body_contains(r, ACTIVE)
+        })
+        .respond_with(move |_: &wiremock::Request| {
+            let id = format!(
+                "rewait-{}",
+                rewaits.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            );
+            let call =
+                ev_function_call_with_namespace(&id, MULTI_AGENT_V2_NAMESPACE, "wait_agent", "{}");
+            core_test_support::responses::sse_response(sse(vec![call, ev_completed(&id)]))
+        })
+        .mount(&server)
+        .await;
     spawn("spawn-second", "second", SECOND_TASK).await?;
     let second = test
         .thread_manager

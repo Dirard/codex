@@ -31,7 +31,8 @@ fn server_overloaded_floor_never_lowers_larger_budgets() {
         (0, Some(0), 0),
         (1, Some(1), 1),
         (2, Some(2), 2),
-        // Remote compaction caps stream retries at two; an explicit default stays at the floor.
+        // Post-turn remote compaction caps stream retries at two; an explicit default stays at
+        // the floor.
         (2, Some(3), 3),
         (2, Some(4), 3),
         (2, Some(5), 3),
@@ -45,7 +46,7 @@ fn server_overloaded_floor_never_lowers_larger_budgets() {
             "max_retries={max_retries} configured={configured:?}"
         );
     }
-    // Monotonic in the configured budget under the remote compaction cap.
+    // Monotonic in the configured budget under the post-turn remote compaction cap.
     let remote_cap = 2;
     let budgets = (0..=8)
         .map(|configured: u64| {

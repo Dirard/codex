@@ -592,13 +592,17 @@ decision = "prompt"
     harness.write_file("go", "").await?;
     codex.decrement_out_of_band_elicitation_count().await?;
 
-    // Keep the ID addressable until the collector delivers its result.
+    // Fork: an exited process finishes collecting while result delivery is paused
+    // (`unified_exec/process_manager_fork.rs`), so the collector releases the ID before the
+    // decline is recorded. Upstream keeps it addressable until the result is delivered.
     wait_for_terminals(0).await?;
-    assert!(
-        codex
-            .terminate_background_terminal(terminal.process_id.parse()?)
-            .await
-    );
+    let process_id = terminal.process_id.parse()?;
+    timeout(Duration::from_secs(10), async {
+        while codex.terminate_background_terminal(process_id).await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
     gate.release.notify_one();
 
     wait_for_event(codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;

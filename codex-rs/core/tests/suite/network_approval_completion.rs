@@ -741,9 +741,13 @@ with socket.create_connection(("127.0.0.1", {port})) as gate:
             .last_request()
             .context("missing wait result")?
             .function_call_output("observe");
+        // Fork: the unobserved nested tool outcome diagnostic (F9, code-mode-runtime
+        // `completion_diagnostic`) comes before the script error.
         assert!(
-            output["output"][1]["text"]
-                .as_str()
+            output["output"]
+                .as_array()
+                .and_then(|items| items.last())
+                .and_then(|item| item["text"].as_str())
                 .is_some_and(|text| text.starts_with("Script error:\naborted by user")),
             "{output}"
         );

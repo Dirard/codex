@@ -484,16 +484,35 @@ async fn freeform_async_message_follows_tool_mode(
     assert_eq!(outputs.function_call_output("other")["output"], "ok");
     if mode != ToolMode::Direct {
         let nested = outputs.custom_tool_call_output("nested");
-        let expected = if nested_send_available {
-            ACCEPTED
+        // Fork: a direct-only tool keeps a Code Mode stub that rejects the call with
+        // `direct_tool_required` (F7, spec_plan_fork.rs `CodeModeTools::skips`). The question
+        // stub is a function unless the question is deferred, and calling the send stub of a
+        // direct-only namespace fails the script.
+        if direct_namespace {
+            let error = nested["output"]
+                .as_array()
+                .and_then(|items| items.last())
+                .and_then(|item| item["text"].as_str())
+                .unwrap_or_default();
+            assert!(
+                error.starts_with("Script error:")
+                    && error.contains("direct_tool_required")
+                    && error.contains("message_user__send_message_to_user_async"),
+                "{nested}"
+            );
         } else {
-            "unavailable"
-        };
-        assert_eq!(
-            nested["output"][1]["text"],
-            format!("{expected}\nfalse\nundefined"),
-            "{nested}"
-        );
+            let expected = if nested_send_available {
+                ACCEPTED
+            } else {
+                "unavailable"
+            };
+            let question = if deferred { "undefined" } else { "function" };
+            assert_eq!(
+                nested["output"][1]["text"],
+                format!("{expected}\nfalse\n{question}"),
+                "{nested}"
+            );
+        }
     }
     started.sort_by(|left, right| left.id.cmp(&right.id));
     completed.sort_by(|left, right| left.id.cmp(&right.id));

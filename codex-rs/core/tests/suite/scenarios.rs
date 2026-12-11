@@ -762,7 +762,9 @@ async fn heartbeat_compaction_after_answered_user_turn() -> Result<()> {
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(|config| {
             configure_scenario_catalog(config);
-            config.model_auto_compact_token_limit = Some(2000);
+            // Fork: the replacement needs headroom below the limit (docs/fork/02 F1); at 2,000
+            // tokens the instructions and tool declarations alone leave none.
+            config.model_auto_compact_token_limit = Some(100_000);
             config.update_plan_enabled = true;
         })
         .build_with_auto_env(&server)
@@ -780,7 +782,8 @@ async fn heartbeat_compaction_after_answered_user_turn() -> Result<()> {
                     "update_plan",
                     r#"{"plan":[{"step":"Check updates","status":"in_progress"}]}"#,
                 ),
-                ev_completed_with_tokens("heartbeat", /*total_tokens*/ 3000),
+                // Fork: scaled with the limit above (F1 headroom).
+                ev_completed_with_tokens("heartbeat", /*total_tokens*/ 150_000),
             ]),
             sse(vec![
                 json!({
