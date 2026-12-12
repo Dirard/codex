@@ -104,6 +104,8 @@ fork_clippy_packages=(
   codex-history
   codex-linux-sandbox
   codex-mcp
+  codex-model-provider
+  codex-model-provider-info
   codex-models-manager
   codex-prompts
   codex-protocol
@@ -155,6 +157,8 @@ default_test_packages=(
   codex-guardian-v3
   codex-history
   codex-mcp
+  codex-model-provider
+  codex-model-provider-info
   codex-models-manager
   codex-prompts
   codex-protocol
