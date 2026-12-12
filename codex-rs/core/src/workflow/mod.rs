@@ -22,6 +22,7 @@ mod world_state;
 pub(crate) use registry::WorkflowRegistry;
 pub(crate) use resume::fork_restore_runs;
 pub(crate) use tools::LocalAgentBackend;
+pub(crate) use tools::WORKFLOW_TOOL;
 pub(crate) use tools::add_workflow_tools;
 use tools::cancel_run;
 pub(crate) use tools::workflows_available;

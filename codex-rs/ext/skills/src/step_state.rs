@@ -75,6 +75,8 @@ pub(crate) struct HostReads {
     pub(crate) snapshot: Option<Arc<HostSkillsSnapshot>>,
     // The settings tool can make its skill visible after step preparation.
     pub(crate) settings: OnceLock<SkillPackageId>,
+    // Fork: the workflow skill a step that exposes `workflow` shows (workflow-skill R3.3).
+    pub(crate) workflow_skill: OnceLock<SkillPackageId>,
 }
 
 /// Policy-checked, enabled skill routes for one step. Hidden skills remain explicitly readable.

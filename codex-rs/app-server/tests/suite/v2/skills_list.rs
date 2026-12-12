@@ -281,6 +281,68 @@ async fn skills_list_uses_each_cwds_bundled_skills_configuration() -> Result<()>
     Ok(())
 }
 
+// Fork: the bundled workflow skill is listed only where workflows are on
+// (specs/workflow-skill-2026-12-11.md, R3.4).
+#[tokio::test]
+async fn skills_list_offers_the_workflow_skill_only_with_workflows() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let workflows_cwd = TempDir::new()?;
+    let no_workflows_cwd = TempDir::new()?;
+    let no_bundled_cwd = TempDir::new()?;
+    // (cwd, bundled skills, workflows, workflow skill listed)
+    let projects = [
+        (workflows_cwd.path(), true, true, true),
+        (no_workflows_cwd.path(), true, false, false),
+        (no_bundled_cwd.path(), false, true, false),
+    ];
+
+    for (cwd, bundled, workflows, _) in projects {
+        std::fs::create_dir_all(cwd.join(".git"))?;
+        std::fs::create_dir_all(cwd.join(".codex"))?;
+        std::fs::write(
+            cwd.join(".codex/config.toml"),
+            format!("[skills.bundled]\nenabled = {bundled}\n[features]\nworkflows = {workflows}\n"),
+        )?;
+        set_project_trust_level(codex_home.path(), cwd, TrustLevel::Trusted)?;
+    }
+
+    let mut app_server = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    let request_id = app_server
+        .send_skills_list_request(SkillsListParams {
+            cwds: projects.iter().map(|(cwd, ..)| cwd.to_path_buf()).collect(),
+            force_reload: true,
+        })
+        .await?;
+    let SkillsListResponse { data } =
+        timeout(DEFAULT_TIMEOUT, app_server.read_response(request_id)).await??;
+
+    assert_eq!(data.len(), projects.len());
+    for (entry, (cwd, bundled, _, listed)) in data.iter().zip(projects) {
+        assert_eq!(entry.cwd, cwd);
+        assert_eq!(entry.errors, Vec::new());
+        assert_eq!(
+            entry
+                .skills
+                .iter()
+                .any(|skill| skill.scope == SkillScope::System),
+            bundled
+        );
+        assert_eq!(
+            entry.skills.iter().any(|skill| {
+                skill.scope == SkillScope::System && skill.name == "write-workflow-scripts"
+            }),
+            listed,
+            "{cwd:?}"
+        );
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn skills_list_runtime_enable_refreshes_shared_system_skill_cache() -> Result<()> {
     let codex_home = TempDir::new()?;

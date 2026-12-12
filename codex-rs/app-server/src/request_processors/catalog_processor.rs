@@ -8,6 +8,10 @@ use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use futures::StreamExt;
 
+// Fork: the bundled workflow skill in `skills/list` (specs/workflow-skill-2026-12-11.md).
+#[path = "catalog_processor_fork.rs"]
+mod fork;
+
 #[derive(Clone)]
 pub(crate) struct CatalogRequestProcessor {
     pub(super) outgoing: Arc<OutgoingMessageSender>,
@@ -618,6 +622,7 @@ impl CatalogRequestProcessor {
                                 || skill.name != codex_skills::SETTINGS_SKILL_NAME
                         });
                     }
+                    fork::retain_workflow_skill(&config.features, &mut skills); // Fork: R3.4
                     (
                         index,
                         codex_app_server_protocol::SkillsListEntry {

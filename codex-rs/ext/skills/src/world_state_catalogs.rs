@@ -198,6 +198,12 @@ impl<'a> CatalogRenderingContext<'a> {
                 reads.settings.get_or_init(|| skill.id.clone());
             }
         }
+        // Fork: the workflow skill in a step that exposes `workflow` (workflow-skill R3.3).
+        crate::fork::show_workflow_skill(
+            self.input.step_store,
+            &mut catalogs.host.catalog,
+            self.step_state.host_reads.as_ref(),
+        );
         if self.step_state.pathless_host_skills(self.input.step_store) {
             self.step_state
                 .apply_host_read_names(&mut catalogs.host.catalog);

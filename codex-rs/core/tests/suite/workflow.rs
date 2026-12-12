@@ -40,6 +40,9 @@ use wiremock::matchers::path_regex;
 // Fork: built-in workflows, `meta.args` and `engine` (specs/builtin-workflows-2026-11-07.md).
 #[path = "workflow_builtin.rs"]
 mod builtin;
+// Fork: the bundled `write-workflow-scripts` skill (specs/workflow-skill-2026-12-11.md).
+#[path = "workflow_skill.rs"]
+mod skill;
 
 const AGENT_MARKER: &str = "You are a workflow agent started by an orchestration script";
 const NOTIFICATION_MARKER: &str = "<workflow_notification>";

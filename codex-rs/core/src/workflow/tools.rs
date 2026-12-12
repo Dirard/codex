@@ -48,7 +48,7 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolRegistry;
 
-pub(super) const WORKFLOW_TOOL: &str = "workflow";
+pub(crate) const WORKFLOW_TOOL: &str = "workflow";
 const STATUS_TOOL: &str = "workflow_status";
 const CANCEL_TOOL: &str = "workflow_cancel";
 /// Longest `workflow_status` wait (R7.3).
@@ -70,7 +70,11 @@ const DECLINE: &str = "Cancel";
 pub(crate) struct LocalAgentBackend;
 
 /// R1.1, R1.6: register the workflow tools for root threads with MAv2, the local agent
-/// backend and a Code Mode host, as direct model tools only.
+/// backend and a Code Mode host, as direct model tools only. Use case "Модель с инструментом
+/// `workflow` читает скилл перед первым скриптом" (`specs/workflow-skill-2026-12-11.md`, UC1,
+/// R1.3): the description points to the bundled `write-workflow-scripts` skill only while
+/// bundled skills and skill instructions are on, so the pointer never names a skill that no
+/// catalog can list.
 pub(crate) fn add_workflow_tools(
     turn_context: &TurnContext,
     workflows_available: bool,
@@ -105,6 +109,8 @@ pub(crate) fn add_workflow_tools(
             worktree_isolation,
             read_only_explorers: crate::agent::explorer_profile::enabled(&turn_context.config),
             builtins: super::saved::builtins_enabled(&turn_context.config),
+            authoring_skill: turn_context.config.bundled_skills_enabled()
+                && turn_context.config.include_skill_instructions,
         },
         ToolExposure::DirectModelOnly,
     );
@@ -143,18 +149,23 @@ fn any_json(description: &str) -> JsonSchema {
     }
 }
 
-/// R1.7: the `workflow` tool description, within 1800 tokens since
-/// `specs/fork-tool-guidance-2026-11-08.md` UC3 (R3.2). It opens with when to start a workflow
+/// R1.7: the `workflow` tool description, within 1850 tokens since
+/// `specs/workflow-skill-2026-12-11.md` R1.4 (1800 since `specs/fork-tool-guidance-2026-11-08.md`
+/// UC3, R3.2). It opens with when to start a workflow
 /// without being asked and when to delegate with `spawn_agent` instead (Q8), teaches full-context
 /// prompts, `pipeline()` by default and the quality patterns, and names the `isolation` and
 /// `details` options of `agent()` only when agent worktree isolation is enabled (R3.13) and the
 /// read-only `explorer` type only with the explorer profile. With isolation it says that the
 /// notification and `workflow_status` list every isolated agent with its target (UC3, R3.1).
+/// With `authoring_skill`, a paragraph right after the opening one tells the model to read the
+/// bundled `write-workflow-scripts` skill before writing a script, unless its full text is
+/// already in context (workflow-skill UC1, R1.1, R1.2); without it the text is unchanged.
 fn workflow_description(
     max_concurrent_agents: usize,
     max_agents_per_run: usize,
     worktree_isolation: bool,
     read_only_explorers: bool,
+    authoring_skill: bool,
 ) -> String {
     let isolation_option = if worktree_isolation {
         ", `isolation: \"worktree\"` (for agents that edit files in parallel: the agent works in its own git worktree; bring its changes into your checkout with `apply_agent_worktree` and its target, not a raw `git apply`: the run's notification and `workflow_status` list every isolated agent with its target and branch; `details: true` resolves to `{answer, worktree}`: `{isolated: false}` without isolation, otherwise `{isolated: true, recorded, agent, branch, changed, files}` whose `agent` is that target, with `recorded: false` and an `error` when Codex has no details)"
@@ -166,9 +177,17 @@ fn workflow_description(
     } else {
         ""
     };
+    let skill_pointer = if authoring_skill {
+        format!(
+            "\n\nBefore writing a workflow script, read the `{}` skill in full if it is listed and its full text is not already in your context.",
+            codex_skills::WORKFLOW_SKILL_NAME
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"Run a JavaScript workflow script in the background: it orchestrates many sub-agents deterministically while you keep working, and agent answers go to the script instead of your context.
-When to use it: when a task splits into many independent pieces and separate agents clearly pay off: auditing, reviewing or searching across many files, modules or items (about five or more), independent checks of each finding, or a multi-stage find/verify/report pipeline whose intermediate results would flood your context. Then you may start one without being asked, and also when the user asks for a workflow. Every agent spends tokens, a focused explorer or worker about 15k to 30k: pass `budget_tokens` only when the user asked for a limit or the cost needs a cap, and then allow about 45k per planned agent, as a soft budget lets running agents finish past it. Not for work that one agent or a few of your own tool calls can do. Delegate one or two tasks with `spawn_agent`. Scout the items yourself first and pass them in `args`.
+When to use it: when a task splits into many independent pieces and separate agents clearly pay off: auditing, reviewing or searching across many files, modules or items (about five or more), independent checks of each finding, or a multi-stage find/verify/report pipeline whose intermediate results would flood your context. Then you may start one without being asked, and also when the user asks for a workflow. Every agent spends tokens, a focused explorer or worker about 15k to 30k: pass `budget_tokens` only when the user asked for a limit or the cost needs a cap, and then allow about 45k per planned agent, as a soft budget lets running agents finish past it. Not for work that one agent or a few of your own tool calls can do. Delegate one or two tasks with `spawn_agent`. Scout the items yourself first and pass them in `args`.{skill_pointer}
 
 The script starts with `export const meta = {{ name: "...", description: "...", phases: ["..."] }};`, a plain literal (name: letters, digits, `_`, `-`), followed by a body that may use `await` and `return`. The returned JSON value is the run result.
 
@@ -220,6 +239,9 @@ struct WorkflowStartHandler {
     read_only_explorers: bool,
     /// `builtin_workflows` is enabled for the turn (builtin-workflows UC2).
     builtins: bool,
+    /// Bundled skills and skill instructions are on, so the description points to the
+    /// `write-workflow-scripts` skill (workflow-skill UC1, R1.3).
+    authoring_skill: bool,
 }
 
 /// The `name` parameter of the `workflow` tool: saved scripts, and while
@@ -463,6 +485,7 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
                 self.max_agents_per_run,
                 self.worktree_isolation,
                 self.read_only_explorers,
+                self.authoring_skill,
             ),
             JsonSchema::object(
                 properties,
@@ -1019,19 +1042,37 @@ mod tests {
     use super::*;
     use codex_utils_string::approx_token_count;
 
-    /// The description with both fork features in a given state.
+    /// The pointer paragraph of workflow-skill R1.1.
+    const SKILL_POINTER: &str = "Before writing a workflow script, read the `write-workflow-scripts` skill in full if it is listed and its full text is not already in your context.";
+
+    /// The description with both fork features in a given state, with the skill pointer as
+    /// with the production defaults (bundled skills and skill instructions on).
     fn description(worktree_isolation: bool, read_only_explorers: bool) -> String {
+        description_with(
+            worktree_isolation,
+            read_only_explorers,
+            /*authoring_skill*/ true,
+        )
+    }
+
+    fn description_with(
+        worktree_isolation: bool,
+        read_only_explorers: bool,
+        authoring_skill: bool,
+    ) -> String {
         workflow_description(
             /*max_concurrent_agents*/ 16,
             /*max_agents_per_run*/ 1000,
             worktree_isolation,
             read_only_explorers,
+            authoring_skill,
         )
     }
 
     /// R1.7: the description names the `isolation` option only when agent worktree
-    /// isolation is enabled, and every variant stays within 1800 tokens
-    /// (`specs/fork-tool-guidance-2026-11-08.md` UC3, R3.2).
+    /// isolation is enabled, and every variant, with and without the skill pointer, stays
+    /// within 1850 tokens (`specs/workflow-skill-2026-12-11.md` R1.4; 1800 before it,
+    /// `specs/fork-tool-guidance-2026-11-08.md` UC3, R3.2).
     #[test]
     fn description_names_isolation_only_when_enabled() {
         let without = description(
@@ -1056,11 +1097,58 @@ mod tests {
         }
         for worktree_isolation in [false, true] {
             for read_only_explorers in [false, true] {
-                let text = description(worktree_isolation, read_only_explorers);
+                for authoring_skill in [false, true] {
+                    let text =
+                        description_with(worktree_isolation, read_only_explorers, authoring_skill);
+                    assert!(
+                        approx_token_count(&text) <= 1850,
+                        "{} tokens",
+                        approx_token_count(&text)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Workflow-skill R1.1–R1.3, R1.5: with bundled skills and skill instructions on, one
+    /// paragraph right after the opening one points to the skill; the rest of the text is the
+    /// same as without it, and without the flag nothing names the skill.
+    #[test]
+    fn description_points_to_the_skill_only_with_the_flag() {
+        assert_eq!(
+            SKILL_POINTER,
+            format!(
+                "Before writing a workflow script, read the `{}` skill in full if it is listed and its full text is not already in your context.",
+                codex_skills::WORKFLOW_SKILL_NAME
+            )
+        );
+        for worktree_isolation in [false, true] {
+            for read_only_explorers in [false, true] {
+                let with = description_with(
+                    worktree_isolation,
+                    read_only_explorers,
+                    /*authoring_skill*/ true,
+                );
+                let without = description_with(
+                    worktree_isolation,
+                    read_only_explorers,
+                    /*authoring_skill*/ false,
+                );
+                let paragraphs = with.split("\n\n").collect::<Vec<_>>();
+                assert!(paragraphs[0].contains("When to use it:"), "{with}");
+                assert_eq!(paragraphs[1], SKILL_POINTER);
                 assert!(
-                    approx_token_count(&text) <= 1800,
-                    "{} tokens",
-                    approx_token_count(&text)
+                    paragraphs[2].starts_with("The script starts with"),
+                    "{with}"
+                );
+                assert_eq!(with.matches(codex_skills::WORKFLOW_SKILL_NAME).count(), 1);
+                assert_eq!(
+                    with.replacen(&format!("\n\n{SKILL_POINTER}"), "", 1),
+                    without
+                );
+                assert!(
+                    !without.contains(codex_skills::WORKFLOW_SKILL_NAME),
+                    "{without}"
                 );
             }
         }
@@ -1324,6 +1412,7 @@ mod tests {
             worktree_isolation: false,
             read_only_explorers: true,
             builtins: false,
+            authoring_skill: true,
         })
         .spec() else {
             panic!("a function tool");
@@ -1416,7 +1505,8 @@ mod tests {
 
     /// Builtin-workflows R2.1–R2.3, R4.3: the `name` parameter lists the built-in scripts
     /// only with the feature; otherwise the spec is the earlier one. The tool description is
-    /// the same in both cases, within 1800 tokens, and does not mention `engine`.
+    /// the same in both cases, within 1850 tokens (workflow-skill R1.4), and does not mention
+    /// `engine`; the `name` parameter does not point to the skill (workflow-skill R1.5, R1.6).
     #[test]
     fn name_lists_builtins_only_with_the_feature() {
         let spec = |builtins: bool| {
@@ -1426,6 +1516,7 @@ mod tests {
                 worktree_isolation: true,
                 read_only_explorers: true,
                 builtins,
+                authoring_skill: true,
             })
             .spec() else {
                 panic!("a function tool");
@@ -1455,8 +1546,13 @@ mod tests {
         }
         assert_eq!(with.description, without.description);
         for tool in [&with, &without] {
-            assert!(approx_token_count(&tool.description) <= 1800);
+            assert!(approx_token_count(&tool.description) <= 1850);
             assert!(!tool.description.contains("engine"), "{}", tool.description);
+            assert!(
+                !name(tool).contains(codex_skills::WORKFLOW_SKILL_NAME),
+                "{}",
+                name(tool)
+            );
         }
         let mut without_value = serde_json::to_value(&without.parameters).expect("schema");
         let mut with_value = serde_json::to_value(&with.parameters).expect("schema");

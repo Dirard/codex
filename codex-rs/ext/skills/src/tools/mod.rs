@@ -286,7 +286,9 @@ impl SkillToolContext {
             for entry in &host.entries {
                 if entry.authority.kind != SkillSourceKind::Host
                     || !entry.enabled
-                    || (!entry.prompt_visible && reads.settings.get() != Some(&entry.id))
+                    || (!entry.prompt_visible && reads.settings.get() != Some(&entry.id)
+                        // Fork: and the shown workflow skill (workflow-skill R3.3).
+                        && reads.workflow_skill.get() != Some(&entry.id))
                 {
                     continue;
                 }

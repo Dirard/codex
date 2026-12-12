@@ -108,6 +108,7 @@ pub(crate) async fn prepare_catalogs(
             runtime,
             snapshot: HostSkillsSnapshot::for_step(input.step_store, input.turn_store),
             settings: std::sync::OnceLock::new(),
+            workflow_skill: std::sync::OnceLock::new(), // Fork: workflow-skill R3.3
         });
     SkillsStepState {
         catalog_layout,

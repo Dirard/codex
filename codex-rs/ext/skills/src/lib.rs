@@ -7,6 +7,8 @@ mod catalog_state;
 mod config;
 mod extension;
 mod fragments;
+// Fork: the bundled workflow skill (specs/workflow-skill-2026-12-11.md).
+mod fork;
 mod host_aliases;
 mod host_outcome;
 mod host_prompt;
@@ -75,6 +77,9 @@ pub struct PathlessHostSkills;
 
 /// This step exposes both tools used by the bundled settings skill.
 pub struct ShowSettingsSkill;
+
+// Fork: the bundled workflow skill (specs/workflow-skill-2026-12-11.md, R3.2).
+pub use fork::ShowWorkflowSkill;
 
 /// Selected environments whose discovery can use a turn-scoped filesystem grant.
 pub struct TurnSkillFilesystemGrants {

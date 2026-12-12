@@ -6,6 +6,8 @@
 //!   (`docs/fork/03-tools-mcp-code-mode.md`).
 //! - Exit notifications, the explorer profile, worktree isolation, Default-mode questions and
 //!   workflows adjust the tools they own.
+//! - A step that exposes `workflow` lists the bundled `write-workflow-scripts` skill
+//!   (`specs/workflow-skill-2026-12-11.md`, UC3).
 
 use super::*;
 
@@ -176,6 +178,19 @@ fn workflow_tools_offered(turn_context: &TurnContext, workflows_available: bool)
             .session_source
             .get_agent_path()
             .is_none_or(|path| path.is_root())
+}
+
+/// Use case "Скилл виден в каталоге только в шаге с инструментом `workflow`"
+/// (`specs/workflow-skill-2026-12-11.md`, UC3, R3.2): a step whose final tools expose
+/// `workflow` marks its step store, and the skills extension then lists the bundled
+/// `write-workflow-scripts` skill in this step's catalog and lets `skills.read` open it. The
+/// check runs on the finalized router, like workflow ultra mode's, so tool exclusions count;
+/// workflow agents and spawned sub-agents never get the tool and keep the skill explicit-only
+/// (R3.5).
+pub(super) fn mark_workflow_skill(router: &ToolRouter, step_store: &ExtensionData) {
+    if router.exposes_tool(&ToolName::plain(crate::workflow::WORKFLOW_TOOL)) {
+        step_store.insert(codex_skills_extension::ShowWorkflowSkill);
+    }
 }
 
 /// The explorer profile needs `agent_type` even without user-defined roles.

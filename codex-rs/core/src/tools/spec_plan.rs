@@ -269,6 +269,7 @@ pub(crate) fn build_tool_router(
     {
         step_store.insert(codex_skills_extension::ShowSettingsSkill);
     }
+    fork::mark_workflow_skill(&router, step_store); // Fork: workflow-skill R3.2
     Ok(router)
 }
 
