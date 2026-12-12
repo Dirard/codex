@@ -60,6 +60,12 @@ pub const SETTINGS_SKILL_NAME: &str = "match-settings-to-the-task";
 
 const SYSTEM_SKILLS_DIR: Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/src/assets/samples");
 
+// Fork: the bundled workflow skill (specs/workflow-skill-2026-12-11.md).
+mod fork;
+pub use fork::WORKFLOW_SKILL_NAME;
+pub use fork::system_skill_file;
+// Fork end
+
 const SYSTEM_SKILLS_DIR_NAME: &str = ".system";
 const SKILLS_DIR_NAME: &str = "skills";
 const SYSTEM_SKILLS_MARKER_FILENAME: &str = ".codex-system-skills.marker";
