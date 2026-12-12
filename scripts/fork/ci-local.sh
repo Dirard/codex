@@ -110,6 +110,8 @@ fork_clippy_packages=(
   codex-rollout
   codex-rollout-trace
   codex-sandboxing
+  codex-skills
+  codex-skills-extension
   codex-thread-manager-sample
   codex-thread-store
   codex-tools
@@ -159,6 +161,8 @@ default_test_packages=(
   codex-rollout
   codex-rollout-trace
   codex-sandboxing
+  codex-skills
+  codex-skills-extension
   codex-thread-manager-sample
   codex-thread-store
   codex-tools
