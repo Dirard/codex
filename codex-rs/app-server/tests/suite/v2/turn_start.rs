@@ -1274,9 +1274,12 @@ async fn turn_start_emits_thread_scoped_warning_notification_for_trimmed_skills(
     let warning: WarningNotification =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("warning")).await??;
     assert_eq!(warning.thread_id.as_deref(), Some(thread.id.as_str()));
+    // Fork: `workflows` is on by default and this config has no `[features]` table to pin it
+    // off, so the root lists the bundled `write-workflow-scripts` skill beside the `workflow`
+    // tool (specs/workflow-skill-2026-12-11.md, UC3): one more skill is trimmed than upstream's 6.
     assert_eq!(
         warning.message,
-        "Exceeded skills context budget. All skill descriptions were removed and 6 additional skills were not included in the model-visible skills list."
+        "Exceeded skills context budget. All skill descriptions were removed and 7 additional skills were not included in the model-visible skills list."
     );
 
     timeout(
