@@ -1,8 +1,8 @@
 ---
 source: core/tests/suite/scenarios_frozen_cloud_skills.rs
-expression: "context_snapshot::format_request_history_snapshot(\"Code Mode discovers the skill tools in ALL_TOOLS and reads both the skill and a supporting file.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
+expression: "context_snapshot::format_request_history_snapshot(\"Code Mode discovers the skill tools in EXEC_TOOLS and reads both the skill and a supporting file.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
-Scenario: Code Mode discovers the skill tools in ALL_TOOLS and reads both the skill and a supporting file.
+Scenario: Code Mode discovers the skill tools in EXEC_TOOLS and reads both the skill and a supporting file.
 
 ## Window 1
 Settings:
@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (3; hash=7e8127919268602d):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=5f59dc048d725777
+  tools (3; hash=e72fbe2adc1b709e):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=40d3ff150955ea9a
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
@@ -76,7 +76,7 @@ Settings:
 -- request 2 (turn) --
 04:custom_tool_call/exec:
     const ranked = typeof tools.tool_search === "function";
-    const catalog = ranked ? (await tools.tool_search({query: "skills read list installations", limit: 8})).tools : ALL_TOOLS;
+    const catalog = ranked ? (await tools.tool_search({query: "skills read list installations", limit: 8})).tools : EXEC_TOOLS;
     const skills = catalog.filter(tool => tool.name.startsWith("skills__"));
     const read = tools[skills.find(tool => tool.name === "skills__read").name];
     const main = await read({package: "c0/work"});
