@@ -163,7 +163,7 @@ func TestGeneratedNullableStableAdditions(t *testing.T) {
 		t.Fatalf("HttpOrigin = %#v, want set null", status.HttpOrigin)
 	}
 
-	var item ThreadItemEntry
+	var item ThreadListEntry
 	if err := json.Unmarshal([]byte(`{
 		"item":{"type":"contextCompaction","id":"item-1"},
 		"turnId":"turn-1","startedAtMs":1,"completedAtMs":null

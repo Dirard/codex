@@ -1118,6 +1118,12 @@ func (c RawClient) AccountWorkspaceMessagesRead(ctx context.Context) (GetWorkspa
 	return result, err
 }
 
+func (c RawClient) AccountOrganizationMessagesDismiss(ctx context.Context, params DismissOrganizationMessageParams) (DismissOrganizationMessageResponse, error) {
+	var result DismissOrganizationMessageResponse
+	err := c.sender.Call(ctx, "account/organizationMessages/dismiss", params, &result, MethodMetadataByMethod["account/organizationMessages/dismiss"])
+	return result, err
+}
+
 func (c RawClient) AccountSendAddCreditsNudgeEmail(ctx context.Context, params SendAddCreditsNudgeEmailParams) (SendAddCreditsNudgeEmailResponse, error) {
 	var result SendAddCreditsNudgeEmailResponse
 	err := c.sender.Call(ctx, "account/sendAddCreditsNudgeEmail", params, &result, MethodMetadataByMethod["account/sendAddCreditsNudgeEmail"])

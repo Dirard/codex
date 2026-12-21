@@ -2597,6 +2597,20 @@ func (v ClientRequest) AccountVoiceSettingsWriteParams() (AccountVoiceSettingsWr
 	return params, true, nil
 }
 
+func (v ClientRequest) AccountOrganizationMessagesDismissParams() (DismissOrganizationMessageParams, bool, error) {
+	if v.Method != "account/organizationMessages/dismiss" {
+		return DismissOrganizationMessageParams{}, false, nil
+	}
+	var params DismissOrganizationMessageParams
+	if len(bytes.TrimSpace(v.Params)) == 0 {
+		return params, true, DecodeError{Field: "params", Reason: "missing required field"}
+	}
+	if err := json.Unmarshal(v.Params, &params); err != nil {
+		return params, true, err
+	}
+	return params, true, nil
+}
+
 func (v ClientRequest) AccountSendAddCreditsNudgeEmailParams() (SendAddCreditsNudgeEmailParams, bool, error) {
 	if v.Method != "account/sendAddCreditsNudgeEmail" {
 		return SendAddCreditsNudgeEmailParams{}, false, nil
@@ -9825,6 +9839,7 @@ type BrowserUseRequirements struct {
 	AllowGlobalPersistentApproval Optional[bool]                              `json:"allowGlobalPersistentApproval,omitzero"`
 	AllowHistoryAccess            Optional[bool]                              `json:"allowHistoryAccess,omitzero"`
 	AllowWebmcp                   Optional[bool]                              `json:"allowWebmcp,omitzero"`
+	BypassNetworkSandboxPolicy    Optional[bool]                              `json:"bypassNetworkSandboxPolicy,omitzero"`
 	DefaultOriginPolicy           Optional[BrowserUseOriginPolicy]            `json:"defaultOriginPolicy,omitzero"`
 	DisableAutoReview             Optional[bool]                              `json:"disableAutoReview,omitzero"`
 	Extension                     Optional[BrowserUseExtensionRequirements]   `json:"extension,omitzero"`
@@ -9836,6 +9851,7 @@ var browserUseRequirementsSpec = objectSpec{
 		{name: "allowGlobalPersistentApproval"},
 		{name: "allowHistoryAccess"},
 		{name: "allowWebmcp"},
+		{name: "bypassNetworkSandboxPolicy"},
 		{name: "defaultOriginPolicy"},
 		{name: "disableAutoReview"},
 		{name: "extension"},
@@ -11522,13 +11538,15 @@ func (v *ConfigLayerSource) UnmarshalJSON(data []byte) error {
 }
 
 type ConfigReadParams struct {
-	Cwd           Optional[string]      `json:"cwd,omitzero"`
-	IncludeLayers OptionalNonNull[bool] `json:"includeLayers,omitzero"`
+	Cwd            Optional[string]      `json:"cwd,omitzero"`
+	ExcludeOrigins Optional[bool]        `json:"excludeOrigins,omitzero"`
+	IncludeLayers  OptionalNonNull[bool] `json:"includeLayers,omitzero"`
 }
 
 var configReadParamsSpec = objectSpec{
 	fields: []objectField{
 		{name: "cwd"},
+		{name: "excludeOrigins"},
 		{name: "includeLayers", flags: fieldNonNullOptional, defaultJSON: "false"},
 	},
 }
@@ -11608,6 +11626,7 @@ type ConfigRequirements struct {
 	Network                              Optional[NetworkRequirements]            `json:"network,omitzero"`
 	Otel                                 Optional[OtelRequirements]               `json:"otel,omitzero"`
 	SqliteHome                           Optional[string]                         `json:"sqliteHome,omitzero"`
+	WorkspaceAnnouncements               Optional[[]WorkspaceAnnouncement]        `json:"workspaceAnnouncements,omitzero"`
 }
 
 var configRequirementsSpec = objectSpec{
@@ -11648,6 +11667,7 @@ var configRequirementsSpec = objectSpec{
 		{name: "network"},
 		{name: "otel"},
 		{name: "sqliteHome"},
+		{name: "workspaceAnnouncements"},
 	},
 }
 
@@ -12302,6 +12322,49 @@ const (
 	DesktopOnboardingEntrypointLifeSciences DesktopOnboardingEntrypoint = "life_sciences"
 )
 
+type DismissOrganizationMessageParams struct {
+	MessageID string `json:"messageId"`
+	ScopeID   string `json:"scopeId"`
+}
+
+var dismissOrganizationMessageParamsSpec = objectSpec{
+	fields: []objectField{
+		{name: "messageId", flags: fieldRequired | fieldRejectNull},
+		{name: "scopeId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v DismissOrganizationMessageParams) MarshalJSON() ([]byte, error) {
+	type wire DismissOrganizationMessageParams
+	return json.Marshal(wire(v))
+}
+
+func (v *DismissOrganizationMessageParams) UnmarshalJSON(data []byte) error {
+	type wire DismissOrganizationMessageParams
+	return decodeObject(data, &dismissOrganizationMessageParamsSpec, (*wire)(v))
+}
+
+type DismissOrganizationMessageResponse map[string]json.RawMessage
+
+func (v DismissOrganizationMessageResponse) MarshalJSON() ([]byte, error) {
+	if v == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(map[string]json.RawMessage(v))
+}
+
+func (v *DismissOrganizationMessageResponse) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return DecodeError{Field: "", Reason: "cannot be null"}
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = DismissOrganizationMessageResponse(raw)
+	return nil
+}
+
 type DynamicToolCallOutputContentItem struct {
 	AudioURL  OptionalNonNull[string] `json:"audioUrl,omitzero"`
 	ImageURL  OptionalNonNull[string] `json:"imageUrl,omitzero"`
@@ -12723,6 +12786,8 @@ func (v *EnvironmentInfoResponse) UnmarshalJSON(data []byte) error {
 	return decodeObject(data, &environmentInfoResponseSpec, (*wire)(v))
 }
 
+type EnvironmentPathUri string
+
 type EnvironmentShellInfo struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
@@ -12915,15 +12980,19 @@ func (v *ExperimentalFeatureEnablementSetResponse) UnmarshalJSON(data []byte) er
 }
 
 type ExperimentalFeatureListParams struct {
-	Cursor   Optional[string] `json:"cursor,omitzero"`
-	Limit    Optional[uint32] `json:"limit,omitzero"`
-	ThreadID Optional[string] `json:"threadId,omitzero"`
+	Compact  Optional[bool]     `json:"compact,omitzero"`
+	Cursor   Optional[string]   `json:"cursor,omitzero"`
+	Limit    Optional[uint32]   `json:"limit,omitzero"`
+	Names    Optional[[]string] `json:"names,omitzero"`
+	ThreadID Optional[string]   `json:"threadId,omitzero"`
 }
 
 var experimentalFeatureListParamsSpec = objectSpec{
 	fields: []objectField{
+		{name: "compact"},
 		{name: "cursor"},
 		{name: "limit"},
+		{name: "names"},
 		{name: "threadId"},
 	},
 }
@@ -12951,14 +13020,16 @@ func (v *ExperimentalFeatureListParams) UnmarshalJSON(data []byte) error {
 }
 
 type ExperimentalFeatureListResponse struct {
-	Data       []ExperimentalFeature `json:"data"`
-	NextCursor Optional[string]      `json:"nextCursor,omitzero"`
+	Data       []ExperimentalFeature                       `json:"data"`
+	NextCursor Optional[string]                            `json:"nextCursor,omitzero"`
+	States     OptionalNonNull[[]ExperimentalFeatureState] `json:"states,omitzero"`
 }
 
 var experimentalFeatureListResponseSpec = objectSpec{
 	fields: []objectField{
 		{name: "data", flags: fieldRequired | fieldRejectNull},
 		{name: "nextCursor"},
+		{name: "states", flags: fieldNonNullOptional},
 	},
 }
 
@@ -12981,6 +13052,8 @@ const (
 	ExperimentalFeatureStageDeprecated       ExperimentalFeatureStage = "deprecated"
 	ExperimentalFeatureStageRemoved          ExperimentalFeatureStage = "removed"
 )
+
+type ExperimentalFeatureState = json.RawMessage
 
 type ExternalAgentConfigDetectParams struct {
 	Cwds              Optional[[]string]    `json:"cwds,omitzero"`
@@ -13493,6 +13566,28 @@ const (
 	ExternalAgentImportedConnectorSourceRemoteMcpServersConfig ExternalAgentImportedConnectorSource = "remoteMcpServersConfig"
 )
 
+type FeedbackModelRequestShare struct {
+	ChatgptAccountID string `json:"chatgptAccountId"`
+	UserID           string `json:"userId"`
+}
+
+var feedbackModelRequestShareSpec = objectSpec{
+	fields: []objectField{
+		{name: "chatgptAccountId", flags: fieldRequired | fieldRejectNull},
+		{name: "userId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v FeedbackModelRequestShare) MarshalJSON() ([]byte, error) {
+	type wire FeedbackModelRequestShare
+	return json.Marshal(wire(v))
+}
+
+func (v *FeedbackModelRequestShare) UnmarshalJSON(data []byte) error {
+	type wire FeedbackModelRequestShare
+	return decodeObject(data, &feedbackModelRequestShareSpec, (*wire)(v))
+}
+
 type FeedbackRequirements struct {
 	Enabled Optional[bool] `json:"enabled,omitzero"`
 }
@@ -13570,12 +13665,13 @@ func (v *FeedbackSaveResponse) UnmarshalJSON(data []byte) error {
 }
 
 type FeedbackUploadParams struct {
-	Classification string                      `json:"classification"`
-	ExtraLogFiles  Optional[[]string]          `json:"extraLogFiles,omitzero"`
-	IncludeLogs    OptionalNonNull[bool]       `json:"includeLogs,omitzero"`
-	Reason         Optional[string]            `json:"reason,omitzero"`
-	Tags           Optional[map[string]string] `json:"tags,omitzero"`
-	ThreadID       Optional[string]            `json:"threadId,omitzero"`
+	Classification    string                              `json:"classification"`
+	ExtraLogFiles     Optional[[]string]                  `json:"extraLogFiles,omitzero"`
+	IncludeLogs       OptionalNonNull[bool]               `json:"includeLogs,omitzero"`
+	ModelRequestShare Optional[FeedbackModelRequestShare] `json:"modelRequestShare,omitzero"`
+	Reason            Optional[string]                    `json:"reason,omitzero"`
+	Tags              Optional[map[string]string]         `json:"tags,omitzero"`
+	ThreadID          Optional[string]                    `json:"threadId,omitzero"`
 }
 
 var feedbackUploadParamsSpec = objectSpec{
@@ -13583,6 +13679,7 @@ var feedbackUploadParamsSpec = objectSpec{
 		{name: "classification", flags: fieldRequired | fieldRejectNull},
 		{name: "extraLogFiles"},
 		{name: "includeLogs", flags: fieldNonNullOptional, defaultJSON: "false"},
+		{name: "modelRequestShare"},
 		{name: "reason"},
 		{name: "tags"},
 		{name: "threadId"},
@@ -13866,9 +13963,10 @@ func (v *FileSystemSpecialPath) UnmarshalJSON(data []byte) error {
 }
 
 type FileUpdateChange struct {
-	Diff string          `json:"diff"`
-	Kind PatchChangeKind `json:"kind"`
-	Path string          `json:"path"`
+	Diff    string                       `json:"diff"`
+	Kind    PatchChangeKind              `json:"kind"`
+	Path    string                       `json:"path"`
+	PathUri Optional[EnvironmentPathUri] `json:"pathUri,omitzero"`
 }
 
 var fileUpdateChangeSpec = objectSpec{
@@ -13876,6 +13974,7 @@ var fileUpdateChangeSpec = objectSpec{
 		{name: "diff", flags: fieldRequired | fieldRejectNull},
 		{name: "kind", flags: fieldRequired | fieldRejectNull},
 		{name: "path", flags: fieldRequired | fieldRejectNull},
+		{name: "pathUri"},
 	},
 }
 
@@ -14498,6 +14597,14 @@ func (v *FunctionCallOutputContentItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type FunctionCallOutputKind string
+
+const (
+	FunctionCallOutputKindToolResult FunctionCallOutputKind = "toolResult"
+	FunctionCallOutputKindDelegation FunctionCallOutputKind = "delegation"
+	FunctionCallOutputKindAutomation FunctionCallOutputKind = "automation"
+)
+
 type GatewayAuth struct {
 	EnvKey  Optional[string]        `json:"envKey,omitzero"`
 	Mode    OptionalNonNull[string] `json:"mode,omitzero"`
@@ -14867,6 +14974,28 @@ func (v *GatewayOAuthTarget) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type GatewayOrganizationMessageState struct {
+	DismissedMessageID Optional[string] `json:"dismissedMessageId,omitzero"`
+	ScopeID            string           `json:"scopeId"`
+}
+
+var gatewayOrganizationMessageStateSpec = objectSpec{
+	fields: []objectField{
+		{name: "dismissedMessageId"},
+		{name: "scopeId", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v GatewayOrganizationMessageState) MarshalJSON() ([]byte, error) {
+	type wire GatewayOrganizationMessageState
+	return json.Marshal(wire(v))
+}
+
+func (v *GatewayOrganizationMessageState) UnmarshalJSON(data []byte) error {
+	type wire GatewayOrganizationMessageState
+	return decodeObject(data, &gatewayOrganizationMessageStateSpec, (*wire)(v))
+}
+
 type GcpProviderID string
 
 const (
@@ -15088,13 +15217,15 @@ func (v *GetAccountTokenUsageResponse) UnmarshalJSON(data []byte) error {
 }
 
 type GetWorkspaceMessagesResponse struct {
-	FeatureEnabled bool               `json:"featureEnabled"`
-	Messages       []WorkspaceMessage `json:"messages"`
+	FeatureEnabled bool                                      `json:"featureEnabled"`
+	Gateway        Optional[GatewayOrganizationMessageState] `json:"gateway,omitzero"`
+	Messages       []WorkspaceMessage                        `json:"messages"`
 }
 
 var getWorkspaceMessagesResponseSpec = objectSpec{
 	fields: []objectField{
 		{name: "featureEnabled", flags: fieldRequired | fieldRejectNull},
+		{name: "gateway"},
 		{name: "messages", flags: fieldRequired | fieldRejectNull},
 	},
 }
@@ -16314,13 +16445,15 @@ func (v *ImageGenerationFailure) UnmarshalJSON(data []byte) error {
 }
 
 type ImageGenerationInputImage struct {
-	Path   LegacyAppPathString `json:"path"`
-	Sha256 string              `json:"sha256"`
+	Path    LegacyAppPathString          `json:"path"`
+	PathUri Optional[EnvironmentPathUri] `json:"pathUri,omitzero"`
+	Sha256  string                       `json:"sha256"`
 }
 
 var imageGenerationInputImageSpec = objectSpec{
 	fields: []objectField{
 		{name: "path", flags: fieldRequired | fieldRejectNull},
+		{name: "pathUri"},
 		{name: "sha256", flags: fieldRequired | fieldRejectNull},
 	},
 }
@@ -18096,6 +18229,30 @@ const (
 	MergeStrategyUpsert  MergeStrategy = "upsert"
 )
 
+type MessageFileEnvironment struct {
+	Cwd            Optional[LegacyAppPathString] `json:"cwd,omitzero"`
+	EnvironmentID  string                        `json:"environmentId"`
+	WorkspaceRoots []LegacyAppPathString         `json:"workspaceRoots"`
+}
+
+var messageFileEnvironmentSpec = objectSpec{
+	fields: []objectField{
+		{name: "cwd"},
+		{name: "environmentId", flags: fieldRequired | fieldRejectNull},
+		{name: "workspaceRoots", flags: fieldRequired | fieldRejectNull},
+	},
+}
+
+func (v MessageFileEnvironment) MarshalJSON() ([]byte, error) {
+	type wire MessageFileEnvironment
+	return json.Marshal(wire(v))
+}
+
+func (v *MessageFileEnvironment) UnmarshalJSON(data []byte) error {
+	type wire MessageFileEnvironment
+	return decodeObject(data, &messageFileEnvironmentSpec, (*wire)(v))
+}
+
 type MessagePhase string
 
 const (
@@ -19174,6 +19331,7 @@ type OtelRequirements struct {
 	LogSseDeltas                   Optional[bool]                         `json:"log_sse_deltas,omitzero"`
 	LogUserPrompt                  Optional[bool]                         `json:"log_user_prompt,omitzero"`
 	MetricsExporter                Optional[OtelExporter]                 `json:"metrics_exporter,omitzero"`
+	ResourceAttributes             Optional[map[string]string]            `json:"resource_attributes,omitzero"`
 	SpanAttributes                 Optional[map[string]string]            `json:"span_attributes,omitzero"`
 	ToolResult                     Optional[OtelToolResultLogConfig]      `json:"tool_result,omitzero"`
 	TraceExporter                  Optional[OtelExporter]                 `json:"trace_exporter,omitzero"`
@@ -19191,6 +19349,7 @@ var otelRequirementsSpec = objectSpec{
 		{name: "log_sse_deltas"},
 		{name: "log_user_prompt"},
 		{name: "metrics_exporter"},
+		{name: "resource_attributes"},
 		{name: "span_attributes"},
 		{name: "tool_result"},
 		{name: "trace_exporter"},
@@ -19342,17 +19501,19 @@ const (
 )
 
 type PatchChangeKind struct {
-	MovePath  Optional[string] `json:"move_path,omitzero"`
-	TypeValue string           `json:"type"`
-	RawJSON   json.RawMessage  `json:"-"`
+	MovePathUri Optional[EnvironmentPathUri] `json:"movePathUri,omitzero"`
+	MovePath    Optional[string]             `json:"move_path,omitzero"`
+	TypeValue   string                       `json:"type"`
+	RawJSON     json.RawMessage              `json:"-"`
 }
 
 var patchChangeKindSpec = objectSpec{
 	fields: []objectField{
+		{name: "movePathUri"},
 		{name: "move_path"},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  1,
+	tag:  2,
 	tags: []string{"add", "delete", "update"},
 }
 
@@ -26577,13 +26738,15 @@ type ThreadItem struct {
 	Error                 Optional[McpToolCallError]                   `json:"error,omitzero"`
 	ExitCode              Optional[int32]                              `json:"exitCode,omitzero"`
 	Failure               Optional[ImageGenerationFailure]             `json:"failure,omitzero"`
+	FileEnvironment       Optional[MessageFileEnvironment]             `json:"fileEnvironment,omitzero"`
 	FileID                OptionalNonNull[string]                      `json:"fileId,omitzero"`
 	Fragments             OptionalNonNull[[]HookPromptFragment]        `json:"fragments,omitzero"`
 	GenerationID          Optional[string]                             `json:"generationId,omitzero"`
 	ID                    OptionalNonNull[string]                      `json:"id,omitzero"`
 	ImageMetadata         OptionalNonNull[map[string]json.RawMessage]  `json:"imageMetadata,omitzero"`
 	InputImages           OptionalNonNull[[]ImageGenerationInputImage] `json:"inputImages,omitzero"`
-	Kind                  OptionalNonNull[SubAgentActivityKind]        `json:"kind,omitzero"`
+	IsSteer               OptionalNonNull[bool]                        `json:"isSteer,omitzero"`
+	Kind                  Optional[FunctionCallOutputKind]             `json:"kind,omitzero"`
 	McpAppResourceUri     Optional[string]                             `json:"mcpAppResourceUri,omitzero"`
 	McpAppUi              Optional[McpAppUi]                           `json:"mcpAppUi,omitzero"`
 	MemoryCitation        Optional[MemoryCitation]                     `json:"memoryCitation,omitzero"`
@@ -26594,6 +26757,7 @@ type ThreadItem struct {
 	Notification          Optional[string]                             `json:"notification,omitzero"`
 	Output                OptionalNonNull[FunctionCallOutputBody]      `json:"output,omitzero"`
 	Path                  OptionalNonNull[LegacyAppPathString]         `json:"path,omitzero"`
+	PathUri               Optional[EnvironmentPathUri]                 `json:"pathUri,omitzero"`
 	Phase                 Optional[MessagePhase]                       `json:"phase,omitzero"`
 	PluginID              Optional[string]                             `json:"pluginId,omitzero"`
 	ProcessID             Optional[string]                             `json:"processId,omitzero"`
@@ -26609,6 +26773,8 @@ type ThreadItem struct {
 	RevisedPrompt         Optional[string]                             `json:"revisedPrompt,omitzero"`
 	RunID                 OptionalNonNull[string]                      `json:"runId,omitzero"`
 	SavedPath             Optional[AbsolutePathBuf]                    `json:"savedPath,omitzero"`
+	SavedPathDisplay      Optional[string]                             `json:"savedPathDisplay,omitzero"`
+	SavedPathUri          Optional[EnvironmentPathUri]                 `json:"savedPathUri,omitzero"`
 	ScriptPath            Optional[string]                             `json:"scriptPath,omitzero"`
 	SenderThreadID        OptionalNonNull[string]                      `json:"senderThreadId,omitzero"`
 	Server                OptionalNonNull[string]                      `json:"server,omitzero"`
@@ -26647,13 +26813,15 @@ var threadItemSpec = objectSpec{
 		{name: "error"},
 		{name: "exitCode"},
 		{name: "failure"},
+		{name: "fileEnvironment"},
 		{name: "fileId", flags: fieldNonNullOptional, anyOfTags: []string{"\"imageGeneration\""}},
 		{name: "fragments", flags: fieldNonNullOptional},
 		{name: "generationId"},
 		{name: "id", flags: fieldNonNullOptional},
 		{name: "imageMetadata", flags: fieldNonNullOptional},
 		{name: "inputImages", flags: fieldNonNullOptional},
-		{name: "kind", flags: fieldNonNullOptional},
+		{name: "isSteer", flags: fieldNonNullOptional},
+		{name: "kind"},
 		{name: "mcpAppResourceUri"},
 		{name: "mcpAppUi"},
 		{name: "memoryCitation"},
@@ -26664,6 +26832,7 @@ var threadItemSpec = objectSpec{
 		{name: "notification"},
 		{name: "output", flags: fieldNonNullOptional},
 		{name: "path", flags: fieldNonNullOptional},
+		{name: "pathUri"},
 		{name: "phase"},
 		{name: "pluginId"},
 		{name: "processId"},
@@ -26679,6 +26848,8 @@ var threadItemSpec = objectSpec{
 		{name: "revisedPrompt"},
 		{name: "runId", flags: fieldNonNullOptional},
 		{name: "savedPath"},
+		{name: "savedPathDisplay"},
+		{name: "savedPathUri"},
 		{name: "scriptPath"},
 		{name: "senderThreadId", flags: fieldNonNullOptional},
 		{name: "server", flags: fieldNonNullOptional},
@@ -26692,7 +26863,7 @@ var threadItemSpec = objectSpec{
 		{name: "transparentBackground"},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  64,
+	tag:  69,
 	tags: []string{"userMessage", "hookPrompt", "agentMessage", "functionCallOutput", "plan", "reasoning", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "subAgentActivity", "webSearch", "imageView", "sleep", "imageGeneration", "workflow", "enteredReviewMode", "exitedReviewMode", "contextCompaction"},
 }
 
@@ -26834,6 +27005,9 @@ func (v ThreadItem) MarshalJSON() ([]byte, error) {
 		}
 		if !v.Kind.IsSet() {
 			return nil, DecodeError{Field: "kind", Reason: "missing required field for type subAgentActivity"}
+		}
+		if v.Kind.IsNull() {
+			return nil, DecodeError{Field: "kind", Reason: "cannot be null"}
 		}
 	case "webSearch":
 		if !v.ID.IsSet() {
@@ -27287,34 +27461,6 @@ func (v *ThreadItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type ThreadItemEntry struct {
-	CompletedAtMs  Optional[int64]       `json:"completedAtMs,omitzero"`
-	Item           ThreadItem            `json:"item"`
-	OutputDeferred OptionalNonNull[bool] `json:"outputDeferred,omitzero"`
-	StartedAtMs    Optional[int64]       `json:"startedAtMs,omitzero"`
-	TurnID         string                `json:"turnId"`
-}
-
-var threadItemEntrySpec = objectSpec{
-	fields: []objectField{
-		{name: "completedAtMs"},
-		{name: "item", flags: fieldRequired | fieldRejectNull},
-		{name: "outputDeferred", flags: fieldNonNullOptional},
-		{name: "startedAtMs"},
-		{name: "turnId", flags: fieldRequired | fieldRejectNull},
-	},
-}
-
-func (v ThreadItemEntry) MarshalJSON() ([]byte, error) {
-	type wire ThreadItemEntry
-	return json.Marshal(wire(v))
-}
-
-func (v *ThreadItemEntry) UnmarshalJSON(data []byte) error {
-	type wire ThreadItemEntry
-	return decodeObject(data, &threadItemEntrySpec, (*wire)(v))
-}
-
 type ThreadItemOutputDeferral struct {
 	CommandExecution OptionalNonNull[bool] `json:"commandExecution,omitzero"`
 	McpToolCall      OptionalNonNull[bool] `json:"mcpToolCall,omitzero"`
@@ -27532,13 +27678,17 @@ func (v *ThreadItemsListResponse) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadItemsReadParams struct {
-	ItemIDs  []string `json:"itemIds"`
-	ThreadID string   `json:"threadId"`
-	TurnID   string   `json:"turnId"`
+	DeferImages OptionalNonNull[bool]              `json:"deferImages,omitzero"`
+	DeferOutput Optional[ThreadItemOutputDeferral] `json:"deferOutput,omitzero"`
+	ItemIDs     []string                           `json:"itemIds"`
+	ThreadID    string                             `json:"threadId"`
+	TurnID      string                             `json:"turnId"`
 }
 
 var threadItemsReadParamsSpec = objectSpec{
 	fields: []objectField{
+		{name: "deferImages", flags: fieldNonNullOptional},
+		{name: "deferOutput"},
 		{name: "itemIds", flags: fieldRequired | fieldRejectNull},
 		{name: "threadId", flags: fieldRequired | fieldRejectNull},
 		{name: "turnId", flags: fieldRequired | fieldRejectNull},
@@ -27556,7 +27706,7 @@ func (v *ThreadItemsReadParams) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadItemsReadResponse struct {
-	Data []ThreadItemEntry `json:"data"`
+	Data []ThreadListEntry `json:"data"`
 }
 
 var threadItemsReadResponseSpec = objectSpec{
@@ -27784,6 +27934,8 @@ type ThreadListItemDeferred struct {
 	InputImages           OptionalNonNull[[]ImageGenerationInputImage] `json:"inputImages,omitzero"`
 	RevisedPrompt         Optional[string]                             `json:"revisedPrompt,omitzero"`
 	SavedPath             Optional[AbsolutePathBuf]                    `json:"savedPath,omitzero"`
+	SavedPathDisplay      Optional[string]                             `json:"savedPathDisplay,omitzero"`
+	SavedPathUri          Optional[EnvironmentPathUri]                 `json:"savedPathUri,omitzero"`
 	StartedAtMs           Optional[int64]                              `json:"startedAtMs,omitzero"`
 	Status                OptionalNonNull[string]                      `json:"status,omitzero"`
 	TransparentBackground Optional[bool]                               `json:"transparentBackground,omitzero"`
@@ -27804,12 +27956,14 @@ var threadListItemDeferredSpec = objectSpec{
 		{name: "inputImages", flags: fieldNonNullOptional},
 		{name: "revisedPrompt"},
 		{name: "savedPath"},
+		{name: "savedPathDisplay"},
+		{name: "savedPathUri"},
 		{name: "startedAtMs"},
 		{name: "status", flags: fieldNonNullOptional},
 		{name: "transparentBackground"},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 	},
-	tag:  14,
+	tag:  16,
 	tags: []string{"userMessage", "imageGeneration"},
 }
 
@@ -31680,11 +31834,13 @@ type ThreadStartParams struct {
 	DaybreakEnabled                    Optional[bool]                       `json:"daybreakEnabled,omitzero"`
 	DaybreakProgramPropagationEnrolled Optional[bool]                       `json:"daybreakProgramPropagationEnrolled,omitzero"`
 	DeveloperInstructions              Optional[string]                     `json:"developerInstructions,omitzero"`
+	DisableImplicitProjectTrust        OptionalNonNull[bool]                `json:"disableImplicitProjectTrust,omitzero"`
 	DynamicTools                       Optional[[]DynamicToolSpec]          `json:"dynamicTools,omitzero"`
 	Environments                       Optional[[]TurnEnvironmentParams]    `json:"environments,omitzero"`
 	Ephemeral                          Optional[bool]                       `json:"ephemeral,omitzero"`
 	ExperimentalRawEvents              OptionalNonNull[bool]                `json:"experimentalRawEvents,omitzero"`
 	HistoryMode                        Optional[ThreadHistoryMode]          `json:"historyMode,omitzero"`
+	IsolatedDynamicTools               OptionalNonNull[bool]                `json:"isolatedDynamicTools,omitzero"`
 	MockExperimentalField              Optional[string]                     `json:"mockExperimentalField,omitzero"`
 	Model                              Optional[string]                     `json:"model,omitzero"`
 	ModelProvider                      Optional[string]                     `json:"modelProvider,omitzero"`
@@ -31713,11 +31869,13 @@ var threadStartParamsSpec = objectSpec{
 		{name: "daybreakEnabled"},
 		{name: "daybreakProgramPropagationEnrolled"},
 		{name: "developerInstructions"},
+		{name: "disableImplicitProjectTrust", flags: fieldNonNullOptional},
 		{name: "dynamicTools", flags: fieldCustom, defaultJSON: "null"},
 		{name: "environments"},
 		{name: "ephemeral"},
 		{name: "experimentalRawEvents", flags: fieldNonNullOptional, defaultJSON: "false"},
 		{name: "historyMode"},
+		{name: "isolatedDynamicTools", flags: fieldNonNullOptional},
 		{name: "mockExperimentalField"},
 		{name: "model"},
 		{name: "modelProvider"},
@@ -31774,6 +31932,7 @@ type ThreadStartResponse struct {
 	Cwd                     AbsolutePathBuf                        `json:"cwd"`
 	DisabledPluginIDs       OptionalNonNull[[]string]              `json:"disabledPluginIds,omitzero"`
 	InstructionSources      OptionalNonNull[[]LegacyAppPathString] `json:"instructionSources,omitzero"`
+	IsolatedDynamicTools    OptionalNonNull[bool]                  `json:"isolatedDynamicTools,omitzero"`
 	Model                   string                                 `json:"model"`
 	ModelProvider           string                                 `json:"modelProvider"`
 	MultiAgentMode          OptionalNonNull[MultiAgentMode]        `json:"multiAgentMode,omitzero"`
@@ -31792,6 +31951,7 @@ var threadStartResponseSpec = objectSpec{
 		{name: "cwd", flags: fieldRequired | fieldRejectNull},
 		{name: "disabledPluginIds", flags: fieldNonNullOptional, defaultJSON: "[]"},
 		{name: "instructionSources", flags: fieldNonNullOptional, defaultJSON: "[]"},
+		{name: "isolatedDynamicTools", flags: fieldNonNullOptional},
 		{name: "model", flags: fieldRequired | fieldRejectNull},
 		{name: "modelProvider", flags: fieldRequired | fieldRejectNull},
 		{name: "multiAgentMode", flags: fieldNonNullOptional, defaultJSON: "\"explicitRequestOnly\""},
@@ -32460,11 +32620,14 @@ type ThreadTurnMetadataRecord struct {
 	ClientID                      Optional[string]                                      `json:"clientId,omitzero"`
 	ContentIndex                  OptionalNonNull[uint32]                               `json:"contentIndex,omitzero"`
 	Cwd                           Optional[LegacyAppPathString]                         `json:"cwd,omitzero"`
+	Detail                        Optional[ImageDetail]                                 `json:"detail,omitzero"`
 	Failure                       Optional[ImageGenerationFailure]                      `json:"failure,omitzero"`
 	FileID                        Optional[string]                                      `json:"fileId,omitzero"`
 	Files                         OptionalNonNull[[]ThreadTurnMetadataFileEdit]         `json:"files,omitzero"`
+	GenerationID                  Optional[string]                                      `json:"generationId,omitzero"`
 	HasExplicitResourceActivities OptionalNonNull[bool]                                 `json:"hasExplicitResourceActivities,omitzero"`
 	HasPanoramaPrompt             Optional[bool]                                        `json:"hasPanoramaPrompt,omitzero"`
+	ImageRef                      Optional[ThreadImageRef]                              `json:"imageRef,omitzero"`
 	Input                         OptionalNonNull[UserInput]                            `json:"input,omitzero"`
 	Links                         OptionalNonNull[[]ThreadTurnSearchLink]               `json:"links,omitzero"`
 	Path                          OptionalNonNull[LegacyAppPathString]                  `json:"path,omitzero"`
@@ -32476,6 +32639,7 @@ type ThreadTurnMetadataRecord struct {
 	ResourceUri                   Optional[string]                                      `json:"resourceUri,omitzero"`
 	Resources                     OptionalNonNull[[]ThreadTurnMetadataExternalResource] `json:"resources,omitzero"`
 	SavedPath                     Optional[LegacyAppPathString]                         `json:"savedPath,omitzero"`
+	SavedPathUri                  Optional[EnvironmentPathUri]                          `json:"savedPathUri,omitzero"`
 	Server                        OptionalNonNull[string]                               `json:"server,omitzero"`
 	Status                        OptionalNonNull[string]                               `json:"status,omitzero"`
 	Tool                          OptionalNonNull[string]                               `json:"tool,omitzero"`
@@ -32493,11 +32657,14 @@ var threadTurnMetadataRecordSpec = objectSpec{
 		{name: "clientId"},
 		{name: "contentIndex", flags: fieldNonNullOptional},
 		{name: "cwd"},
+		{name: "detail"},
 		{name: "failure"},
 		{name: "fileId"},
 		{name: "files", flags: fieldNonNullOptional},
+		{name: "generationId"},
 		{name: "hasExplicitResourceActivities", flags: fieldNonNullOptional},
 		{name: "hasPanoramaPrompt"},
+		{name: "imageRef"},
 		{name: "input", flags: fieldNonNullOptional},
 		{name: "links", flags: fieldNonNullOptional},
 		{name: "path", flags: fieldNonNullOptional},
@@ -32509,6 +32676,7 @@ var threadTurnMetadataRecordSpec = objectSpec{
 		{name: "resourceUri"},
 		{name: "resources", flags: fieldNonNullOptional},
 		{name: "savedPath"},
+		{name: "savedPathUri"},
 		{name: "server", flags: fieldNonNullOptional},
 		{name: "status", flags: fieldNonNullOptional},
 		{name: "tool", flags: fieldNonNullOptional},
@@ -32516,7 +32684,7 @@ var threadTurnMetadataRecordSpec = objectSpec{
 		{name: "type", flags: fieldRequired | fieldRejectNull},
 		{name: "viewedUrl"},
 	},
-	tag:  26,
+	tag:  30,
 	tags: []string{"fileEdits", "toolCard", "mcpToolCall", "agent", "command", "reasoning", "commentary", "steer", "steerInlineImage", "attachment", "generatedImage", "webSearch"},
 }
 
@@ -34448,14 +34616,16 @@ func (v *TurnSteerResponse) UnmarshalJSON(data []byte) error {
 }
 
 type TurnToolOutput struct {
-	Name      string                 `json:"name"`
-	Namespace Optional[string]       `json:"namespace,omitzero"`
-	Output    FunctionCallOutputBody `json:"output"`
-	Retain    OptionalNonNull[bool]  `json:"retain,omitzero"`
+	Kind      Optional[FunctionCallOutputKind] `json:"kind,omitzero"`
+	Name      string                           `json:"name"`
+	Namespace Optional[string]                 `json:"namespace,omitzero"`
+	Output    FunctionCallOutputBody           `json:"output"`
+	Retain    OptionalNonNull[bool]            `json:"retain,omitzero"`
 }
 
 var turnToolOutputSpec = objectSpec{
 	fields: []objectField{
+		{name: "kind"},
 		{name: "name", flags: fieldRequired | fieldRejectNull},
 		{name: "namespace"},
 		{name: "output", flags: fieldRequired | fieldRejectNull},
@@ -35646,6 +35816,32 @@ const (
 	WorkflowRunStatusCancelled   WorkflowRunStatus = "cancelled"
 	WorkflowRunStatusInterrupted WorkflowRunStatus = "interrupted"
 )
+
+type WorkspaceAnnouncement struct {
+	ButtonLabel Optional[string] `json:"buttonLabel,omitzero"`
+	ID          string           `json:"id"`
+	Message     string           `json:"message"`
+	Title       Optional[string] `json:"title,omitzero"`
+}
+
+var workspaceAnnouncementSpec = objectSpec{
+	fields: []objectField{
+		{name: "buttonLabel"},
+		{name: "id", flags: fieldRequired | fieldRejectNull},
+		{name: "message", flags: fieldRequired | fieldRejectNull},
+		{name: "title"},
+	},
+}
+
+func (v WorkspaceAnnouncement) MarshalJSON() ([]byte, error) {
+	type wire WorkspaceAnnouncement
+	return json.Marshal(wire(v))
+}
+
+func (v *WorkspaceAnnouncement) UnmarshalJSON(data []byte) error {
+	type wire WorkspaceAnnouncement
+	return decodeObject(data, &workspaceAnnouncementSpec, (*wire)(v))
+}
 
 type WorkspaceMessage struct {
 	ArchivedAt  Optional[int64]      `json:"archivedAt,omitzero"`

@@ -5978,6 +5978,34 @@
         "experimentalFields": [],
         "inspectParams": false,
         "manualPayloadConversion": null,
+        "method": "account/organizationMessages/dismiss",
+        "paramsSchemaRef": "#/definitions/DismissOrganizationMessageParams",
+        "paramsType": "DismissOrganizationMessageParams",
+        "requestSerializationScopes": [
+          {
+            "condition": "always",
+            "identityExtractors": [],
+            "kind": "global",
+            "precedence": 0,
+            "queueKey": "organization-messages"
+          }
+        ],
+        "responseSchemaRef": "#/definitions/DismissOrganizationMessageResponse",
+        "responseType": "DismissOrganizationMessageResponse",
+        "retry": "neverRetryAfterWrite",
+        "schemaExcludedReason": null,
+        "sdkVisibility": "public",
+        "serdeShapeRequirement": "schemaSufficient",
+        "variant": "DismissOrganizationMessage"
+      },
+      {
+        "boundedModelContextFields": [],
+        "direction": "clientToServer",
+        "exception": null,
+        "experimental": null,
+        "experimentalFields": [],
+        "inspectParams": false,
+        "manualPayloadConversion": null,
         "method": "account/sendAddCreditsNudgeEmail",
         "paramsSchemaRef": "#/definitions/SendAddCreditsNudgeEmailParams",
         "paramsType": "SendAddCreditsNudgeEmailParams",
@@ -6004,7 +6032,7 @@
         "exception": null,
         "experimental": null,
         "experimentalFields": [],
-        "inspectParams": false,
+        "inspectParams": true,
         "manualPayloadConversion": null,
         "method": "feedback/upload",
         "paramsSchemaRef": "#/definitions/FeedbackUploadParams",
@@ -6881,9 +6909,9 @@
       }
     ],
     "digests": {
-      "manifestDigest": "8879e4de509388d34edc0a827e7c4bf929b74cb7151bd5d361357b837c4fd2d2",
-      "protocolDigest": "6703b7f6f532c2132c46738c262b30d27a8e6f6e46c832302c91402c9830a0d6",
-      "schemaDigest": "51c026b6b1ff20667e619140b7943777007ba58cf964b37b3d30f9d9d67db1ca"
+      "manifestDigest": "28b3217f1470bdb2bb1ff05493d5e11f743774a9709199705fe46ed94a9f6b3c",
+      "protocolDigest": "060d9730a4ac2e8ca738098c9828e907183b01aa9f41dd64873a5df1a8c83dd8",
+      "schemaDigest": "acc23521df19704f472a658df23145ed8ce1a9cdf1cce7afdbfcbba57c6e4ce9"
     },
     "protocolMode": "experimental",
     "routingLifecycle": [
@@ -11207,6 +11235,48 @@
         "fields": [],
         "manualPayloadConversion": null,
         "metadataStatus": "schemaSufficient",
+        "rustType": "DismissOrganizationMessageParams",
+        "schemaRef": "#/definitions/v2/DismissOrganizationMessageParams",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "DismissOrganizationMessageResponse",
+        "schemaRef": "#/definitions/v2/DismissOrganizationMessageResponse",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
         "rustType": "DynamicToolCallContentItems",
         "schemaRef": "#/definitions/DynamicToolCallContentItems",
         "schemaSufficientProof": {
@@ -11461,6 +11531,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "EnvironmentInfoResponse",
         "schemaRef": "#/definitions/v2/EnvironmentInfoResponse",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "EnvironmentPathUri",
+        "schemaRef": "#/definitions/v2/EnvironmentPathUri",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -11755,6 +11846,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "ExperimentalFeatureStage",
         "schemaRef": "#/definitions/v2/ExperimentalFeatureStage",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "ExperimentalFeatureState",
+        "schemaRef": "#/definitions/v2/ExperimentalFeatureState",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -12201,6 +12313,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "ExternalAgentImportedConnectorSource",
         "schemaRef": "#/definitions/v2/ExternalAgentImportedConnectorSource",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "FeedbackModelRequestShare",
+        "schemaRef": "#/definitions/v2/FeedbackModelRequestShare",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -13113,6 +13246,27 @@
         "fields": [],
         "manualPayloadConversion": null,
         "metadataStatus": "schemaSufficient",
+        "rustType": "FunctionCallOutputKind",
+        "schemaRef": "#/definitions/v2/FunctionCallOutputKind",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
         "rustType": "FuzzyFileSearchMatchType",
         "schemaRef": "#/definitions/FuzzyFileSearchMatchType",
         "schemaSufficientProof": {
@@ -13556,6 +13710,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "GatewayOAuthTarget",
         "schemaRef": "#/definitions/v2/GatewayOAuthTarget",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "GatewayOrganizationMessageState",
+        "schemaRef": "#/definitions/v2/GatewayOrganizationMessageState",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -16630,6 +16805,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "MergeStrategy",
         "schemaRef": "#/definitions/v2/MergeStrategy",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "MessageFileEnvironment",
+        "schemaRef": "#/definitions/v2/MessageFileEnvironment",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -24131,27 +24327,6 @@
         "fields": [],
         "manualPayloadConversion": null,
         "metadataStatus": "schemaSufficient",
-        "rustType": "ThreadItemEntry",
-        "schemaRef": "#/definitions/v2/ThreadItemEntry",
-        "schemaSufficientProof": {
-          "checkedAdditionalProperties": true,
-          "checkedEnumValues": true,
-          "checkedNullableFields": true,
-          "checkedRequiredFields": true,
-          "checkedUnionTags": true,
-          "noCustomSerde": true,
-          "noFlatten": true,
-          "noSerdeAliases": true,
-          "noSerdeDefaults": true,
-          "noSkipSerializingIf": true,
-          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
-        },
-        "variantAliases": []
-      },
-      {
-        "fields": [],
-        "manualPayloadConversion": null,
-        "metadataStatus": "schemaSufficient",
         "rustType": "ThreadItemOutputDeferral",
         "schemaRef": "#/definitions/v2/ThreadItemOutputDeferral",
         "schemaSufficientProof": {
@@ -30052,6 +30227,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "WorkflowRunStatus",
         "schemaRef": "#/definitions/v2/WorkflowRunStatus",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "WorkspaceAnnouncement",
+        "schemaRef": "#/definitions/v2/WorkspaceAnnouncement",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -36781,6 +36977,34 @@
         "experimentalFields": [],
         "inspectParams": false,
         "manualPayloadConversion": null,
+        "method": "account/organizationMessages/dismiss",
+        "paramsSchemaRef": "#/definitions/DismissOrganizationMessageParams",
+        "paramsType": "DismissOrganizationMessageParams",
+        "requestSerializationScopes": [
+          {
+            "condition": "always",
+            "identityExtractors": [],
+            "kind": "global",
+            "precedence": 0,
+            "queueKey": "organization-messages"
+          }
+        ],
+        "responseSchemaRef": "#/definitions/DismissOrganizationMessageResponse",
+        "responseType": "DismissOrganizationMessageResponse",
+        "retry": "neverRetryAfterWrite",
+        "schemaExcludedReason": null,
+        "sdkVisibility": "public",
+        "serdeShapeRequirement": "schemaSufficient",
+        "variant": "DismissOrganizationMessage"
+      },
+      {
+        "boundedModelContextFields": [],
+        "direction": "clientToServer",
+        "exception": null,
+        "experimental": null,
+        "experimentalFields": [],
+        "inspectParams": false,
+        "manualPayloadConversion": null,
         "method": "account/sendAddCreditsNudgeEmail",
         "paramsSchemaRef": "#/definitions/SendAddCreditsNudgeEmailParams",
         "paramsType": "SendAddCreditsNudgeEmailParams",
@@ -36807,7 +37031,7 @@
         "exception": null,
         "experimental": null,
         "experimentalFields": [],
-        "inspectParams": false,
+        "inspectParams": true,
         "manualPayloadConversion": null,
         "method": "feedback/upload",
         "paramsSchemaRef": "#/definitions/FeedbackUploadParams",
@@ -37418,9 +37642,9 @@
       }
     ],
     "digests": {
-      "manifestDigest": "66cfaa7250f424a65325335489c9fff8f92ab4cf8714bb6e052cf71b5b484d8a",
-      "protocolDigest": "75ca3964309ecf920c0f7695cd0d2b215b94fe383e4ff8451fdd28b66fe45c24",
-      "schemaDigest": "47e2205185da2a18d0645c581ac3648ddfce2ef96e241ffc302ab0ba1e3eeabb"
+      "manifestDigest": "813c7f67937ea99953a87647cb3be437d641f43b80fcde152912238eebaf85ab",
+      "protocolDigest": "65464c43eb6fe4664d540f300ad880d83a5af61138284b05fc35ffc2dd422b8d",
+      "schemaDigest": "017cbadbd3b8fb50de09227322128e8935548a4efb6cb33d5e990629234ba3b8"
     },
     "protocolMode": "stable",
     "routingLifecycle": [
@@ -40537,6 +40761,48 @@
         "fields": [],
         "manualPayloadConversion": null,
         "metadataStatus": "schemaSufficient",
+        "rustType": "DismissOrganizationMessageParams",
+        "schemaRef": "#/definitions/v2/DismissOrganizationMessageParams",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "DismissOrganizationMessageResponse",
+        "schemaRef": "#/definitions/v2/DismissOrganizationMessageResponse",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
         "rustType": "DynamicToolCallContentItems",
         "schemaRef": "#/definitions/DynamicToolCallContentItems",
         "schemaSufficientProof": {
@@ -40644,6 +40910,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "DynamicToolResultFormat",
         "schemaRef": "#/definitions/DynamicToolResultFormat",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "EnvironmentPathUri",
+        "schemaRef": "#/definitions/v2/EnvironmentPathUri",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -40833,6 +41120,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "ExperimentalFeatureStage",
         "schemaRef": "#/definitions/v2/ExperimentalFeatureStage",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "ExperimentalFeatureState",
+        "schemaRef": "#/definitions/v2/ExperimentalFeatureState",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -42149,6 +42457,27 @@
         "fields": [],
         "manualPayloadConversion": null,
         "metadataStatus": "schemaSufficient",
+        "rustType": "FunctionCallOutputKind",
+        "schemaRef": "#/definitions/v2/FunctionCallOutputKind",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
         "rustType": "FuzzyFileSearchMatchType",
         "schemaRef": "#/definitions/FuzzyFileSearchMatchType",
         "schemaSufficientProof": {
@@ -42466,6 +42795,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "GatewayOAuthTarget",
         "schemaRef": "#/definitions/v2/GatewayOAuthTarget",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "GatewayOrganizationMessageState",
+        "schemaRef": "#/definitions/v2/GatewayOrganizationMessageState",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -45225,6 +45575,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "MergeStrategy",
         "schemaRef": "#/definitions/v2/MergeStrategy",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "MessageFileEnvironment",
+        "schemaRef": "#/definitions/v2/MessageFileEnvironment",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
@@ -52855,6 +53226,27 @@
         "metadataStatus": "schemaSufficient",
         "rustType": "WorkflowRunStatus",
         "schemaRef": "#/definitions/v2/WorkflowRunStatus",
+        "schemaSufficientProof": {
+          "checkedAdditionalProperties": true,
+          "checkedEnumValues": true,
+          "checkedNullableFields": true,
+          "checkedRequiredFields": true,
+          "checkedUnionTags": true,
+          "noCustomSerde": true,
+          "noFlatten": true,
+          "noSerdeAliases": true,
+          "noSerdeDefaults": true,
+          "noSkipSerializingIf": true,
+          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
+        },
+        "variantAliases": []
+      },
+      {
+        "fields": [],
+        "manualPayloadConversion": null,
+        "metadataStatus": "schemaSufficient",
+        "rustType": "WorkspaceAnnouncement",
+        "schemaRef": "#/definitions/v2/WorkspaceAnnouncement",
         "schemaSufficientProof": {
           "checkedAdditionalProperties": true,
           "checkedEnumValues": true,
