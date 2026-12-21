@@ -88,3 +88,19 @@ fn bundled_compaction_prompt_forbids_tool_calls() {
         "{prompt}"
     );
 }
+
+/// Compaction-continuation R3.2, R3.3: the prefix tells a summary from a message of the user,
+/// also in sessions saved with upstream's prefix.
+#[test]
+fn both_summary_prefixes_are_recognized() {
+    use codex_prompts::LEGACY_SUMMARY_PREFIX;
+    use codex_prompts::SUMMARY_PREFIX;
+
+    assert_ne!(SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX);
+    for prefix in [SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX] {
+        let is_summary = crate::compact::is_summary_message;
+        assert!(is_summary(&format!("{prefix}\nBuilt.")), "{prefix}");
+        assert!(!is_summary(prefix), "{prefix}");
+        assert!(!is_summary(&format!("> {prefix}\nBuilt.")), "{prefix}");
+    }
+}

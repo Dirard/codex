@@ -68,6 +68,7 @@ use codex_rollout_trace::InferenceTraceContext;
 use codex_utils_output_truncation::approx_token_count;
 use tracing::error;
 
+use codex_prompts::LEGACY_SUMMARY_PREFIX;
 pub use codex_prompts::SUMMARIZATION_PROMPT;
 pub use codex_prompts::SUMMARY_PREFIX;
 const COMPACT_USER_MESSAGE_MAX_TOKENS: usize = 20_000;
@@ -690,7 +691,11 @@ fn compacted_user_message<'a>(
 }
 
 pub(crate) fn is_summary_message(message: &str) -> bool {
-    message.starts_with(format!("{SUMMARY_PREFIX}\n").as_str())
+    // Fork: saved sessions carry summaries with upstream's prefix.
+    [SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX]
+        .iter()
+        .filter_map(|prefix| message.strip_prefix(prefix))
+        .any(|summary| summary.starts_with('\n'))
 }
 
 pub(crate) fn is_real_user_or_agent_message(item: &ResponseItem) -> bool {
