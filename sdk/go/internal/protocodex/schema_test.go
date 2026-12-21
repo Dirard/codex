@@ -1,6 +1,7 @@
 package protocodex
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,6 +193,22 @@ func mustDefinition(t *testing.T, bundle *SchemaBundle, name string) Schema {
 		t.Fatalf("definition %q not found", name)
 	}
 	return schema
+}
+
+// ExperimentalFeatureState is a fixed-length array or an object: the array form gives
+// "items" as a list of schemas.
+func TestSchemaParsesTupleItems(t *testing.T) {
+	var schema Schema
+	raw := `{"type":"array","minItems":2,"maxItems":2,"items":[{"type":"string"},{"$ref":"#/definitions/Stage"}]}`
+	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Items != nil || len(schema.TupleItems) != 2 || schema.TupleItems[1].Ref != "#/definitions/Stage" {
+		t.Fatalf("tuple items = %#v, items = %#v", schema.TupleItems, schema.Items)
+	}
+	if got := goTypeForSchema(schema, nil, nil, true); got != "[]json.RawMessage" {
+		t.Fatalf("tuple Go type = %q", got)
+	}
 }
 
 func mustProperty(t *testing.T, schema Schema, name string) Schema {

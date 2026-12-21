@@ -1475,6 +1475,7 @@ func schemaIsUnconstrained(schema Schema) bool {
 		len(schema.Properties) == 0 &&
 		len(schema.Required) == 0 &&
 		schema.Items == nil &&
+		len(schema.TupleItems) == 0 &&
 		schema.AdditionalProperties == nil &&
 		schema.AllowsAdditionalProperties == nil &&
 		len(schema.AllOf) == 0 &&

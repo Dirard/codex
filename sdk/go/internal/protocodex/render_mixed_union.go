@@ -107,7 +107,7 @@ func mixedRefObjectUnionBranches(schema Schema) ([]Schema, bool, bool) {
 func isRequiredOnlySchema(schema Schema) bool {
 	return len(schema.Required) > 0 && schema.BooleanSchema == nil && schema.Ref == "" &&
 		schema.Type == "" && len(schema.Types) == 0 && len(schema.Properties) == 0 &&
-		schema.Items == nil && schema.AdditionalProperties == nil && len(schema.AllOf) == 0 &&
+		schema.Items == nil && len(schema.TupleItems) == 0 && schema.AdditionalProperties == nil && len(schema.AllOf) == 0 &&
 		len(schema.AnyOf) == 0 && len(schema.OneOf) == 0 && len(schema.Enum) == 0 && len(schema.Const) == 0
 }
 

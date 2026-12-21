@@ -14,16 +14,19 @@ type SchemaBundle struct {
 }
 
 type Schema struct {
-	BooleanSchema              *bool
-	Ref                        string
-	Type                       string
-	Types                      []string
-	Format                     string
-	Title                      string
-	Description                string
-	Properties                 map[string]Schema
-	Required                   []string
-	Items                      *Schema
+	BooleanSchema *bool
+	Ref           string
+	Type          string
+	Types         []string
+	Format        string
+	Title         string
+	Description   string
+	Properties    map[string]Schema
+	Required      []string
+	Items         *Schema
+	// TupleItems holds the element schemas of a fixed-length array ("items" as an array).
+	// Tuples render as raw JSON; their element types still count as used.
+	TupleItems                 []Schema
 	AdditionalProperties       *Schema
 	AllowsAdditionalProperties *bool
 	AllOf                      []Schema
@@ -163,7 +166,7 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 		Description          string            `json:"description"`
 		Properties           map[string]Schema `json:"properties"`
 		Required             []string          `json:"required"`
-		Items                *Schema           `json:"items"`
+		Items                json.RawMessage   `json:"items"`
 		AdditionalProperties json.RawMessage   `json:"additionalProperties"`
 		AllOf                []Schema          `json:"allOf"`
 		AnyOf                []Schema          `json:"anyOf"`
@@ -184,7 +187,18 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 	s.Description = raw.Description
 	s.Properties = raw.Properties
 	s.Required = raw.Required
-	s.Items = raw.Items
+	if items := bytes.TrimSpace(raw.Items); len(items) > 0 && !bytes.Equal(items, []byte("null")) {
+		var err error
+		if items[0] == '[' {
+			err = json.Unmarshal(items, &s.TupleItems)
+		} else {
+			s.Items = new(Schema)
+			err = json.Unmarshal(items, s.Items)
+		}
+		if err != nil {
+			return fmt.Errorf("decode schema items: %w", err)
+		}
+	}
 	s.AllOf = raw.AllOf
 	s.AnyOf = raw.AnyOf
 	s.OneOf = raw.OneOf

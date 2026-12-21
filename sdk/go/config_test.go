@@ -201,7 +201,7 @@ func TestReservedRuntimeEnvTracksRustAuthAndDebugHooks(t *testing.T) {
 		{path: "codex-rs/app-server/src/lib.rs", prefixes: []string{"CODEX_APP_SERVER_TEST_"}},
 		{path: "codex-rs/app-server/src/request_processors/account_processor.rs", prefixes: []string{"CODEX_APP_SERVER_"}},
 		{path: "codex-rs/app-server/src/request_processors/account_processor/rate_limit_resets.rs", prefixes: []string{"CODEX_TEST_"}},
-		{path: "codex-rs/core-plugins/src/remote_bundle.rs", prefixes: []string{"CODEX_TEST_"}},
+		{path: "codex-rs/plugin-materialization/src/remote_bundle.rs", prefixes: []string{"CODEX_TEST_"}},
 		{path: "codex-rs/exec-server/src/environment.rs", prefixes: []string{"CODEX_EXEC_SERVER_"}},
 		{
 			path:  "codex-rs/login/src/auth/default_client.rs",

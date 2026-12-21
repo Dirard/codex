@@ -17,7 +17,14 @@ type ThreadStartOptions struct {
 	DaybreakProgramPropagationEnrolled *bool
 	// UseSearchMcp selects MCP web search (true) or native web search (false); nil keeps
 	// the existing routing (experimental).
-	UseSearchMcp               *bool
+	UseSearchMcp *bool
+	// DisableImplicitProjectTrust rejects a start that would implicitly trust the project
+	// of CWD, before a thread is created (experimental).
+	DisableImplicitProjectTrust bool
+	// IsolatedDynamicTools starts a fresh ephemeral thread that has only DynamicTools: no
+	// inherited instructions, MCP servers or built-in tools. The response reports
+	// IsolatedDynamicTools when the server applied it (experimental).
+	IsolatedDynamicTools       bool
 	AllowProviderModelFallback *bool
 	ServiceTier                string
 	CWD                        string
@@ -547,6 +554,12 @@ func threadStartParams(opts ThreadStartOptions) protocol.ThreadStartParams {
 	}
 	if opts.UseSearchMcp != nil {
 		params.UseSearchMcp = protocol.Some(*opts.UseSearchMcp)
+	}
+	if opts.DisableImplicitProjectTrust {
+		params.DisableImplicitProjectTrust = protocol.SomeNonNull(true)
+	}
+	if opts.IsolatedDynamicTools {
+		params.IsolatedDynamicTools = protocol.SomeNonNull(true)
 	}
 	if opts.AllowProviderModelFallback != nil {
 		params.AllowProviderModelFallback = protocol.SomeNonNull(*opts.AllowProviderModelFallback)

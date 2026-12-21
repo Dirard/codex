@@ -146,6 +146,11 @@ func validateSchemaIntegerFormat(path string, schema Schema) error {
 			return err
 		}
 	}
+	for index, item := range schema.TupleItems {
+		if err := validateSchemaIntegerFormat(fmt.Sprintf("%s[%d]", path, index), item); err != nil {
+			return err
+		}
+	}
 	if schema.AdditionalProperties != nil {
 		if err := validateSchemaIntegerFormat(path+"{}", *schema.AdditionalProperties); err != nil {
 			return err

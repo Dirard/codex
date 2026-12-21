@@ -217,6 +217,9 @@ func reachableSchemaDefinitions(mode ManifestMode, bundle *SchemaBundle) (map[st
 		if schema.Items != nil {
 			visitSchema(*schema.Items)
 		}
+		for _, item := range schema.TupleItems {
+			visitSchema(item)
+		}
 		if schema.AdditionalProperties != nil {
 			visitSchema(*schema.AdditionalProperties)
 		}

@@ -18,11 +18,13 @@ func TestThreadAndTurnOptionCoverageAgainstGeneratedParams(t *testing.T) {
 		"DaybreakEnabled":                    "ThreadStartOptions.DaybreakEnabled",
 		"DaybreakProgramPropagationEnrolled": "ThreadStartOptions.DaybreakProgramPropagationEnrolled",
 		"DeveloperInstructions":              "ThreadStartOptions.DeveloperInstructions",
+		"DisableImplicitProjectTrust":        "ThreadStartOptions.DisableImplicitProjectTrust",
 		"DynamicTools":                       "ThreadStartOptions.DynamicTools",
 		"Environments":                       "ThreadStartOptions.Environments",
 		"Ephemeral":                          "ThreadStartOptions.Ephemeral",
 		"ExperimentalRawEvents":              "ThreadStartOptions.ExperimentalRawEvents",
 		"HistoryMode":                        "ThreadStartOptions.HistoryMode",
+		"IsolatedDynamicTools":               "ThreadStartOptions.IsolatedDynamicTools",
 		"MockExperimentalField":              "ThreadStartOptions.MockExperimentalField",
 		"Model":                              "ThreadStartOptions.Model",
 		"ModelProvider":                      "ThreadStartOptions.ModelProvider",
@@ -100,6 +102,19 @@ func TestThreadAndTurnOptionsPreserveOptionalEmptyValues(t *testing.T) {
 	}
 	if searchMcp, ok := threadParams.UseSearchMcp.Value(); !ok || searchMcp {
 		t.Fatalf("useSearchMcp = %v, %v; want explicit false", searchMcp, ok)
+	}
+
+	// False is the server's default for these gates, so it stays off the wire: stable
+	// clients would otherwise be refused for a value that asks for nothing.
+	if threadParams.DisableImplicitProjectTrust.IsSet() || threadParams.IsolatedDynamicTools.IsSet() {
+		t.Fatal("unset thread start gates must remain omitted")
+	}
+	gated := threadStartParams(ThreadStartOptions{DisableImplicitProjectTrust: true, IsolatedDynamicTools: true})
+	if trust, ok := gated.DisableImplicitProjectTrust.Value(); !ok || !trust {
+		t.Fatalf("disableImplicitProjectTrust = %v, %v; want true", trust, ok)
+	}
+	if isolated, ok := gated.IsolatedDynamicTools.Value(); !ok || !isolated {
+		t.Fatalf("isolatedDynamicTools = %v, %v; want true", isolated, ok)
 	}
 
 	if turnStartParams("thread-1", nil, TurnOptions{}).DisabledPluginIDs.IsSet() {
