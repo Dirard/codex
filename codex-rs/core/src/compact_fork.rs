@@ -21,7 +21,8 @@ use codex_tools::ToolSpec;
 use codex_user_input::LocalImagePreparation;
 use codex_user_input::ResolvedUserInput;
 
-/// Sent only on the single retry after a local compaction response called a tool. The bundled
+/// Sent only on the single retry after a local compaction response called a tool or, with
+/// `compaction_continuation`, wrote no visible text. The bundled
 /// compaction prompt (`prompts/templates/compact/prompt.md`) already forbids tool calls, because
 /// local compaction requests carry the step's tools (`specs/fork-tool-guidance-2026-11-08.md`
 /// UC4, R4.4); a custom `compact_prompt` keeps its own text, and this reminder covers both.
@@ -31,6 +32,9 @@ const LOCAL_COMPACTION_SUMMARY_REMINDER: &str =
 const LOCAL_COMPACTION_TOOL_CALL_ERROR: &str = "Context compaction failed: the model called a \
      tool instead of writing a summary, even after a reminder. The conversation history was \
      left unchanged.";
+/// The same failure once the retry wrote nothing visible.
+const LOCAL_COMPACTION_EMPTY_SUMMARY_ERROR: &str = "Context compaction failed: the model did not \
+     write a summary, even after a reminder. The conversation history was left unchanged.";
 
 /// The prefix and ordinary context of a compaction replacement, rendered for `window_ids`
 /// when the window was prepared ahead of the candidate, else as upstream renders it.
@@ -72,16 +76,49 @@ pub(super) fn prompt_tools(
     }
 }
 
-/// The tool call was never run; asks once more, explicitly, instead of installing an earlier
-/// assistant reply as the summary. A second tool call fails the compaction.
+/// Why a completed local compaction response is no summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MissingSummary {
+    ToolCall,
+    /// Only reasoning, or nothing at all.
+    NoText,
+}
+
+impl MissingSummary {
+    /// Checked before the response is recorded: afterwards the last assistant reply in history
+    /// would pass for the summary. `reject_empty` is off without `compaction_continuation`,
+    /// where upstream's tests expect an empty response to be installed.
+    pub(super) fn of_response(output: &[ResponseItem], reject_empty: bool) -> Option<Self> {
+        if tool_call_without_summary(output) {
+            return Some(Self::ToolCall);
+        }
+        let has_text = || {
+            output.iter().any(|item| {
+                last_assistant_message_from_item(item, /*plan_mode*/ false).is_some()
+            })
+        };
+        (reject_empty && !has_text()).then_some(Self::NoText)
+    }
+
+    fn error_message(self) -> &'static str {
+        match self {
+            Self::ToolCall => LOCAL_COMPACTION_TOOL_CALL_ERROR,
+            Self::NoText => LOCAL_COMPACTION_EMPTY_SUMMARY_ERROR,
+        }
+    }
+}
+
+/// A tool call was never run; asks once more, explicitly, instead of installing an earlier
+/// assistant reply as the summary. A second response without a summary fails the compaction.
 pub(super) fn remind_once(
+    missing: MissingSummary,
     summary_reminder_sent: &mut bool,
     history: &mut ContextManager,
     step_context: &StepContext,
 ) -> CodexResult<()> {
     if *summary_reminder_sent {
         return Err(CodexErr::InvalidRequest(
-            LOCAL_COMPACTION_TOOL_CALL_ERROR.to_string(),
+            missing.error_message().to_string(),
         ));
     }
     *summary_reminder_sent = true;

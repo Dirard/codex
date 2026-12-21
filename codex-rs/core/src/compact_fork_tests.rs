@@ -89,6 +89,31 @@ fn bundled_compaction_prompt_forbids_tool_calls() {
     );
 }
 
+/// Compaction-continuation R3.4: with the feature a response without visible text is no summary
+/// either; without it the response is installed as upstream does.
+#[test]
+fn a_response_without_text_is_no_summary() {
+    let reasoning = output_item(json!({"type": "reasoning", "summary": []}));
+    let blank = assistant_output("  ", /*phase*/ None);
+    let summary = assistant_output("SUMMARY", /*phase*/ None);
+    for output in [Vec::new(), vec![reasoning.clone()], vec![blank]] {
+        assert_eq!(
+            MissingSummary::of_response(&output, /*reject_empty*/ true),
+            Some(MissingSummary::NoText),
+            "{output:?}"
+        );
+        assert_eq!(
+            MissingSummary::of_response(&output, /*reject_empty*/ false),
+            None,
+            "{output:?}"
+        );
+    }
+    assert_eq!(
+        MissingSummary::of_response(&[reasoning, summary], /*reject_empty*/ true),
+        None
+    );
+}
+
 /// Compaction-continuation R3.2, R3.3: the prefix tells a summary from a message of the user,
 /// also in sessions saved with upstream's prefix.
 #[test]

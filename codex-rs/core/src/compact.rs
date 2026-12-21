@@ -312,7 +312,7 @@ async fn run_compact_task_inner_impl(
     let mut audio_retries = 0;
     let budget_audio =
         crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
-    // Fork: a response that calls a tool instead of summarizing is reminded once (docs/fork/02 F7).
+    // Fork: a response without a summary is reminded once (docs/fork/02 F7).
     let mut summary_reminder_sent = false;
     // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
     // request tracking) survives retries within this compact turn.
@@ -394,9 +394,14 @@ async fn run_compact_task_inner_impl(
 
         match attempt_result {
             Ok(response) => {
-                // Fork: a response that called a tool instead of summarizing is asked once more.
-                if response.tool_call_without_summary {
-                    fork::remind_once(&mut summary_reminder_sent, &mut history, &step_context)?;
+                // Fork: a response that is no summary is asked for once more.
+                if let Some(missing) = response.missing_summary {
+                    fork::remind_once(
+                        missing,
+                        &mut summary_reminder_sent,
+                        &mut history,
+                        &step_context,
+                    )?;
                     continue;
                 }
                 break response;
@@ -912,8 +917,8 @@ fn build_compacted_history_with_limit(
 struct CompactionResponse {
     response_id: String,
     output: Vec<ResponseItem>,
-    /// Fork: the model called a tool instead of writing a summary.
-    tool_call_without_summary: bool,
+    /// Fork: the model called a tool or wrote nothing instead of a summary.
+    missing_summary: Option<fork::MissingSummary>,
 }
 
 async fn drain_to_completed(
@@ -979,9 +984,13 @@ async fn drain_to_completed(
                 usage_metadata,
                 ..
             }) => {
-                // Fork: a tool call without a summary after it was never run; not recorded.
-                let tool_call_without_summary = fork::tool_call_without_summary(&output);
-                if !tool_call_without_summary && !matches!(phase, CompactionPhase::PostTurn) {
+                // Fork: a response without a summary is not recorded; its tool calls never ran.
+                let missing_summary = fork::MissingSummary::of_response(
+                    &output,
+                    /*reject_empty*/
+                    sess.enabled(codex_features::Feature::CompactionContinuation),
+                );
+                if missing_summary.is_none() && !matches!(phase, CompactionPhase::PostTurn) {
                     for item in std::mem::take(&mut output) {
                         sess.record_annotated_conversation_items(
                             turn_context,
@@ -1017,7 +1026,7 @@ async fn drain_to_completed(
                 return Ok(CompactionResponse {
                     response_id,
                     output,
-                    tool_call_without_summary,
+                    missing_summary,
                 });
             }
             Ok(_) => continue,
