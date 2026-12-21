@@ -5,10 +5,13 @@
 //! so the run makes progress whether or not the parent thread has a turn. `agent()` calls
 //! start fresh MAv2 children whose answers go to the script, never to the parent; the parent
 //! receives one notification through the background-notification queue when the run ends.
+//! `host_start` starts a run for a host that follows it itself, without a parent turn or a
+//! notification.
 
 mod agent_call;
 mod delegate;
 mod gate;
+mod host_start;
 mod registry;
 mod resume;
 mod run;
@@ -19,6 +22,8 @@ mod ultra_mode;
 mod usage;
 mod world_state;
 
+pub use host_start::HostWorkflowRequest;
+pub use host_start::HostWorkflowRun;
 pub(crate) use registry::WorkflowRegistry;
 pub(crate) use resume::fork_restore_runs;
 pub(crate) use tools::LocalAgentBackend;

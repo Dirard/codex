@@ -213,6 +213,9 @@ pub(crate) mod web_search;
 pub(crate) mod windows_sandbox_read_grants;
 // Fork: background workflow runs (specs/dynamic-workflow-2026-10-25.md).
 mod workflow;
+// Fork: runs that `codex exec workflow` starts without a root model turn.
+pub use workflow::HostWorkflowRequest;
+pub use workflow::HostWorkflowRun;
 // Fork: output styles (specs/output-styles-2026-11-07.md).
 pub mod output_style;
 // Fork: who can post to a thread's message board, for wait_agent.

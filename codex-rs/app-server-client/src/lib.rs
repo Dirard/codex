@@ -41,6 +41,7 @@ pub use cloud::PreparedResumeEnded;
 pub use cloud_backend::CloudRecoverySignInChanged;
 mod server_request;
 pub use server_request::AppServerReplyHandle;
+mod workflow_fork; // Fork: `codex exec workflow` starts a run without a turn.
 
 use std::io::Error as IoError;
 use std::io::ErrorKind;
@@ -890,6 +891,7 @@ mod tests {
     mod progress_tests;
     #[path = "reply_tests.rs"]
     mod replies;
+    mod workflow_fork_tests; // Fork
     use super::*;
     use codex_app_server_protocol::AccountUpdatedNotification;
     use codex_app_server_protocol::ConfigRequirementsReadResponse;

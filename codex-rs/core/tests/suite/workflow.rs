@@ -47,6 +47,9 @@ mod skill;
 // (specs/claude-workflows-on-codex-2026-12-21.md).
 #[path = "workflow_dialects.rs"]
 mod dialects;
+// Fork: runs a host starts without a turn (same spec, UC4).
+#[path = "workflow_host.rs"]
+mod host;
 
 const AGENT_MARKER: &str = "You are a workflow agent started by an orchestration script";
 const NOTIFICATION_MARKER: &str = "<workflow_notification>";
