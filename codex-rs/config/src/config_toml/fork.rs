@@ -32,7 +32,8 @@ pub enum WorkflowApprovalToml {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowBudgetModeToml {
-    /// Calls that have not started resolve to null; running agents finish their turn.
+    /// Calls that have not started throw, or resolve to null in a script whose `meta.phases`
+    /// are strings; running agents finish their turn.
     #[default]
     Soft,
     /// As `soft`, and running agents are interrupted once the run spends more than its
