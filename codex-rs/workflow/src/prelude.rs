@@ -32,7 +32,8 @@ pub const SCRIPT_DISPLAY_NAME: &str = "workflow.js";
 pub const LEGACY_DIALECT_NOTE: &str = "legacy dialect: meta.phases are strings, so stages get (value, index) and budget has limit, used() and remaining()";
 
 // Every statement ends with `;` and there are no line comments: the prelude is joined into
-// one line.
+// one line. The host runs concurrent calls in any order, so `event` sends one record at a time:
+// the log and the journal keep the order of the script.
 const PRELUDE: &str = r#"
 const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, WorkflowBudgetError, __wf_finish, __wf_fail } = (() => {
   const host = globalThis.tools;
@@ -70,7 +71,6 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   if (typeof globalThis.performance === "object" && globalThis.performance !== null) {
     try { globalThis.performance.now = forbid("performance.now()"); } catch (_) {}
   }
-  const quiet = (promise) => { Promise.resolve(promise).catch(() => {}); };
   const describe = (error) => String((error && error.stack) || error);
   const render = (value) => {
     if (typeof value === "string") { return value; }
@@ -79,7 +79,19 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   let eventSeq = 0;
   let callSeq = 0;
   let nestedSeq = 0;
-  const event = (payload) => quiet(host.__wf_event({ ...payload, seq: ++eventSeq }));
+  const events = [];
+  let sending = null;
+  const send = async () => {
+    while (events.length > 0) {
+      try { await host.__wf_event(events.shift()); } catch (_) {}
+    }
+    sending = null;
+  };
+  const event = (payload) => {
+    events.push({ ...payload, seq: ++eventSeq });
+    if (sending === null) { sending = send(); }
+  };
+  const eventsSent = async () => { while (sending !== null) { await sending; } };
   const deepFreeze = (value) => {
     if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
       Object.freeze(value);
@@ -195,6 +207,7 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
     } catch (error) {
       failure = { error };
     }
+    await eventsSent();
     await host.__wf_workflow({ kind: "finished", call, name: loaded.name, ok: failure === null, error: failure === null ? null : describe(failure.error) });
     if (failure === null) { return value; }
     if (LEGACY) { return null; }
@@ -203,6 +216,7 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   const args = argsOf(LEGACY, __ARGS_JSON__);
   const engine = deepFreeze(JSON.parse(__ENGINE_JSON__));
   const __wf_finish = async (value) => {
+    await eventsSent();
     let json;
     try { json = JSON.stringify(value === undefined ? null : value); } catch (error) {
       await host.__wf_event({ kind: "error", seq: ++eventSeq, message: `the workflow result is not JSON-serializable: ${describe(error)}` });
@@ -210,7 +224,7 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
     }
     await host.__wf_event({ kind: "result", seq: ++eventSeq, value_json: json === undefined ? "null" : json });
   };
-  const __wf_fail = async (error) => { await host.__wf_event({ kind: "error", seq: ++eventSeq, message: describe(error) }); };
+  const __wf_fail = async (error) => { await eventsSent(); await host.__wf_event({ kind: "error", seq: ++eventSeq, message: describe(error) }); };
   return { agent: root.agent, parallel, pipeline: root.pipeline, phase: root.phase, log: root.log, workflow, budget: root.budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, WorkflowBudgetError, __wf_finish, __wf_fail };
 })();
 "#;
