@@ -155,3 +155,18 @@ async fn finished_runs_keep_no_resume_answers_and_persistent_files_stay_on_disk(
         Ok(("on disk".to_string(), "[1]".to_string()))
     );
 }
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R2.2, R2.4, R2.7: a remark about an option
+/// is logged once per run.
+#[test]
+fn remarks_are_logged_once() {
+    let run = test_run(0, None, Journal::in_memory(), None, None);
+    for line in ["one", "two", "one"] {
+        run.log_once(line.to_string());
+    }
+    assert_eq!(
+        run.snapshot(/*include_agents*/ false).logs_tail,
+        vec!["one".to_string(), "two".to_string()]
+    );
+    assert_eq!(run.journal_records().expect("records").len(), 2);
+}

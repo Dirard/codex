@@ -616,12 +616,12 @@ const verdict = { type: 'object', additionalProperties: false, required: ['ok'],
 const fixed = await agent('TASK-FIXED', { schema: verdict });
 const broken = await agent('TASK-BROKEN', { schema: verdict });
 let error = null;
-try { await agent('TASK-NEVER', { schema: { type: 'object', properties: { a: { type: 'string' } } } }); } catch (e) { error = e.name; }
+try { await agent('TASK-NEVER', { schema: { type: 'array', items: { type: 'string' } } }); } catch (e) { error = e.name; }
 return { fixed, broken, error };
 "#;
 
 /// R3.5, R3.6: answers are validated; one corrective turn fixes an invalid answer, a second
-/// invalid answer resolves to null, and a non-strict schema throws before any spawn.
+/// invalid answer resolves to null, and an unusable schema throws before any spawn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -648,7 +648,7 @@ async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
     let first = &responses.served("TASK-FIXED")[0];
     let body: Value = serde_json::from_str(first)?;
     assert_eq!(body["text"]["format"]["type"], "json_schema", "{body}");
-    // The non-strict schema never reached the model.
+    // The unusable schema never reached the model.
     assert!(
         !responses
             .rule_order()
@@ -1106,7 +1106,7 @@ async fn active_run_limit_rejects_another_run() -> Result<()> {
 }
 
 /// R3.7, R3.9: a timeout and a failed spawn resolve to null with their reason, unknown
-/// options throw, and children are named after their run, call and label.
+/// options and Claude agent types throw, and children are named after their run, call and label.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failures_resolve_to_null_and_children_carry_their_labels() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1115,9 +1115,8 @@ async fn failures_resolve_to_null_and_children_carry_their_labels() -> Result<()
     let script = r#"export const meta = { name: 'failures', description: 'Null reasons' };
 const slow = await agent('TASK-TIMEOUT', { timeout_ms: 300, label: 'find src/a.py', phase: 'Probe' });
 const missing = await agent('TASK-ROLE', { agent_type: 'no-such-role' });
-let typeError = null;
-try { await agent('TASK-TYPO', { agentType: 'explorer' }); } catch (error) { typeError = error.name; }
-return { slow, missing, typeError };
+const thrown = async (opts) => { try { await agent('TASK-TYPO', opts); return null; } catch (error) { return `${error.name}: ${error.message}`; } };
+return { slow, missing, typo: await thrown({ agentTyp: 'explorer' }), stranger: await thrown({ agentType: 'code-reviewer' }) };
 "#;
     responses.parent_runs_workflow(script, Value::Null);
     responses.agent_with_delay("TASK-TIMEOUT", "late", (0, 0, 0), Duration::from_secs(60));
@@ -1126,10 +1125,24 @@ return { slow, missing, typeError };
     test.submit_turn("run it").await?;
     let run = finished_run(&test.codex).await;
     assert_eq!(run.status, RunStatus::Completed, "{run:?}");
+    let result = run_result(&test.codex, &run.run_id);
     assert_eq!(
-        run_result(&test.codex, &run.run_id),
-        json!({ "slow": null, "missing": null, "typeError": "TypeError" })
+        (&result["slow"], &result["missing"]),
+        (&json!(null), &json!(null))
     );
+    let typo = result["typo"].as_str().expect("typo");
+    assert!(
+        typo.starts_with("TypeError: agent() options: unknown field `agentTyp`"),
+        "{typo}"
+    );
+    // Dialects R2.1: a Claude agent type that no role has is named with the roles there are.
+    assert_eq!(
+        result["stranger"],
+        json!(
+            "TypeError: agent() options: agentType \"code-reviewer\" is unknown; use \"general-purpose\", \"Explore\", \"Plan\" or a role: default, explorer, worker"
+        )
+    );
+    assert_eq!(run.agents.total(), 2, "{run:?}");
     assert_eq!(run.null_reasons.get("timeout"), Some(&1));
     assert_eq!(run.null_reasons.get("spawn_failed"), Some(&1));
     let (snapshot, _) = test.codex.workflow_run(&run.run_id, false).expect("run");

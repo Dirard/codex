@@ -1,5 +1,6 @@
-//! One `agent()` call of a workflow script (UC3, UC4, UC5, UC6, UC10). Rules of
-//! `specs/claude-workflows-on-codex-2026-12-21.md` are cited as "dialects".
+//! One `agent()` call of a workflow script (UC3, UC4, UC5, UC6, UC10), with the options and
+//! schemas of Claude Code (`specs/claude-workflows-on-codex-2026-12-21.md`, UC2; its rules are
+//! cited as "dialects").
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -7,12 +8,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use codex_features::AgentIsolation;
+use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::error::AgentErrorContext;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::openai_models::ReasoningEffort;
+use codex_protocol::openai_models::ReasoningEffortPreset;
+use codex_protocol::openai_models::find_model;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::MultiAgentVersion;
@@ -21,13 +25,14 @@ use codex_protocol::turn_input::TurnStartOptions;
 use codex_workflow::CachedAnswer;
 use codex_workflow::IsolatedAgent;
 use codex_workflow::JournalEvent;
+use codex_workflow::PreparedSchema;
 use codex_workflow::TokenCharge;
 use codex_workflow::WORKFLOW_AGENT_INSTRUCTIONS;
 use codex_workflow::call_key;
-use codex_workflow::check_strict_compatible;
 use codex_workflow::child_agent_name;
 use codex_workflow::is_schema_format_rejection;
 use codex_workflow::native_rejected_follow_up;
+use codex_workflow::normalize_options;
 use codex_workflow::null_reason;
 use codex_workflow::parse_final_message;
 use codex_workflow::prompt_schema_suffix;
@@ -41,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::WORKFLOW_TURN_TRIGGER;
+use super::gate::GateTicket;
 use super::run::WorkflowRun;
 use super::usage::token_charge;
 use crate::agent::api::AgentInput;
@@ -50,6 +56,8 @@ use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::control::workflow_children::WorkflowChildOutcome;
 use crate::agent::control::workflow_children::WorkflowUsageSink;
 use crate::agent::control::workflow_children::WorkflowWorktreeReport;
+use crate::agent::explorer_profile;
+use crate::agent::role::role_names;
 use crate::agent::types::AgentMessage;
 use crate::agent::types::MessageDeliveryMode;
 use crate::codex_thread::CodexThread;
@@ -66,8 +74,11 @@ const CAPACITY_RETRY: Duration = Duration::from_millis(500);
 /// How often a running agent is checked for a pending approval (UC10, R10.2).
 const APPROVAL_POLL: Duration = Duration::from_secs(1);
 
-const ALLOWED_OPTIONS: &str =
-    "schema, model, effort, agent_type, label, phase, isolation, timeout_ms, details";
+const ALLOWED_OPTIONS: &str = "schema, model, effort, agent_type (or agentType), label, phase, isolation, timeout_ms, details";
+
+/// Dialects R2.3: the profile of an explorer tells it that a long answer is cut, which is not
+/// so for a script of the Claude dialect; without this sentence it would still answer briefly.
+const UNCAPPED_EXPLORER_INSTRUCTIONS: &str = "The result limit of the explorer profile does not apply to this task: your final message reaches the script in full; make it as long as the task requires.";
 
 #[derive(Deserialize)]
 struct AgentCallInput {
@@ -116,10 +127,10 @@ fn script_error(kind: &str, message: String) -> JsonValue {
 
 /// UC3: run one `agent()` call and resolve it to the agent's answer or to null.
 ///
-/// Script errors (unknown options, a non-strict schema) are returned as errors the prelude
-/// throws, before any spawn; every runtime failure resolves to null with a recorded reason,
-/// except that a script of the Claude dialect gets an error for a call that the budget or the
-/// agent limit did not let start (dialects R1.7).
+/// Script errors (unknown options or roles, an unusable schema) are returned as errors the
+/// prelude throws, before any spawn; every runtime failure resolves to null with a recorded
+/// reason, except that a script of the Claude dialect gets an error for a call that the budget
+/// or the agent limit did not let start (dialects R1.7).
 /// A call the resumed run already answered resolves from its journal without an agent (UC6,
 /// R6.3). The result is journaled before it is returned to the script (R6.1). Every answer
 /// carries the tokens the run has `spent`, for `budget.spent()` (dialects R1.6).
@@ -142,16 +153,22 @@ async fn answer_agent_call(
     input: Option<JsonValue>,
     cell_cancel: CancellationToken,
 ) -> JsonValue {
-    let input: AgentCallInput = match serde_json::from_value(input.unwrap_or(JsonValue::Null)) {
+    let mut input: AgentCallInput = match serde_json::from_value(input.unwrap_or(JsonValue::Null)) {
         Ok(input) => input,
         Err(error) => return script_error("type", format!("agent(): {error}")),
     };
     let seq = input.seq;
+    // A call that ends before it takes a slot passes its turn on when the ticket drops.
+    let ticket = run.gate.ticket(seq);
+    // Dialects R2.1, R2.2, R2.8: before the options are parsed and keyed.
+    let claude_model = match normalize_call(session, step_context, &mut input.opts).await {
+        Ok(claude_model) => claude_model,
+        Err(error) => return script_error("type", format!("agent() options: {error}")),
+    };
     let options: AgentOptions = match serde_json::from_value(JsonValue::Object(input.opts.clone()))
     {
         Ok(options) => options,
         Err(error) => {
-            run.gate.ticket(seq).skip();
             return script_error(
                 "type",
                 format!("agent() options: {error}; allowed options: {ALLOWED_OPTIONS}"),
@@ -159,22 +176,24 @@ async fn answer_agent_call(
         }
     };
     if input.prompt.trim().is_empty() {
-        run.gate.ticket(seq).skip();
         return script_error("type", "agent(): the prompt must not be empty".to_string());
     }
-    // R3.5: a schema strict structured output would refuse fails before any spawn.
-    if let Some(schema) = &options.schema
-        && let Err(error) = check_strict_compatible(schema)
+    // Dialects R2.5: an unusable schema fails before any spawn.
+    let schema = match options
+        .schema
+        .as_ref()
+        .map(codex_workflow::prepare)
+        .transpose()
     {
-        run.gate.ticket(seq).skip();
-        return script_error("schema", format!("agent() schema: {error}"));
-    }
+        Ok(schema) => schema,
+        Err(error) => return script_error("schema", format!("agent() schema: {error}")),
+    };
     let phase = options.phase.clone().or(input.phase);
     let key = call_key(&input.prompt, &input.opts);
     let ordinal = run.next_ordinal(&key);
     // R6.3: the resumed run's answer needs neither a slot nor an agent start.
     if let Some((answer, from)) = run.take_cached(&key, ordinal) {
-        run.gate.ticket(seq).skip();
+        ticket.skip();
         return record_cached(
             run,
             CachedCall {
@@ -198,6 +217,8 @@ async fn answer_agent_call(
         seq,
         prompt: input.prompt,
         options,
+        schema,
+        claude_model,
         legacy: input.legacy,
         phase,
         key,
@@ -206,8 +227,32 @@ async fn answer_agent_call(
         worktree_report: std::sync::Mutex::new(None),
         agent_path: std::sync::Mutex::new(None),
     };
-    let (outcome, tokens) = call.execute(&cell_cancel).await;
+    let (outcome, tokens) = call.execute(ticket, &cell_cancel).await;
     call.record(outcome, tokens)
+}
+
+/// Dialects R2.1, R2.2: give the call's options their Codex names; returns the Claude model
+/// name it dropped. The catalog decides, since a provider may serve models of any name.
+async fn normalize_call(
+    session: &Session,
+    step_context: &StepContext,
+    options: &mut serde_json::Map<String, JsonValue>,
+) -> Result<Option<String>, String> {
+    let config = &step_context.turn.config;
+    let catalog = if options.get("model").is_some_and(JsonValue::is_string) {
+        session
+            .services
+            .models_manager
+            .list_models(RefreshStrategy::Offline, config.http_client_factory())
+            .await
+    } else {
+        Vec::new()
+    };
+    normalize_options(
+        options,
+        |model| find_model(catalog.iter(), model, /*max_suggestions*/ 0).is_ok(),
+        &role_names(config),
+    )
 }
 
 /// A call answered from the resumed run's journal.
@@ -357,6 +402,10 @@ struct AgentCall<'a> {
     seq: u64,
     prompt: String,
     options: AgentOptions,
+    /// How the schema of the options reaches the agent (dialects R2.6).
+    schema: Option<PreparedSchema>,
+    /// The Claude model name dropped from the options (dialects R2.2).
+    claude_model: Option<String>,
     /// The calling script is of the legacy dialect.
     legacy: bool,
     phase: Option<String>,
@@ -390,8 +439,11 @@ enum Waited {
 
 impl AgentCall<'_> {
     /// UC4: queue in script order, take a slot, then spawn and supervise the agent.
-    async fn execute(&self, cell_cancel: &CancellationToken) -> (CallOutcome, TokenCharge) {
-        let ticket = self.run.gate.ticket(self.seq);
+    async fn execute(
+        &self,
+        ticket: GateTicket,
+        cell_cancel: &CancellationToken,
+    ) -> (CallOutcome, TokenCharge) {
         // R3.8: a worktree is available only with agent worktree isolation enabled; refuse
         // early, so the call neither waits for a slot nor spends an agent start.
         if let Err(error) = crate::agent::worktree_isolation::resolve_isolation(
@@ -485,19 +537,94 @@ impl AgentCall<'_> {
         })
     }
 
-    /// R3.12: the task text and the native schema of the spawn, in the run's mode.
+    /// R3.12: the task text and the native schema of the spawn, in the run's mode. A schema
+    /// without a strict form goes in the task in every mode (dialects R2.6).
     fn task_and_schema(&self) -> (String, Option<JsonValue>) {
-        let Some(schema) = &self.options.schema else {
+        let (Some(schema), Some(prepared)) = (&self.options.schema, &self.schema) else {
             return (self.prompt.clone(), None);
         };
-        if self.run.schema_in_prompt() {
-            self.schema_in_prompt.store(true, Ordering::Release);
-            (
-                format!("{}\n\n{}", self.prompt, prompt_schema_suffix(schema)),
-                None,
-            )
+        for keyword in &prepared.unchecked {
+            self.run.log_once(format!(
+                "schema keyword `{keyword}` is not checked: the schema goes in the agent's task, and the answer may violate that keyword"
+            ));
+        }
+        match &prepared.native {
+            Some(native) if !self.run.schema_in_prompt() => {
+                (self.prompt.clone(), Some(native.clone()))
+            }
+            _ => {
+                self.schema_in_prompt.store(true, Ordering::Release);
+                (
+                    format!("{}\n\n{}", self.prompt, prompt_schema_suffix(schema)),
+                    None,
+                )
+            }
+        }
+    }
+
+    /// Whether the agent runs with the explorer profile.
+    fn is_explorer(&self) -> bool {
+        explorer_profile::applies_to_role(
+            &self.step_context.turn.config,
+            self.options.agent_type.as_deref(),
+        )
+    }
+
+    /// Dialects R2.4: the requested effort, or the nearest one the agent's model supports. The
+    /// model is chosen as `agent/child_config.rs` does; a role whose config names another model
+    /// is checked there and fails the spawn.
+    async fn supported_effort(&self) -> Option<ReasoningEffort> {
+        let requested = self.options.effort.as_ref()?;
+        let config = &self.step_context.turn.config;
+        let model = self
+            .options
+            .model
+            .as_deref()
+            .or_else(|| {
+                self.is_explorer()
+                    .then_some(config.explorer_profile.model.as_deref())
+                    .flatten()
+            })
+            .or(config.agent_default_subagent_model.as_deref());
+        let model_info = match model {
+            Some(model) => {
+                &self
+                    .session
+                    .services
+                    .models_manager
+                    .get_model_info(model, &config.to_models_manager_config())
+                    .await
+            }
+            None => &self.step_context.settings.model_info,
+        };
+        let supported = &model_info.supported_reasoning_levels;
+        if supported.iter().any(|preset| preset.effort == *requested) {
+            return Some(requested.clone());
+        }
+        // An effort Codex does not know has no nearest one: the spawn refuses it.
+        let Some(rank) = explorer_profile::effort_rank(requested) else {
+            return Some(requested.clone());
+        };
+        let effort = nearest_effort(rank, supported);
+        self.run.log_once(match &effort {
+            Some(effort) => format!(
+                "model {} does not support effort `{requested}`; `{effort}` is used instead",
+                model_info.slug
+            ),
+            None => format!(
+                "model {} does not support any effort; `{requested}` is left out",
+                model_info.slug
+            ),
+        });
+        effort
+    }
+
+    /// The instructions of a workflow agent, next to those of its role.
+    fn developer_instructions(&self) -> String {
+        if !self.legacy && self.is_explorer() {
+            format!("{WORKFLOW_AGENT_INSTRUCTIONS} {UNCAPPED_EXPLORER_INSTRUCTIONS}")
         } else {
-            (self.prompt.clone(), Some(schema.clone()))
+            WORKFLOW_AGENT_INSTRUCTIONS.to_string()
         }
     }
 
@@ -521,6 +648,7 @@ impl AgentCall<'_> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(self.run.limits.capacity_wait_ms);
         let (task, final_output_json_schema) = self.task_and_schema();
+        let reasoning_effort = self.supported_effort().await;
         loop {
             if self.run.budget_exhausted() {
                 return Err(null(null_reason::BUDGET_EXHAUSTED, None));
@@ -532,13 +660,13 @@ impl AgentCall<'_> {
                 fork_mode: None,
                 agent_type: self.options.agent_type.clone(),
                 model: self.options.model.clone(),
-                reasoning_effort: self.options.effort.clone(),
+                reasoning_effort: reasoning_effort.clone(),
                 service_tier: None,
                 isolation: Some(self.isolation()),
             };
             let workflow = WorkflowSpawnOptions {
                 final_output_json_schema: final_output_json_schema.clone(),
-                developer_instructions: WORKFLOW_AGENT_INSTRUCTIONS.to_string(),
+                developer_instructions: self.developer_instructions(),
             };
             let call_id = format!("{}-{}", self.run.id, self.seq);
             match spawn_workflow_child(self.session, self.step_context, &call_id, request, workflow)
@@ -547,6 +675,12 @@ impl AgentCall<'_> {
                 Ok(result) => {
                     let thread_id = result.agent.thread_id;
                     children.bind_thread(&path, thread_id);
+                    if let Some(claude_model) = &self.claude_model {
+                        self.run.log_once(format!(
+                            "model `{claude_model}` is a Claude name; its agents run with {}",
+                            result.config.model
+                        ));
+                    }
                     return Ok(SpawnedChild {
                         thread_id,
                         path,
@@ -695,17 +829,20 @@ impl AgentCall<'_> {
                     let text = text.unwrap_or_default();
                     self.report_worktree(thread_id).await;
                     let Some(schema) = &self.options.schema else {
-                        // An explorer's text answer keeps its result cap; a schema answer
-                        // is bounded by its schema and must stay valid JSON.
+                        // An explorer's text answer keeps its result cap in the legacy
+                        // dialect; a schema answer is bounded by its schema and must stay
+                        // valid JSON.
                         let text = match outcome.result_max_tokens {
-                            Some(max_tokens) => {
-                                crate::agent::explorer_profile::cap_result(&text, max_tokens)
+                            Some(max_tokens) if self.legacy => {
+                                explorer_profile::cap_result(&text, max_tokens)
                             }
-                            None => text,
+                            _ => text,
                         };
                         return CallOutcome::Value(JsonValue::String(text));
                     };
                     let checked = parse_final_message(&text).and_then(|value| {
+                        // Dialects R2.7: the script gets the answer in the author's terms.
+                        let value = codex_workflow::restore(schema, value);
                         validate_value(schema, &value)
                             .map(|()| value)
                             .map_err(|errors| errors.join("; "))
@@ -881,7 +1018,9 @@ impl AgentCall<'_> {
         let final_output_json_schema = if self.schema_in_prompt.load(Ordering::Acquire) {
             None
         } else {
-            self.options.schema.clone()
+            self.schema
+                .as_ref()
+                .and_then(|schema| schema.native.clone())
         };
         self.session
             .services
@@ -1066,6 +1205,19 @@ impl AgentCall<'_> {
     }
 }
 
+/// Dialects R2.4: the highest supported effort below `rank`, or the lowest one.
+fn nearest_effort(rank: u8, supported: &[ReasoningEffortPreset]) -> Option<ReasoningEffort> {
+    let ranked = supported.iter().filter_map(|preset| {
+        explorer_profile::effort_rank(&preset.effort).map(|rank| (rank, &preset.effort))
+    });
+    ranked
+        .clone()
+        .filter(|(supported, _)| *supported < rank)
+        .max_by_key(|(supported, _)| *supported)
+        .or_else(|| ranked.min_by_key(|(supported, _)| *supported))
+        .map(|(_, effort)| effort.clone())
+}
+
 fn is_capacity_error(error: &CodexErr) -> bool {
     matches!(error.details(), CodexErrorDetails::AgentLimitReached { .. })
         && matches!(
@@ -1114,3 +1266,7 @@ async fn charged_tokens(thread: &CodexThread) -> TokenCharge {
         None => TokenCharge::default(),
     }
 }
+
+#[cfg(test)]
+#[path = "agent_call_tests.rs"]
+mod tests;

@@ -1,11 +1,16 @@
 //! JSON Schema subset for `agent({ schema })` (UC3, R3.5, R3.6).
 //!
-//! A schema must be compatible with strict structured output before the child is spawned:
-//! a non-strict schema makes the Responses API reject the turn (`invalid_json_schema`).
-//! The child's final message is then validated against the same schema.
+//! The schema sent to the provider must be compatible with strict structured output: a
+//! non-strict one makes the Responses API reject the turn (`invalid_json_schema`).
+//! `schema_compat.rs` derives it from the author's schema, and the child's final message is
+//! validated against the author's one.
+
+use std::collections::HashSet;
 
 use serde_json::Map;
 use serde_json::Value;
+
+use crate::key::canonical_json;
 
 /// Deepest accepted schema nesting.
 pub const MAX_SCHEMA_DEPTH: usize = 10;
@@ -40,6 +45,57 @@ const KEYWORDS: &[&str] = &[
     "maxItems",
 ];
 
+/// Whether [`validate_value`] enforces `keyword` or it only describes the value. `format` is
+/// left to the provider, so nobody checks it in a schema that goes in the task.
+pub(crate) fn is_checked_keyword(keyword: &str) -> bool {
+    keyword != "format" && KEYWORDS.contains(&keyword)
+}
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R2.5: what an author's schema must meet:
+/// the size and depth limits, an object root, known types, and `required` names that are in
+/// `properties` where an object lists them. Everything else is either made strict or left to
+/// the task, so it is not an error.
+pub(crate) fn check_agent_schema(schema: &Value) -> Result<(), String> {
+    check_agent_node(schema_root(schema)?, "$", /*depth*/ 0)
+}
+
+fn check_agent_node(node: &Map<String, Value>, path: &str, depth: usize) -> Result<(), String> {
+    check_depth(path, depth)?;
+    node_types(node, path)?;
+    if let Some(Value::Object(properties)) = node.get("properties") {
+        if let Some(Value::Array(required)) = node.get("required")
+            && let Some(unknown) = required
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|name| !properties.contains_key(*name))
+        {
+            return Err(unknown_required(path, unknown));
+        }
+        for (name, property) in properties {
+            check_agent_child(property, &format!("{path}.{name}"), depth)?;
+        }
+    }
+    if let Some(items) = node.get("items") {
+        check_agent_child(items, &format!("{path}[]"), depth)?;
+    }
+    if let Some(additional) = node.get("additionalProperties") {
+        check_agent_child(additional, &format!("{path}.*"), depth)?;
+    }
+    if let Some(Value::Array(variants)) = node.get("anyOf") {
+        for (index, variant) in variants.iter().enumerate() {
+            check_agent_child(variant, &format!("{path}.anyOf[{index}]"), depth)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_agent_child(child: &Value, path: &str, depth: usize) -> Result<(), String> {
+    match child {
+        Value::Object(child) => check_agent_node(child, path, depth + 1),
+        _ => Ok(()),
+    }
+}
+
 /// UC3: check before spawning that `schema` is an object schema accepted by strict
 /// structured output: every object lists all properties in `required` and sets
 /// `additionalProperties: false`, every array has `items`, every node has a type.
@@ -52,6 +108,15 @@ pub fn check_strict_compatible(schema: &Value) -> Result<(), String> {
 /// on arrays); without it the subset, the size, the depth and an object root with
 /// `properties` are checked, as for `meta.args` (builtin-workflows UC3, R3.1).
 pub(crate) fn check_schema(schema: &Value, strict: bool) -> Result<(), String> {
+    let root = schema_root(schema)?;
+    if !strict && !matches!(root.get("properties"), Some(Value::Object(_))) {
+        return Err("the root schema must have `properties`".to_string());
+    }
+    check_node(root, "$", /*depth*/ 0, strict)
+}
+
+/// The root of a schema within the size limit; it must describe an object.
+fn schema_root(schema: &Value) -> Result<&Map<String, Value>, String> {
     let size = serde_json::to_string(schema).map_or(usize::MAX, |text| text.len());
     if size > MAX_SCHEMA_BYTES {
         return Err(format!(
@@ -64,10 +129,20 @@ pub(crate) fn check_schema(schema: &Value, strict: bool) -> Result<(), String> {
     if root.get("type") != Some(&Value::String("object".to_string())) {
         return Err("the root schema must have `type: \"object\"`".to_string());
     }
-    if !strict && !matches!(root.get("properties"), Some(Value::Object(_))) {
-        return Err("the root schema must have `properties`".to_string());
+    Ok(root)
+}
+
+fn check_depth(path: &str, depth: usize) -> Result<(), String> {
+    if depth > MAX_SCHEMA_DEPTH {
+        return Err(format!(
+            "{path}: schema is nested deeper than {MAX_SCHEMA_DEPTH} levels"
+        ));
     }
-    check_node(root, "$", /*depth*/ 0, strict)
+    Ok(())
+}
+
+fn unknown_required(path: &str, name: &str) -> String {
+    format!("{path}: `required` names `{name}`, which is not in `properties`")
 }
 
 fn check_node(
@@ -76,11 +151,7 @@ fn check_node(
     depth: usize,
     strict: bool,
 ) -> Result<(), String> {
-    if depth > MAX_SCHEMA_DEPTH {
-        return Err(format!(
-            "{path}: schema is nested deeper than {MAX_SCHEMA_DEPTH} levels"
-        ));
-    }
+    check_depth(path, depth)?;
     if let Some(keyword) = node.keys().find(|key| !KEYWORDS.contains(&key.as_str())) {
         return Err(format!(
             "{path}: keyword `{keyword}` is not supported in workflow schemas (use only {})",
@@ -128,9 +199,7 @@ fn check_node(
             ));
         }
         if let Some(unknown) = required.iter().find(|key| !properties.contains_key(**key)) {
-            return Err(format!(
-                "{path}: `required` names `{unknown}`, which is not in `properties`"
-            ));
+            return Err(unknown_required(path, unknown));
         }
         for (key, child) in properties {
             check_child(child, &format!("{path}.{key}"), depth, strict)?;
@@ -183,8 +252,8 @@ fn node_types<'a>(node: &'a Map<String, Value>, path: &str) -> Result<Vec<&'a st
 }
 
 /// UC3: validate a parsed final message against a schema accepted by
-/// [`check_strict_compatible`]. Returns at most twenty errors, each prefixed with the
-/// JSON path of the offending value.
+/// [`check_agent_schema`]. Keywords outside the subset are ignored. Returns at most twenty
+/// errors, each prefixed with the JSON path of the offending value.
 pub fn validate_value(schema: &Value, value: &Value) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     validate_node(schema, value, "$", &mut errors);
@@ -201,6 +270,9 @@ fn validate_node(schema: &Value, value: &Value, path: &str, errors: &mut Vec<Str
         return;
     }
     let Value::Object(node) = schema else {
+        if schema == &Value::Bool(false) {
+            errors.push(format!("{path}: no value is allowed here"));
+        }
         return;
     };
     let types = node_types(node, path).unwrap_or_default();
@@ -245,7 +317,18 @@ fn validate_node(schema: &Value, value: &Value, path: &str, errors: &mut Vec<Str
                 "items",
                 errors,
             );
-            if let Some(item_schema) = node.get("items") {
+            if node.get("uniqueItems") == Some(&Value::Bool(true)) {
+                let mut seen = HashSet::new();
+                for (index, item) in items.iter().enumerate() {
+                    if !seen.insert(canonical_json(item)) {
+                        errors.push(format!("{path}[{index}]: duplicate item"));
+                    }
+                }
+            }
+            // Behind `prefixItems`, which is not checked, `items` covers only the rest.
+            if let Some(item_schema) = node.get("items")
+                && !node.contains_key("prefixItems")
+            {
                 for (index, item) in items.iter().enumerate() {
                     validate_node(item_schema, item, &format!("{path}[{index}]"), errors);
                 }
@@ -294,17 +377,29 @@ fn validate_object(
             }
         }
     }
+    // Which properties `patternProperties` covers is not checked, so the rest is unknown too.
+    let additional = node
+        .get("additionalProperties")
+        .filter(|_| !node.contains_key("patternProperties"));
     // Sorted, so error messages do not depend on map ordering features.
     let mut keys: Vec<&String> = object.keys().collect();
     keys.sort();
     for key in keys {
         let value = &object[key.as_str()];
-        match properties.and_then(|properties| properties.get(key)) {
-            Some(property) => validate_node(property, value, &format!("{path}.{key}"), errors),
-            None if node.get("additionalProperties") == Some(&Value::Bool(false)) => {
+        match (
+            properties.and_then(|properties| properties.get(key)),
+            additional,
+        ) {
+            (Some(property), _) => {
+                validate_node(property, value, &format!("{path}.{key}"), errors);
+            }
+            (None, Some(Value::Bool(false))) => {
                 errors.push(format!("{path}: unexpected property `{key}`"));
             }
-            None => {}
+            (None, Some(additional)) => {
+                validate_node(additional, value, &format!("{path}.{key}"), errors);
+            }
+            (None, None) => {}
         }
     }
 }

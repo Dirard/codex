@@ -1,6 +1,7 @@
 //! One workflow run: its state, its Code Mode cell and its lifecycle (UC2, UC5, UC7, UC9).
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -118,6 +119,8 @@ pub(crate) struct WorkflowRun {
     hard_budget_hit: AtomicBool,
     /// R3.12: the provider refused native structured output during this run.
     native_schema_rejected: AtomicBool,
+    /// Lines [`Self::log_once`] has written.
+    logged_once: Mutex<HashSet<String>>,
 }
 
 /// Input of [`start_run`] after static validation.
@@ -204,6 +207,7 @@ impl WorkflowRun {
             hard_budget: CancellationToken::new(),
             hard_budget_hit: AtomicBool::new(false),
             native_schema_rejected: AtomicBool::new(false),
+            logged_once: Mutex::new(HashSet::new()),
         }
     }
 
@@ -353,6 +357,18 @@ impl WorkflowRun {
     pub(crate) fn log_line(&self, line: &str) {
         let message = self.update(|tracker| tracker.log(line));
         self.journal(JournalEvent::Log { message });
+    }
+
+    /// [`Self::log_line`], but only the first time the run logs `line`.
+    pub(crate) fn log_once(&self, line: String) {
+        let first = self
+            .logged_once
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(line.clone());
+        if first {
+            self.log_line(&line);
+        }
     }
 
     /// R6.3: the source answer of the call with `key` and `ordinal` and the source run's id,

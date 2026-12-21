@@ -1,9 +1,13 @@
 //! Fork: scripts written for Claude Code's Workflow tool run unchanged, and the fork's first
-//! scripts keep their semantics (`specs/claude-workflows-on-codex-2026-12-21.md`, UC1).
+//! scripts keep their semantics (`specs/claude-workflows-on-codex-2026-12-21.md`, UC1, UC2).
 
 use super::*;
 use codex_workflow::LEGACY_DIALECT_NOTE;
 use pretty_assertions::assert_eq;
+
+/// The sentence that lifts the answer limit of an explorer (R2.3).
+const UNCAPPED_MARKER: &str =
+    "The result limit of the explorer profile does not apply to this task";
 
 /// The parent calls `workflow` with `arguments`, then acknowledges the tool result and the
 /// completion notification.
@@ -463,6 +467,291 @@ async fn workflow_tool_runs_a_script_file() -> Result<()> {
         )),
         "{}",
         request.questions[0].question
+    );
+    Ok(())
+}
+
+/// R2.5–R2.7: a plain schema reaches the provider in its strict form, and the script gets the
+/// answer in the author's terms; a schema without a strict form goes in the task of its call
+/// only, and the log names each keyword nobody checks once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claude_schemas_reach_the_provider_as_strict() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = ScriptedResponses::mount(&server).await;
+    let script = r#"export const meta = { name: 'schemas', description: 'Claude schemas', phases: [{ title: 'Ask' }] };
+const text = { type: 'string' };
+const counts = await agent('TASK-COUNTS', { schema: { type: 'object', additionalProperties: { type: 'integer' } } });
+const reference = { type: 'object', properties: { a: { $ref: '#/$defs/x' } }, $defs: { x: text } };
+const first = await agent('TASK-REF-1', { schema: reference });
+const second = await agent('TASK-REF-2', { schema: reference });
+const found = await agent('TASK-FOUND', { schema: {
+  type: 'object', required: ['items'],
+  properties: {
+    items: { type: 'array', uniqueItems: true, items: { type: 'object', required: ['file'], properties: { file: text, note: text } } },
+    summary: { type: 'string', default: '' },
+  },
+} });
+return { counts, first, second, found };
+"#;
+    parent_starts(&responses, json!({ "script": script }));
+    responses.agent("TASK-COUNTS", "{\"x\": \"many\"}", (0, 0, 0));
+    responses.correction("TASK-COUNTS", "{\"x\": 2}");
+    responses.agent("TASK-REF-1", "{\"a\": \"one\"}", (0, 0, 0));
+    responses.agent("TASK-REF-2", "{\"a\": \"two\"}", (0, 0, 0));
+    responses.agent(
+        "TASK-FOUND",
+        "{\"items\": [{\"file\": \"a.py\", \"note\": null}, {\"file\": \"a.py\", \"note\": null}], \"summary\": null}",
+        (0, 0, 0),
+    );
+    responses.correction(
+        "TASK-FOUND",
+        "{\"items\": [{\"file\": \"a.py\", \"note\": null}, {\"file\": \"b.py\", \"note\": \"n\"}], \"summary\": null}",
+    );
+    let test = build(&server, |_| {}).await?;
+    let (run, result) = run_to_end(&test).await?;
+    assert_eq!(
+        result,
+        json!({
+            "counts": { "x": 2 },
+            "first": { "a": "one" },
+            "second": { "a": "two" },
+            "found": { "items": [{ "file": "a.py" }, { "file": "b.py", "note": "n" }] },
+        })
+    );
+    for rule in [
+        "TASK-COUNTS",
+        "TASK-COUNTS-correction",
+        "TASK-REF-1",
+        "TASK-REF-2",
+    ] {
+        let body = &responses.served(rule)[0];
+        assert!(!body.contains("\"json_schema\""), "{rule}: {body}");
+        assert!(body.contains("JSON schema:"), "{rule}: {body}");
+    }
+    // The strict form asks for every property, and the corrective turn keeps it.
+    let nullable = json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] });
+    for rule in ["TASK-FOUND", "TASK-FOUND-correction"] {
+        let body: Value = serde_json::from_str(&responses.served(rule)[0])?;
+        let mut schema = body["text"]["format"]["schema"].clone();
+        // The order of `required` follows the map order of the build.
+        for required in ["/required", "/properties/items/items/required"] {
+            let names = schema.pointer_mut(required).expect(required);
+            names
+                .as_array_mut()
+                .expect("names")
+                .sort_by_key(Value::to_string);
+        }
+        assert_eq!(
+            schema,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["items", "summary"],
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["file", "note"],
+                            "properties": { "file": { "type": "string" }, "note": nullable },
+                        },
+                    },
+                    "summary": nullable,
+                },
+            }),
+            "{rule}"
+        );
+    }
+    assert!(
+        responses.served("TASK-FOUND-correction")[0].contains("$.items[1]: duplicate item"),
+        "the answer is checked by the author's schema"
+    );
+    for keyword in ["$defs", "$ref"] {
+        assert_eq!(
+            run.logs_tail
+                .iter()
+                .filter(
+                    |line| line.starts_with(&format!("schema keyword `{keyword}` is not checked"))
+                )
+                .count(),
+            1,
+            "{:?}",
+            run.logs_tail
+        );
+    }
+    // R2.8: the journal keeps what the script got.
+    let journaled = journal_records(&test, &run.run_id)
+        .into_iter()
+        .rfind(|record| record["kind"] == "agent_finished")
+        .expect("the last answer");
+    assert_eq!(journaled["value"], result["found"]);
+    Ok(())
+}
+
+/// R2.1–R2.4: Claude names of agents, models and efforts start Codex agents instead of failing
+/// every call; the log says once what each name became. An explorer's answer reaches a Claude
+/// script whole, and the agent knows it; a legacy script gets it cut, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claude_agent_options_run_codex_agents() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let long_answer = "finding ".repeat(400);
+    for (phases, whole, model, effort, effort_line) in [
+        (
+            "[{ title: 'Look' }]",
+            true,
+            "gpt-5.5",
+            json!("xhigh"),
+            "model gpt-5.5 does not support effort `max`; `xhigh` is used instead",
+        ),
+        // A model outside the catalog advertises no effort.
+        (
+            "['Look']",
+            false,
+            "gpt-5.4",
+            Value::Null,
+            "model gpt-5.4 does not support any effort; `max` is left out",
+        ),
+    ] {
+        let server = start_mock_server().await;
+        let responses = ScriptedResponses::mount(&server).await;
+        let script = format!(
+            r#"export const meta = {{ name: 'options', description: 'Claude options', phases: {phases} }};
+const general = await agent('TASK-GENERAL', {{ agentType: 'general-purpose', model: 'opus', effort: 'max' }});
+const again = await agent('TASK-AGAIN', {{ model: 'opus', effort: 'max' }});
+const found = await agent('TASK-EXPLORE', {{ agentType: 'Explore', model: 'claude-haiku-4-5[1m]' }});
+return {{ general, again, found }};
+"#
+        );
+        parent_starts(&responses, json!({ "script": script }));
+        responses.agent("TASK-GENERAL", "done", (0, 0, 0));
+        responses.agent("TASK-AGAIN", "done again", (0, 0, 0));
+        responses.agent("TASK-EXPLORE", &long_answer, (0, 0, 0));
+        let test = test_codex()
+            .with_model(model)
+            .with_config(|config| {
+                for feature in [
+                    Feature::Collab,
+                    Feature::MultiAgentV2,
+                    Feature::Workflows,
+                    Feature::ExplorerProfile,
+                ] {
+                    config.features.enable(feature).expect("feature");
+                }
+                config.workflows.require_approval = codex_core::config::WorkflowApproval::Never;
+                config.explorer_profile.max_result_tokens = 50;
+            })
+            .build(&server)
+            .await?;
+        let (run, result) = run_to_end(&test).await?;
+        assert_eq!(result["general"], json!("done"), "{run:?}");
+        assert_eq!(result["again"], json!("done again"));
+        let found = result["found"].as_str().expect("text");
+        assert_eq!(found == long_answer, whole, "{found}");
+        assert_eq!(
+            found.contains("[explorer_profile: this result was truncated"),
+            !whole,
+            "{found}"
+        );
+        let request = |marker: &str| responses.served(marker)[0].clone();
+        assert_eq!(request("TASK-EXPLORE").contains(UNCAPPED_MARKER), whole);
+        assert!(!request("TASK-GENERAL").contains(UNCAPPED_MARKER));
+        assert!(!request("TASK-GENERAL").contains("# Explorer profile"));
+        for marker in ["TASK-GENERAL", "TASK-AGAIN", "TASK-EXPLORE"] {
+            let body: Value = serde_json::from_str(&request(marker))?;
+            assert_eq!(body["model"], json!(model), "{marker}");
+            if marker != "TASK-EXPLORE" {
+                assert_eq!(body["reasoning"]["effort"], effort, "{marker}");
+            }
+        }
+        for line in [
+            format!("model `opus` is a Claude name; its agents run with {model}"),
+            format!("model `claude-haiku-4-5[1m]` is a Claude name; its agents run with {model}"),
+            effort_line.to_string(),
+        ] {
+            assert_eq!(
+                run.logs_tail
+                    .iter()
+                    .filter(|logged| **logged == line)
+                    .count(),
+                1,
+                "{line} in {:?}",
+                run.logs_tail
+            );
+        }
+        assert!(run.null_reasons.is_empty(), "{run:?}");
+    }
+    Ok(())
+}
+
+/// A script written for Claude Code's Workflow tool, without semicolons and with every name and
+/// shape of that tool.
+const CLAUDE_REVIEW_SCRIPT: &str = r#"export const meta = {
+  name: 'review-files',
+  description: 'Find a bug in each file, then verify it adversarially',
+  whenToUse: 'demo',
+  phases: [{ title: 'Find', detail: 'one per file' }, { title: 'Verify', detail: 'refute' }],
+}
+const FINDING = { type: 'object', properties: { bug: { type: 'boolean' }, note: { type: 'string' }, tags: { type: 'array', uniqueItems: true, items: { type: 'string' } } }, required: ['bug'] }
+const VERDICT = { type: 'object', properties: { real: { type: 'boolean' } }, required: ['real'] }
+phase('Find')
+const r = await pipeline(args.files,
+  f => agent(`Read ${f} in the current directory. Is its function buggy? Answer briefly.`, { label: `find:${f}`, phase: 'Find', schema: FINDING, model: 'haiku', effort: 'low', agentType: 'general-purpose' }),
+  (found, f, i) => found && found.bug
+    ? agent(`Read ${f}. Claim: ${found.note}. Is the claim real?`, { label: `verify:${f}`, phase: 'Verify', schema: VERDICT, effort: 'low' }).then(v => ({ file: f, index: i, ...found, real: v?.real ?? null }))
+    : { file: f, index: i, bug: false })
+log(`spent ${budget.spent()} of ${budget.total}`)
+return r.filter(Boolean)
+"#;
+
+/// UC1, UC2: such a script runs unchanged: no call is refused, optional fields the agents left
+/// out are absent, and the budget counts all three answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claude_script_runs_unchanged() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = ScriptedResponses::mount(&server).await;
+    parent_starts(
+        &responses,
+        json!({ "script": CLAUDE_REVIEW_SCRIPT, "args": { "files": ["a.py", "b.py"] } }),
+    );
+    responses.agent(
+        "Read a.py in the current directory",
+        "{\"bug\": true, \"note\": \"off by one\", \"tags\": null}",
+        (100, 0, 10),
+    );
+    responses.agent(
+        "Read b.py in the current directory",
+        "{\"bug\": false, \"note\": null, \"tags\": [\"clean\"]}",
+        (100, 0, 10),
+    );
+    responses.agent(
+        "Read a.py. Claim: off by one. Is the claim real?",
+        "{\"real\": true}",
+        (100, 0, 10),
+    );
+    let test = build(&server, |_| {}).await?;
+    let (run, result) = run_to_end(&test).await?;
+    assert_eq!(
+        result,
+        json!([
+            { "file": "a.py", "index": 0, "bug": true, "note": "off by one", "real": true },
+            { "file": "b.py", "index": 1, "bug": false },
+        ])
+    );
+    assert!(run.null_reasons.is_empty(), "{run:?}");
+    assert_eq!(run.agents.total(), 3, "{run:?}");
+    assert_eq!(
+        run.phases
+            .iter()
+            .map(|phase| phase.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Find", "Verify"]
+    );
+    assert_eq!(
+        run.logs_tail.last().map(String::as_str),
+        Some("spent 330 of null")
     );
     Ok(())
 }
