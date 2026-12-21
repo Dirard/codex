@@ -601,6 +601,7 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
                     resume,
                     legacy: parsed.legacy,
                     notes,
+                    notify_parent: true,
                 },
             )
             .map_err(FunctionCallError::RespondToModel)?;

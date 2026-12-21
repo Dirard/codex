@@ -62,6 +62,7 @@ fn test_run(
         resume,
         result_json: None,
         restored: false,
+        notify_parent: true,
     })
 }
 
@@ -206,4 +207,20 @@ fn remarks_are_logged_once() {
         vec!["one".to_string(), "two".to_string()]
     );
     assert_eq!(run.journal_records().expect("records").len(), 2);
+}
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` UC4.1: the end of a run started without a
+/// parent notification queues none, so it cannot start a turn; the run is finished all the same.
+#[tokio::test]
+async fn a_run_without_notification_leaves_the_parent_idle() {
+    let (session, _turn) = crate::session::tests::make_session_and_context().await;
+    let session = Arc::new(session);
+    let mut run = test_run(0, None, Journal::in_memory(), None, None);
+    run.notify_parent = false;
+    let run = Arc::new(run);
+    finish_run(&session, &run, RunStatus::Completed, /*error*/ None).await;
+    run.wait_finished().await;
+    assert_eq!(run.status(), RunStatus::Completed);
+    assert!(!session.input_queue.has_background_notifications().await);
+    assert!(session.active_turn.lock().await.is_none());
 }

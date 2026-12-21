@@ -124,6 +124,8 @@ pub(crate) struct WorkflowRun {
     live_ended: AtomicBool,
     /// Lines [`Self::log_once`] has written.
     logged_once: Mutex<HashSet<String>>,
+    /// The end of the run queues a notification that wakes the parent thread.
+    notify_parent: bool,
 }
 
 /// Input of [`start_run`] after static validation.
@@ -140,6 +142,9 @@ pub(crate) struct StartRunRequest {
     pub(crate) legacy: bool,
     /// Lines the run log starts with, before anything the script writes.
     pub(crate) notes: Vec<String>,
+    /// Tell the parent thread about the end of the run (UC7). A host that waits for the run
+    /// itself turns it off: the notification would start a turn of the root model.
+    pub(crate) notify_parent: bool,
 }
 
 /// A run of an earlier process rebuilt from its directory (R6.4, R6.7).
@@ -165,6 +170,7 @@ struct RunParts {
     result_json: Option<String>,
     /// A terminal run of an earlier process: nothing to cancel or wait for.
     restored: bool,
+    notify_parent: bool,
 }
 
 impl WorkflowRun {
@@ -181,6 +187,7 @@ impl WorkflowRun {
             resume,
             result_json,
             restored,
+            notify_parent,
         } = parts;
         let cancel = CancellationToken::new();
         if restored {
@@ -212,6 +219,7 @@ impl WorkflowRun {
             native_schema_rejected: AtomicBool::new(false),
             live_ended: AtomicBool::new(false),
             logged_once: Mutex::new(HashSet::new()),
+            notify_parent,
         }
     }
 
@@ -497,6 +505,7 @@ impl WorkflowRun {
             resume: None,
             result_json: run.result_json,
             restored: true,
+            notify_parent: false,
         })
     }
 
@@ -711,6 +720,7 @@ pub(crate) fn start_run(
         resume: request.resume,
         result_json: None,
         restored: false,
+        notify_parent: request.notify_parent,
     }));
     run.journal(JournalEvent::RunStarted {
         run_id: run_id.clone(),
@@ -1091,7 +1101,8 @@ async fn interrupt_children(session: &Arc<Session>, run: &Arc<WorkflowRun>) {
     run.update(|tracker| tracker.settle_open_calls(reason));
 }
 
-/// UC7: settle the snapshot and journal, then deliver one notification to the parent.
+/// UC7: settle the snapshot and journal, then deliver one notification to the parent, unless
+/// the run was started without one.
 async fn finish_run(
     session: &Arc<Session>,
     run: &Arc<WorkflowRun>,
@@ -1152,14 +1163,16 @@ async fn finish_run(
             &tags,
         );
     }
-    // `specs/fork-tool-guidance-2026-11-08.md` UC3, R3.1: every isolated agent and its target.
-    let text = render_notification(
-        &snapshot,
-        &run.isolated_agents(),
-        preview.as_deref(),
-        finished_at,
-    );
-    session.deliver_workflow_notification(text).await;
+    if run.notify_parent {
+        // `specs/fork-tool-guidance-2026-11-08.md` UC3, R3.1: every isolated agent and its target.
+        let text = render_notification(
+            &snapshot,
+            &run.isolated_agents(),
+            preview.as_deref(),
+            finished_at,
+        );
+        session.deliver_workflow_notification(text).await;
+    }
     run.finished.send_replace(true);
 }
 
