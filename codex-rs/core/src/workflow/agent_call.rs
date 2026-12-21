@@ -1,4 +1,5 @@
-//! One `agent()` call of a workflow script (UC3, UC4, UC5, UC6, UC10).
+//! One `agent()` call of a workflow script (UC3, UC4, UC5, UC6, UC10). Rules of
+//! `specs/claude-workflows-on-codex-2026-12-21.md` are cited as "dialects".
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -76,6 +77,9 @@ struct AgentCallInput {
     opts: serde_json::Map<String, JsonValue>,
     #[serde(default)]
     phase: Option<String>,
+    /// The calling script, which may be a nested one, is of the legacy dialect.
+    #[serde(default)]
+    legacy: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -113,10 +117,25 @@ fn script_error(kind: &str, message: String) -> JsonValue {
 /// UC3: run one `agent()` call and resolve it to the agent's answer or to null.
 ///
 /// Script errors (unknown options, a non-strict schema) are returned as errors the prelude
-/// throws, before any spawn; every runtime failure resolves to null with a recorded reason.
+/// throws, before any spawn; every runtime failure resolves to null with a recorded reason,
+/// except that a script of the Claude dialect gets an error for a call that the budget or the
+/// agent limit did not let start (dialects R1.7).
 /// A call the resumed run already answered resolves from its journal without an agent (UC6,
-/// R6.3). The result is journaled before it is returned to the script (R6.1).
+/// R6.3). The result is journaled before it is returned to the script (R6.1). Every answer
+/// carries the tokens the run has `spent`, for `budget.spent()` (dialects R1.6).
 pub(super) async fn run_agent_call(
+    session: &Arc<Session>,
+    step_context: &Arc<StepContext>,
+    run: &Arc<WorkflowRun>,
+    input: Option<JsonValue>,
+    cell_cancel: CancellationToken,
+) -> JsonValue {
+    let mut answer = answer_agent_call(session, step_context, run, input, cell_cancel).await;
+    answer["spent"] = json!(run.charged_tokens());
+    answer
+}
+
+async fn answer_agent_call(
     session: &Arc<Session>,
     step_context: &Arc<StepContext>,
     run: &Arc<WorkflowRun>,
@@ -179,6 +198,7 @@ pub(super) async fn run_agent_call(
         seq,
         prompt: input.prompt,
         options,
+        legacy: input.legacy,
         phase,
         key,
         ordinal,
@@ -337,6 +357,8 @@ struct AgentCall<'a> {
     seq: u64,
     prompt: String,
     options: AgentOptions,
+    /// The calling script is of the legacy dialect.
+    legacy: bool,
     phase: Option<String>,
     key: String,
     ordinal: u64,
@@ -920,6 +942,37 @@ impl AgentCall<'_> {
         self.run.record_isolated_agent(entry);
     }
 
+    /// The agent of this call started, so the call may have changed something.
+    fn agent_started(&self) -> bool {
+        self.agent_path
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Dialects R1.7: why the budget or the agent limit did not let the call start; `None` for
+    /// any other null and for a legacy script, which gets null.
+    fn budget_error(&self, reason: &str, detail: Option<&str>) -> Option<JsonValue> {
+        if self.legacy || self.agent_started() {
+            return None;
+        }
+        let cause = match (reason, self.run.limits.budget_tokens) {
+            (null_reason::BUDGET_EXHAUSTED, Some(budget)) => format!(
+                "the run spent {} of its {budget} budget tokens",
+                self.run.charged_tokens()
+            ),
+            (null_reason::BUDGET_EXHAUSTED, None) => "the run spent its token budget".to_string(),
+            (null_reason::AGENT_LIMIT, _) => detail
+                .unwrap_or("the run reached its agent limit")
+                .to_string(),
+            _ => return None,
+        };
+        Some(script_error(
+            "budget",
+            format!("agent() did not start: {cause}"),
+        ))
+    }
+
     /// Journal the call, update the snapshot and build the script's view of the result.
     fn record(&self, outcome: CallOutcome, tokens: TokenCharge) -> JsonValue {
         // R8.5: agents by outcome and null reason.
@@ -977,7 +1030,7 @@ impl AgentCall<'_> {
                 json!({ "ok": true, "value": script_value })
             }
             CallOutcome::Null { reason, detail } => {
-                if let Some(detail) = detail {
+                if let Some(detail) = &detail {
                     let label = self
                         .options
                         .label
@@ -1006,7 +1059,8 @@ impl AgentCall<'_> {
                 self.run.update(|tracker| {
                     tracker.agent_finished(self.seq, false, Some(reason), tokens);
                 });
-                json!({ "ok": false, "reason": reason })
+                self.budget_error(reason, detail.as_deref())
+                    .unwrap_or_else(|| json!({ "ok": false, "reason": reason }))
             }
         }
     }

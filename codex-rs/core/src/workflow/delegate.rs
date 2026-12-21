@@ -65,7 +65,7 @@ impl CodeModeSessionDelegate for WorkflowCellDelegate {
                 TOOL_BUDGET => Ok(self.run.budget_json()),
                 // UC12: `workflow(name, args)` loads a saved script into this cell.
                 TOOL_WORKFLOW => super::saved::handle_workflow_call(
-                    &self.step_context.turn.config,
+                    &self.step_context,
                     &self.run,
                     invocation.input,
                 ),

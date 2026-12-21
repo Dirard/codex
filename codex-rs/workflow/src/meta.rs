@@ -1,4 +1,5 @@
-//! Static validation of a workflow script before a run is created (UC1, R1.2, R1.3).
+//! Static validation of a workflow script before a run is created (UC1, R1.2, R1.3), and the
+//! dialect its `meta.phases` select (`specs/claude-workflows-on-codex-2026-12-21.md`, UC1).
 
 use std::fmt;
 
@@ -20,6 +21,10 @@ pub const MAX_SCRIPT_BYTES: usize = 256 * 1024;
 pub const MAX_ARGS_BYTES: usize = 1024 * 1024;
 /// Most phases a script may declare in `meta.phases`.
 pub const MAX_PHASES: usize = 32;
+/// Longest `meta.name`, in characters.
+const MAX_NAME_CHARS: usize = 64;
+/// Name of a script whose `meta.name` has no usable character.
+const FALLBACK_NAME: &str = "workflow";
 /// Longest phase title, in characters.
 pub const MAX_PHASE_TITLE_CHARS: usize = 120;
 /// Longest `meta.description`, in characters.
@@ -45,6 +50,13 @@ pub struct ParsedScript {
     /// The script with its `export` keyword blanked, so line and column numbers of the
     /// original script stay valid inside the generated cell.
     pub body: String,
+    /// `meta.phases` is a non-empty array of strings only, so the script gets the globals of
+    /// the fork's first dialect; any other script gets those of Claude Code (dialects UC1,
+    /// R1.1).
+    pub legacy: bool,
+    /// `meta.name` as written, when it is not a valid name and [`WorkflowMeta::name`] differs
+    /// from it (dialects R1.4).
+    pub source_name: Option<String>,
 }
 
 /// The validation rule a script violated.
@@ -146,22 +158,39 @@ pub fn parse_script(source: &str) -> Result<ParsedScript, ScriptError> {
     }
     let tokens = scan(source)
         .map_err(|error| ScriptError::new(ScriptRule::Syntax, Some(error.line), error.message))?;
-    let (meta, export_token) = extract_meta(source, &tokens)?;
+    let (extracted, export_token) = extract_meta(source, &tokens)?;
     check_tokens(&tokens)?;
     let mut body = String::with_capacity(source.len());
     body.push_str(&source[..export_token.start]);
     body.push_str(&" ".repeat(export_token.text.len()));
     body.push_str(&source[export_token.end()..]);
-    Ok(ParsedScript { meta, body })
+    let ExtractedMeta {
+        meta,
+        legacy,
+        source_name,
+    } = extracted;
+    Ok(ParsedScript {
+        meta,
+        body,
+        legacy,
+        source_name,
+    })
 }
 
 const META_PREFIX: &str =
     "the script must start with `export const meta = { name, description, phases };`";
 
+/// The validated `meta` and what its literal says about the script.
+struct ExtractedMeta {
+    meta: WorkflowMeta,
+    legacy: bool,
+    source_name: Option<String>,
+}
+
 fn extract_meta<'a>(
     source: &'a str,
     tokens: &[Token<'a>],
-) -> Result<(WorkflowMeta, Token<'a>), ScriptError> {
+) -> Result<(ExtractedMeta, Token<'a>), ScriptError> {
     let line = tokens.first().map(|token| token.line);
     let meta_error = |line: Option<usize>, message: &str| {
         ScriptError::new(ScriptRule::Meta, line, format!("{message}; {META_PREFIX}"))
@@ -207,27 +236,23 @@ fn extract_meta<'a>(
             format!("meta must be a plain object literal: {}", error.message),
         )
     })?;
-    let mut meta = validate_meta(value, open.line)?;
-    if let Some(args) = &mut meta.args {
+    let mut extracted = validate_meta(value, open.line)?;
+    if let Some(args) = &mut extracted.meta.args {
         args.order = object_key_order(literal, &["args", "properties"]);
     }
-    Ok((meta, *export))
+    Ok((extracted, *export))
 }
 
-fn validate_meta(value: Value, line: usize) -> Result<WorkflowMeta, ScriptError> {
+fn validate_meta(value: Value, line: usize) -> Result<ExtractedMeta, ScriptError> {
     let error = |message: String| ScriptError::new(ScriptRule::Meta, Some(line), message);
     let Value::Object(object) = value else {
         return Err(error("meta must be an object".to_string()));
     };
-    let name = match object.get("name") {
-        Some(Value::String(name)) => name.clone(),
-        _ => return Err(error("meta.name must be a string".to_string())),
+    let source_name = match object.get("name") {
+        Some(Value::String(name)) if !name.is_empty() => name,
+        _ => return Err(error("meta.name must be a non-empty string".to_string())),
     };
-    if !is_valid_name(&name) {
-        return Err(error(format!(
-            "meta.name `{name}` must match ^[A-Za-z0-9][A-Za-z0-9_-]{{0,63}}$"
-        )));
-    }
+    let name = run_name(source_name);
     let description = match object.get("description") {
         Some(Value::String(description)) if !description.trim().is_empty() => description.clone(),
         _ => {
@@ -252,24 +277,37 @@ fn validate_meta(value: Value, line: usize) -> Result<WorkflowMeta, ScriptError>
             }
             let mut phases = Vec::with_capacity(items.len());
             for item in items {
-                match item {
-                    Value::String(phase)
-                        if !phase.trim().is_empty()
-                            && phase.chars().count() <= MAX_PHASE_TITLE_CHARS =>
+                // `detail` and `model` of a phase object are not shown anywhere.
+                let title = match item {
+                    Value::Object(phase) => phase.get("title").and_then(Value::as_str),
+                    phase => phase.as_str(),
+                };
+                match title {
+                    Some(title)
+                        if !title.trim().is_empty()
+                            && title.chars().count() <= MAX_PHASE_TITLE_CHARS =>
                     {
-                        phases.push(phase.clone());
+                        phases.push(title.to_string());
                     }
                     _ => {
                         return Err(error(format!(
-                            "meta.phases must contain non-empty strings of at most {MAX_PHASE_TITLE_CHARS} characters"
+                            "meta.phases must contain `{{ title }}` objects or strings, with non-empty titles of at most {MAX_PHASE_TITLE_CHARS} characters"
                         )));
                     }
                 }
             }
             phases
         }
-        Some(_) => return Err(error("meta.phases must be an array of strings".to_string())),
+        Some(_) => {
+            return Err(error(
+                "meta.phases must be an array of `{ title }` objects or strings".to_string(),
+            ));
+        }
     };
+    let legacy = matches!(
+        object.get("phases"),
+        Some(Value::Array(items)) if !items.is_empty() && items.iter().all(Value::is_string)
+    );
     // Builtin-workflows R3.1: `meta.args` is an object schema of the workflow subset.
     let args = match object.get("args") {
         None | Some(Value::Null) => None,
@@ -278,12 +316,36 @@ fn validate_meta(value: Value, line: usize) -> Result<WorkflowMeta, ScriptError>
             Some(ArgsSchema::from(schema.clone()))
         }
     };
-    Ok(WorkflowMeta {
-        name,
-        description,
-        phases,
-        args,
+    Ok(ExtractedMeta {
+        legacy,
+        source_name: (name != *source_name).then(|| source_name.clone()),
+        meta: WorkflowMeta {
+            name,
+            description,
+            phases,
+            args,
+        },
     })
+}
+
+/// Dialects R1.4: the run name of `meta.name`: `-` for each character a name must not have,
+/// from the first letter or digit on, within the length limit. The result is a valid name.
+fn run_name(source_name: &str) -> String {
+    let name: String = source_name
+        .chars()
+        .map(|ch| if is_name_char(ch) { ch } else { '-' })
+        .skip_while(|ch| !ch.is_ascii_alphanumeric())
+        .take(MAX_NAME_CHARS)
+        .collect();
+    if name.is_empty() {
+        FALLBACK_NAME.to_string()
+    } else {
+        name
+    }
+}
+
+fn is_name_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
 }
 
 /// Whether `name` matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
@@ -292,9 +354,7 @@ pub fn is_valid_name(name: &str) -> bool {
     let Some(first) = chars.next() else {
         return false;
     };
-    first.is_ascii_alphanumeric()
-        && name.len() <= 64
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    first.is_ascii_alphanumeric() && name.len() <= MAX_NAME_CHARS && chars.all(is_name_char)
 }
 
 fn check_tokens(tokens: &[Token<'_>]) -> Result<(), ScriptError> {

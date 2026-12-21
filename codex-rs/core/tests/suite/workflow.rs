@@ -43,6 +43,10 @@ mod builtin;
 // Fork: the bundled `write-workflow-scripts` skill (specs/workflow-skill-2026-12-11.md).
 #[path = "workflow_skill.rs"]
 mod skill;
+// Fork: Claude Code's dialect of workflow scripts
+// (specs/claude-workflows-on-codex-2026-12-21.md).
+#[path = "workflow_dialects.rs"]
+mod dialects;
 
 const AGENT_MARKER: &str = "You are a workflow agent started by an orchestration script";
 const NOTIFICATION_MARKER: &str = "<workflow_notification>";
@@ -394,7 +398,7 @@ async fn wait_for_turns(test: &TestCodex, count: usize) {
 }
 
 const FAN_OUT_SCRIPT: &str = r#"// Sequential agent, then a parallel fan-out.
-export const meta = { name: 'fan-out', description: 'Sequential then parallel agents', phases: ['One', 'Many'] };
+export const meta = { name: 'fan-out', description: 'Sequential then parallel agents', phases: [{ title: 'One' }, { title: 'Many' }] };
 phase('One');
 const first = await agent(`TASK-FIRST for ${args.topic}`, { label: 'first' });
 phase('Many');
@@ -524,7 +528,7 @@ async fn invalid_scripts_are_rejected_without_a_run() -> Result<()> {
     Ok(())
 }
 
-const SEMANTICS_SCRIPT: &str = r#"export const meta = { name: 'semantics', description: 'Globals, determinism, parallel and pipeline' };
+const SEMANTICS_SCRIPT: &str = r#"export const meta = { name: 'semantics', description: 'Globals, determinism, parallel and pipeline', phases: ['Check'] };
 const attempt = (fn) => { try { fn(); return 'ok'; } catch (error) { return error.name; } };
 const parallelResult = await parallel([() => 1, () => { throw new Error('boom'); }, async () => 3]);
 let tooMany = 'none';
@@ -656,7 +660,7 @@ async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
     Ok(())
 }
 
-const LIMITS_SCRIPT: &str = r#"export const meta = { name: 'limits', description: 'Limits and budgets' };
+const LIMITS_SCRIPT: &str = r#"export const meta = { name: 'limits', description: 'Limits and budgets', phases: ['Spend'] };
 const first = await agent('TASK-EXPENSIVE');
 const remaining = await budget.remaining();
 const second = await agent('TASK-SKIPPED');
@@ -1815,7 +1819,7 @@ async fn explorer_profile_applies_to_workflow_agents() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let responses = ScriptedResponses::mount(&server).await;
-    let script = "export const meta = { name: 'explore', description: 'd' };\nreturn await agent('TASK-EXPLORE', { agent_type: 'explorer' });\n";
+    let script = "export const meta = { name: 'explore', description: 'd', phases: ['Look'] };\nreturn await agent('TASK-EXPLORE', { agent_type: 'explorer' });\n";
     responses.parent_runs_workflow(script, Value::Null);
     let long_answer = "finding ".repeat(400);
     responses.agent("TASK-EXPLORE", &long_answer, (0, 0, 0));
@@ -2413,7 +2417,7 @@ fn agent_answer(id: &str, text: &str, tokens: (i64, i64, i64)) -> String {
     ])
 }
 
-const LIVE_BUDGET_SCRIPT: &str = r#"export const meta = { name: 'live', description: 'Live budget' };
+const LIVE_BUDGET_SCRIPT: &str = r#"export const meta = { name: 'live', description: 'Live budget', phases: ['Spend'] };
 const first = agent('TASK-LONG', { label: 'long' });
 while (((await budget.used()) ?? 0) === 0) { await budget.remaining(); }
 const late = await agent('TASK-LATE', { label: 'late' });
@@ -2998,7 +3002,7 @@ async fn finished_runs_are_restored_by_id_after_restart() -> Result<()> {
     Ok(())
 }
 
-const VERIFY_SCRIPT: &str = r#"export const meta = { name: 'verify', description: 'Two checks' };
+const VERIFY_SCRIPT: &str = r#"export const meta = { name: 'verify', description: 'Two checks', phases: ['Check'] };
 phase('Check');
 const one = await agent(`TASK-V1 ${args.item}`);
 const two = await agent(`TASK-V2 ${args.item}`);
@@ -3012,7 +3016,7 @@ const DEEPER_SCRIPT: &str = r#"export const meta = { name: 'deeper', description
 try { await workflow('verify', { item: 'z' }); return 'no error'; } catch (error) { return error.name; }
 "#;
 
-const OUTER_SCRIPT: &str = r#"export const meta = { name: 'outer', description: 'Calls saved workflows' };
+const OUTER_SCRIPT: &str = r#"export const meta = { name: 'outer', description: 'Calls saved workflows', phases: ['Outer'] };
 phase('Outer');
 const [own, nested] = await parallel([() => agent('TASK-OWN'), () => workflow('verify', { item: 'x' })]);
 const failed = await workflow('fails');
@@ -3238,12 +3242,14 @@ async fn workflow_tool_runs_a_saved_script_by_name() -> Result<()> {
         output("call-3")
     );
     assert!(
-        output("call-4").contains("either `script` or `name`, not both"),
+        output("call-4").contains("pass only one of `script`, `script_path` and `name`"),
         "{}",
         output("call-4")
     );
     assert!(
-        output("call-5").contains("pass `script`, the `name` of a saved script, or `resume_from`"),
+        output("call-5").contains(
+            "pass `script`, `script_path`, the `name` of a saved script, or `resume_from`"
+        ),
         "{}",
         output("call-5")
     );
@@ -3709,7 +3715,7 @@ async fn argument_errors_come_before_the_resume_lookup() -> Result<()> {
     let done = &responses.served("parent_done")[0];
     let output = |call_id: &str| call_output(done, call_id).expect("output");
     assert!(
-        output("call-1").contains("either `script` or `name`, not both"),
+        output("call-1").contains("pass only one of `script`, `script_path` and `name`"),
         "{}",
         output("call-1")
     );

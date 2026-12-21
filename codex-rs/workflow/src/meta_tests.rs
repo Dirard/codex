@@ -25,6 +25,81 @@ fn valid_meta_is_extracted_and_export_is_blanked() {
     assert_eq!(parsed.body.lines().count(), VALID.lines().count());
 }
 
+/// The script whose `meta` has the given `name` and `phases` literals.
+fn with_meta(name: &str, phases: &str) -> Result<ParsedScript, ScriptError> {
+    parse_script(&format!(
+        "export const meta = {{ name: {name}, description: 'd'{phases} }};\n"
+    ))
+}
+
+/// Dialects R1.1, R1.3: only a non-empty list of strings selects the legacy dialect; phase
+/// objects count by their titles.
+#[test]
+fn phases_select_the_dialect() {
+    for (phases, legacy, titles) in [
+        (", phases: ['Find', 'Fix']", true, vec!["Find", "Fix"]),
+        (
+            ", phases: [{ title: 'Find', detail: 'all files', model: 'opus' }, { title: 'Fix' }]",
+            false,
+            vec!["Find", "Fix"],
+        ),
+        (
+            ", phases: ['Find', { title: 'Fix' }]",
+            false,
+            vec!["Find", "Fix"],
+        ),
+        (", phases: []", false, vec![]),
+        (", phases: null", false, vec![]),
+        ("", false, vec![]),
+    ] {
+        let parsed = with_meta("'x'", phases).expect(phases);
+        assert_eq!(parsed.legacy, legacy, "{phases}");
+        assert_eq!(parsed.meta.phases, titles, "{phases}");
+    }
+    let long = "t".repeat(MAX_PHASE_TITLE_CHARS + 1);
+    for bad in [
+        "[{ detail: 'no title' }]".to_string(),
+        "[{ title: ' ' }]".to_string(),
+        "[{ title: 7 }]".to_string(),
+        "[7]".to_string(),
+        format!("[{{ title: '{long}' }}]"),
+        "{ title: 'x' }".to_string(),
+    ] {
+        let error = with_meta("'x'", &format!(", phases: {bad}")).unwrap_err();
+        assert_eq!(error.rule, ScriptRule::Meta, "{bad}");
+        assert!(
+            error.message.contains("`{ title }` objects or strings"),
+            "{bad}: {error}"
+        );
+    }
+}
+
+/// Dialects R1.4: characters a run name must not have become `-`, and the script keeps the
+/// name it was given.
+#[test]
+fn names_are_made_valid() {
+    for (given, name) in [
+        ("release-v2.13.0-notes", "release-v2-13-0-notes"),
+        ("bad name", "bad-name"),
+        ("_draft", "draft"),
+        ("обзор-v2", "v2"),
+        ("ревью", "workflow"),
+        ("--", "workflow"),
+    ] {
+        let parsed = with_meta(&format!("'{given}'"), "").expect(given);
+        assert_eq!(parsed.meta.name, name, "{given}");
+        assert_eq!(parsed.source_name.as_deref(), Some(given));
+        assert!(is_valid_name(name), "{name}");
+    }
+    let long = "a".repeat(65);
+    let parsed = with_meta(&format!("'{long}'"), "").expect("long name");
+    assert_eq!(parsed.meta.name, long[..64]);
+    assert_eq!(parsed.source_name, Some(long));
+    let parsed = with_meta("'Find_bugs-2'", "").expect("valid name");
+    assert_eq!(parsed.meta.name, "Find_bugs-2");
+    assert_eq!(parsed.source_name, None);
+}
+
 /// R1.3: `Math.random()` in code is rejected with its line, the same text in strings,
 /// templates, regular expressions and comments is not.
 #[test]
@@ -89,7 +164,9 @@ fn structural_rules_are_enforced() {
 #[test]
 fn meta_fields_are_validated() {
     for (meta, expected) in [
-        ("{ name: 'bad name', description: 'd' }", "meta.name"),
+        ("{ name: 7, description: 'd' }", "meta.name"),
+        ("{ name: '', description: 'd' }", "meta.name"),
+        ("{ description: 'd' }", "meta.name"),
         ("{ name: 'ok', description: '  ' }", "meta.description"),
         (
             "{ name: 'ok', description: 'd', phases: [''] }",

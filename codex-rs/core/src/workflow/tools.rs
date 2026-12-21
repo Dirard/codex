@@ -23,21 +23,22 @@ use codex_utils_output_truncation::truncate_text;
 use codex_utils_string::approx_token_count;
 use codex_workflow::RunSnapshot;
 use codex_workflow::ScriptOrigin;
-use codex_workflow::check_args_size;
-use codex_workflow::parse_script;
-use codex_workflow::validate_args;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use serde_json::json;
 
 use super::registry::WorkflowRegistry;
+use super::run::CheckedScript;
+use super::run::ScriptRefusal;
 use super::run::StartRunRequest;
 use super::run::WorkflowRun;
+use super::run::check_script;
 use super::run::start_run;
 use crate::config::WorkflowApproval;
 use crate::config::WorkflowBudgetMode;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
+use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
@@ -260,6 +261,10 @@ fn name_description(builtins: bool) -> String {
 struct WorkflowArgs {
     #[serde(default)]
     script: Option<String>,
+    /// `specs/claude-workflows-on-codex-2026-12-21.md` R1.10: a script file to run. The aliases
+    /// here and below are the names of Claude Code's Workflow tool.
+    #[serde(default, alias = "scriptPath")]
+    script_path: Option<String>,
     /// UC12, R12.3: a saved script to run.
     #[serde(default)]
     name: Option<String>,
@@ -270,7 +275,7 @@ struct WorkflowArgs {
     #[serde(default, deserialize_with = "present")]
     budget_tokens: Option<Option<u64>>,
     /// UC6, R6.3: a terminal run of this thread whose successful answers this run reuses.
-    #[serde(default)]
+    #[serde(default, alias = "resumeFromRunId")]
     resume_from: Option<String>,
 }
 
@@ -290,19 +295,21 @@ fn call_budget(explicit: Option<Option<u64>>, source: Option<u64>) -> Option<u64
     explicit.unwrap_or(source)
 }
 
-/// What a `workflow` call runs, once `script`, `name` and `resume_from` are resolved.
+/// What a `workflow` call runs, once `script`, `script_path`, `name` and `resume_from` are
+/// resolved.
 struct ScriptSource {
     script: String,
     args_json: String,
     resume: Option<codex_workflow::JournalCache>,
     /// The token budget of the call, or without one that of the `resume_from` source (D3).
     budget_tokens: Option<u64>,
-    /// Where a script found by `name` comes from, while `builtin_workflows` is enabled
-    /// (builtin-workflows R1.5, R1.7); `None` keeps the earlier texts.
+    /// The file of `script_path`, or where a script found by `name` comes from, while
+    /// `builtin_workflows` is enabled (builtin-workflows R1.5, R1.7); `None` keeps the earlier
+    /// texts.
     origin: Option<SourceOrigin>,
 }
 
-/// Builtin-workflows R1.5, R1.7: the origin of a script started by `name`.
+/// Builtin-workflows R1.5, R1.7: the origin of a script started by `name` or `script_path`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceOrigin {
     origin: ScriptOrigin,
@@ -341,37 +348,45 @@ impl SourceOrigin {
 }
 
 /// UC1, R1.8, R6.3, R12.3: resolve the script, its args, the budget and the resume cache of
-/// a call. Explicit `script`, `name`, `args` or `budget_tokens` replace those of the
-/// `resume_from` source. Errors of
-/// the arguments themselves and of the saved-script lookup come first: looking up
+/// a call. Explicit `script`, `script_path`, `name`, `args` or `budget_tokens` replace those of
+/// the `resume_from` source. Errors of
+/// the arguments themselves and of the script lookup come first: looking up
 /// `resume_from` may mark a stopped run interrupted and register it (R6.4, R6.7), and a call
 /// that fails anyway must not do that.
 async fn resolve_script_source(
     session: &Session,
-    turn: &TurnContext,
+    step_context: &StepContext,
     args: WorkflowArgs,
 ) -> Result<ScriptSource, String> {
+    let turn = &step_context.turn;
     let WorkflowArgs {
         script,
+        script_path,
         name,
         args,
         resume_from,
         budget_tokens,
     } = args;
     let mut origin = None;
-    let explicit_script = match (script, name, &resume_from) {
-        (Some(_), Some(_), _) => {
-            return Err(
-                "pass either `script` or `name`, not both; with `resume_from` both may be omitted to rerun the source run's script".to_string(),
-            );
-        }
+    let explicit_script = match (script, script_path, name) {
         (None, None, None) => {
-            return Err(
-                "pass `script`, the `name` of a saved script, or `resume_from` with the id of a finished run".to_string(),
-            );
+            if resume_from.is_none() {
+                return Err(
+                    "pass `script`, `script_path`, the `name` of a saved script, or `resume_from` with the id of a finished run".to_string(),
+                );
+            }
+            None
         }
-        (Some(script), None, _) => Some(script),
-        (None, Some(name), _) => {
+        (Some(script), None, None) => Some(script),
+        (None, Some(path), None) => {
+            let (path, source) = super::saved::read_script_file(step_context, &path)?;
+            origin = Some(SourceOrigin {
+                origin: ScriptOrigin::File(path),
+                replaces_builtin: None,
+            });
+            Some(source)
+        }
+        (None, None, Some(name)) => {
             let saved = super::saved::load_saved_script(&turn.config, &name)?;
             if super::saved::builtins_enabled(&turn.config) {
                 origin = Some(SourceOrigin {
@@ -381,7 +396,11 @@ async fn resolve_script_source(
             }
             Some(saved.source)
         }
-        (None, None, Some(_)) => None,
+        _ => {
+            return Err(
+                "pass only one of `script`, `script_path` and `name`; with `resume_from` all may be omitted to rerun the source run's script".to_string(),
+            );
+        }
     };
     let explicit_args = args
         .map(|args| {
@@ -447,6 +466,12 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
                 "script".to_string(),
                 JsonSchema::string(Some(
                     "JavaScript source starting with `export const meta = {...};`. Omit it when you pass `name`, or `resume_from` to rerun that run's script.".to_string(),
+                )),
+            ),
+            (
+                "script_path".to_string(),
+                JsonSchema::string(Some(
+                    "Path of a script file to run instead of `script`, relative to the working directory: run a file that exists without rewriting it.".to_string(),
                 )),
             ),
             (
@@ -517,28 +542,26 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
                 resume,
                 budget_tokens,
                 origin,
-            } = resolve_script_source(&session, &turn, args)
+            } = resolve_script_source(&session, &step_context, args)
                 .await
                 .map_err(|error| {
                     FunctionCallError::RespondToModel(format!("{error}. No run was created."))
                 })?;
-            let reject = |error: codex_workflow::ScriptError| {
-                FunctionCallError::RespondToModel(format!("{error}. No run was created."))
-            };
-            check_args_size(&args_json).map_err(reject)?;
-            let parsed = parse_script(&script).map_err(reject)?;
-            // Builtin-workflows R3.2: args that do not match `meta.args` answer this call
-            // with the usage, before the syntax check and the approval question.
-            validate_args(&parsed.meta, &args_json).map_err(|error| {
-                FunctionCallError::RespondToModel(format!("{error}\nNo run was created."))
-            })?;
-            // N5: a script that does not compile answers this call; no run, no journal.
-            super::run::check_script_syntax(&session, &parsed.body)
+            // Before the approval question: a refused script answers this call.
+            let CheckedScript {
+                parsed,
+                mut notes,
+                dialect,
+            } = check_script(&session, &script, &args_json)
                 .await
-                .map_err(|error| {
-                    FunctionCallError::RespondToModel(format!(
-                        "the script does not compile: {error}. No run was created."
-                    ))
+                .map_err(|refusal| {
+                    // The usage of the args takes several lines.
+                    let end = if matches!(refusal, ScriptRefusal::Args(_)) {
+                        "\n"
+                    } else {
+                        ". "
+                    };
+                    FunctionCallError::RespondToModel(format!("{refusal}{end}No run was created."))
                 })?;
             let resume_stats = resume.as_ref().map(codex_workflow::JournalCache::stats);
             if needs_approval(&turn)
@@ -558,6 +581,14 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
                     parsed.meta.name
                 )));
             }
+            // Builtin-workflows R1.5, R1.7: the run log names where the script came from.
+            if let Some(origin) = &origin {
+                notes.push(format!(
+                    "workflow {} started ({})",
+                    parsed.meta.name,
+                    origin.log_text()
+                ));
+            }
             let run = start_run(
                 &session,
                 &step_context,
@@ -568,17 +599,11 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
                     args_json,
                     budget_tokens,
                     resume,
+                    legacy: parsed.legacy,
+                    notes,
                 },
             )
             .map_err(FunctionCallError::RespondToModel)?;
-            // Builtin-workflows R1.5, R1.7: the run log names where a script by `name` came from.
-            if let Some(origin) = &origin {
-                run.log_line(&format!(
-                    "workflow {} started ({})",
-                    run.meta.name,
-                    origin.log_text()
-                ));
-            }
             // R8.3: record the start in the launching turn for clients and replay.
             let item = TurnItem::Extension(ExtensionItem::Workflow(WorkflowItem {
                 id: call_id.into(),
@@ -589,17 +614,22 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
             }));
             session.emit_turn_item_started(turn.as_ref(), &item).await;
             session.emit_turn_item_completed(turn.as_ref(), item).await;
-            Ok(json_output(&start_result(&run, origin.as_ref())))
+            Ok(json_output(&start_result(&run, origin.as_ref(), dialect)))
         })
     }
 }
 
 impl CoreToolRuntime for WorkflowStartHandler {}
 
-/// UC1, R1.4: what the model learns from a started run; for a script found by `name` while
-/// `builtin_workflows` is enabled, its `source` and the built-in it replaces (builtin-workflows
-/// R1.5, R1.7).
-fn start_result(run: &WorkflowRun, origin: Option<&SourceOrigin>) -> JsonValue {
+/// UC1, R1.4: what the model learns from a started run; for a script file and a script found by
+/// `name` while `builtin_workflows` is enabled, its `source` and the built-in it replaces
+/// (builtin-workflows R1.5, R1.7); for a legacy script its `dialect`
+/// (`specs/claude-workflows-on-codex-2026-12-21.md`, R1.11).
+fn start_result(
+    run: &WorkflowRun,
+    origin: Option<&SourceOrigin>,
+    dialect: Option<&str>,
+) -> JsonValue {
     let mut result = json!({
         "run_id": run.id,
         "name": run.meta.name,
@@ -622,6 +652,9 @@ fn start_result(run: &WorkflowRun, origin: Option<&SourceOrigin>) -> JsonValue {
             result["replaces_builtin"] = json!(builtin);
         }
     }
+    if let Some(dialect) = dialect {
+        result["dialect"] = json!(dialect);
+    }
     result
 }
 
@@ -636,8 +669,8 @@ fn needs_approval(turn: &TurnContext) -> bool {
 
 /// R10.4: the header and text of the question that asks the user to approve a run: its
 /// name, description, limits, budget and budget mode, and for a resumed run the source run
-/// and how many of its journaled answers may be reused. A script found by `name` while
-/// `builtin_workflows` is enabled names its origin (builtin-workflows R1.5, R1.7).
+/// and how many of its journaled answers may be reused. A script file, and a script found by
+/// `name` while `builtin_workflows` is enabled, names its origin (builtin-workflows R1.5, R1.7).
 fn approval_question(
     meta: &codex_workflow::WorkflowMeta,
     workflows: &crate::config::WorkflowsConfig,
@@ -1431,6 +1464,41 @@ mod tests {
             "{description}"
         );
         assert!(!description.contains("drop it"), "{description}");
+    }
+
+    /// `specs/claude-workflows-on-codex-2026-12-21.md` R1.10: the parameters have the names of
+    /// Claude Code's tool as silent aliases; the schema shows only Codex's own.
+    #[test]
+    fn claude_parameter_names_are_accepted() {
+        let args: WorkflowArgs = serde_json::from_value(json!({
+            "scriptPath": "flows/run.js",
+            "resumeFromRunId": "wf-00000001",
+        }))
+        .expect("arguments");
+        assert_eq!(args.script_path.as_deref(), Some("flows/run.js"));
+        assert_eq!(args.resume_from.as_deref(), Some("wf-00000001"));
+        let ToolSpec::Function(tool) = (WorkflowStartHandler {
+            max_concurrent_agents: 2,
+            max_agents_per_run: 10,
+            worktree_isolation: false,
+            read_only_explorers: true,
+            builtins: false,
+            authoring_skill: true,
+        })
+        .spec() else {
+            panic!("a function tool");
+        };
+        let schema = serde_json::to_value(&tool.parameters).expect("schema");
+        let names: Vec<&str> = schema["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(names.contains(&"script_path"), "{names:?}");
+        for alias in ["scriptPath", "resumeFromRunId"] {
+            assert!(!names.contains(&alias), "{names:?}");
+        }
     }
 
     /// Builtin-workflows R1.5, R1.7: the approval names a built-in script, the path of a

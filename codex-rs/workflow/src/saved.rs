@@ -3,6 +3,8 @@
 //! same lookup (`specs/builtin-workflows-2026-11-07.md`, UC1).
 
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -15,7 +17,8 @@ use crate::meta::is_valid_name;
 /// Where a saved script comes from (builtin-workflows UC1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScriptOrigin {
-    /// A file of a project `.codex/workflows/` or `$CODEX_HOME/workflows/` folder.
+    /// A file of a project `.codex/workflows/` or `$CODEX_HOME/workflows/` folder, or one that
+    /// a call names by path (`specs/claude-workflows-on-codex-2026-12-21.md`, R1.9, R1.10).
     File(PathBuf),
     /// A built-in script compiled into the binary, by its own name.
     Builtin { name: String },
@@ -92,22 +95,11 @@ pub fn find_saved_script(
     let file_name = format!("{name}.js");
     for dir in dirs {
         let path = dir.join(&file_name);
-        let Ok(metadata) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !metadata.is_file() {
+        if !path.is_file() {
             continue;
         }
-        if metadata.len() > MAX_SCRIPT_BYTES as u64 {
-            return Err(format!(
-                "saved workflow {} has {} bytes; the limit is {MAX_SCRIPT_BYTES}",
-                path.display(),
-                metadata.len()
-            ));
-        }
-        let source = std::fs::read_to_string(&path).map_err(|error| {
-            format!("failed to read saved workflow {}: {error}", path.display())
-        })?;
+        let source = read_text_file(&path, MAX_SCRIPT_BYTES)
+            .map_err(|error| format!("saved workflow {error}"))?;
         return Ok(SavedScript {
             name: name.to_string(),
             origin: ScriptOrigin::File(path),
@@ -138,6 +130,35 @@ pub fn find_saved_script(
         ));
     }
     Err(error)
+}
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R1.9: the UTF-8 text of a file of at most
+/// `max_bytes`. Only a regular file is opened: a FIFO would block the caller and a device could
+/// have no end; a file that grows meanwhile is read up to the limit. Errors name the path and
+/// never quote the text.
+pub fn read_text_file(path: &Path, max_bytes: usize) -> Result<String, String> {
+    let failed = |error: std::io::Error| format!("{} cannot be read: {error}", path.display());
+    let too_big = |bytes: u64| {
+        format!(
+            "{} has {bytes} bytes; the limit is {max_bytes}",
+            path.display()
+        )
+    };
+    let metadata = std::fs::metadata(path).map_err(failed)?;
+    if !metadata.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if metadata.len() > max_bytes as u64 {
+        return Err(too_big(metadata.len()));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(max_bytes as u64 + 1).read_to_end(&mut bytes))
+        .map_err(failed)?;
+    if bytes.len() > max_bytes {
+        return Err(too_big(bytes.len() as u64));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", path.display()))
 }
 
 fn builtin_script(name: &str, builtin: &crate::builtin::BuiltinWorkflow) -> SavedScript {

@@ -47,6 +47,8 @@ fn every_builtin_parses() {
         let parsed = parse_script(builtin.source)
             .unwrap_or_else(|error| panic!("{}: {error}", builtin.name));
         assert_eq!(parsed.meta.name, builtin.name);
+        // They are written for the globals of the legacy dialect.
+        assert!(parsed.legacy, "{}", builtin.name);
         let args = parsed
             .meta
             .args
@@ -57,7 +59,9 @@ fn every_builtin_parses() {
         assert!(builtin.source.len() < MAX_SCRIPT_BYTES, "{}", builtin.name);
         assert!(!builtin.summary.is_empty(), "{}", builtin.name);
         assert_eq!(find_builtin(builtin.name), Some(builtin));
+        assert!(is_builtin_source(builtin.source), "{}", builtin.name);
     }
+    assert!(!is_builtin_source(""));
     assert_eq!(find_builtin("migrate"), None, "migrate is wave 2");
     assert_eq!(find_builtin("builtin-review"), None);
 }

@@ -312,7 +312,7 @@ async fn request_error(app: &mut TestAppServer, method: &str, params: Value) -> 
     Ok(error.error.message)
 }
 
-const TWO_AGENT_SCRIPT: &str = r#"export const meta = { name: 'two-agents', description: 'Two agents in sequence', phases: ['Work'] };
+const TWO_AGENT_SCRIPT: &str = r#"export const meta = { name: 'two-agents', description: 'Two agents in sequence', phases: [{ title: 'Work' }] };
 phase('Work');
 const first = await agent('TASK-FIRST', { label: 'first' });
 log('first done');

@@ -1,6 +1,7 @@
 //! One workflow run: its state, its Code Mode cell and its lifecycle (UC2, UC5, UC7, UC9).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -29,14 +30,20 @@ use codex_workflow::IsolatedAgent;
 use codex_workflow::Journal;
 use codex_workflow::JournalCache;
 use codex_workflow::JournalEvent;
+use codex_workflow::LEGACY_DIALECT_NOTE;
 use codex_workflow::MAX_RESULT_BYTES;
+use codex_workflow::ParsedScript;
 use codex_workflow::RunSnapshot;
 use codex_workflow::RunStatus;
 use codex_workflow::RunTracker;
 use codex_workflow::TokenCharge;
 use codex_workflow::WorkflowMeta;
+use codex_workflow::check_args_size;
 use codex_workflow::display_error;
+use codex_workflow::is_builtin_source;
+use codex_workflow::parse_script;
 use codex_workflow::render_notification;
+use codex_workflow::validate_args;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use serde_json::json;
@@ -122,6 +129,11 @@ pub(crate) struct StartRunRequest {
     pub(crate) budget_tokens: Option<u64>,
     /// The journal of the run that `resume_from` names (R6.3).
     pub(crate) resume: Option<JournalCache>,
+    /// The script gets the globals of the legacy dialect
+    /// (`specs/claude-workflows-on-codex-2026-12-21.md`, R1.1).
+    pub(crate) legacy: bool,
+    /// Lines the run log starts with, before anything the script writes.
+    pub(crate) notes: Vec<String>,
 }
 
 /// A run of an earlier process rebuilt from its directory (R6.4, R6.7).
@@ -289,7 +301,7 @@ impl WorkflowRun {
 
     /// UC5, R5.1: tokens charged to the run. The snapshot is the only count, so the budget,
     /// the hard threshold and every client see the same number.
-    fn charged_tokens(&self) -> u64 {
+    pub(crate) fn charged_tokens(&self) -> u64 {
         self.tracker().charged_tokens()
     }
 
@@ -675,6 +687,9 @@ pub(crate) fn start_run(
         budget_tokens: limits.budget_tokens,
         resume_source_results: resume_stats.as_ref().map(|stats| stats.source_results),
     });
+    for note in &request.notes {
+        run.log_line(note);
+    }
     registry.insert(Arc::clone(&run));
     let _ = run.updates.send(run_id);
     // Builtin-workflows R4.1, R4.2: the frozen `engine` global, fixed at the run's start.
@@ -691,6 +706,7 @@ pub(crate) fn start_run(
         &request.args_json,
         limits.budget_tokens,
         &engine,
+        request.legacy,
     );
     tokio::spawn(run_main(
         Arc::clone(session),
@@ -765,6 +781,73 @@ async fn execute_cell(
     result
 }
 
+/// A script that may start a run, and what the log of the run says about it first.
+pub(crate) struct CheckedScript {
+    pub(crate) parsed: ParsedScript,
+    /// For [`StartRunRequest::notes`]: the legacy dialect and a replaced `meta.name`
+    /// (`specs/claude-workflows-on-codex-2026-12-21.md`, R1.4, R1.11).
+    pub(crate) notes: Vec<String>,
+    /// [`LEGACY_DIALECT_NOTE`] for a legacy script; `None` for a built-in one, whose dialect
+    /// is not its reader's concern.
+    pub(crate) dialect: Option<&'static str>,
+}
+
+/// Why [`check_script`] refused a script; no run was created.
+#[derive(Debug)]
+pub(crate) enum ScriptRefusal {
+    Static(codex_workflow::ScriptError),
+    /// The args do not match `meta.args`; the text ends with their usage.
+    Args(String),
+    Syntax(String),
+}
+
+impl fmt::Display for ScriptRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Static(error) => write!(formatter, "{error}"),
+            Self::Args(error) => formatter.write_str(error),
+            Self::Syntax(error) => write!(formatter, "the script does not compile: {error}"),
+        }
+    }
+}
+
+/// UC1: every check of a script and its args before a run, for the `workflow` tool and for a
+/// host that starts a run itself. The checks that need no cell come first.
+pub(crate) async fn check_script(
+    session: &Session,
+    script: &str,
+    args_json: &str,
+) -> Result<CheckedScript, ScriptRefusal> {
+    check_args_size(args_json).map_err(ScriptRefusal::Static)?;
+    let parsed = parse_script(script).map_err(ScriptRefusal::Static)?;
+    // Builtin-workflows R3.2: args that do not match `meta.args` are answered with the usage.
+    validate_args(&parsed.meta, args_json).map_err(ScriptRefusal::Args)?;
+    // N5: a script that does not compile creates no run and no journal.
+    check_script_syntax(session, &parsed.body)
+        .await
+        .map_err(ScriptRefusal::Syntax)?;
+    let dialect = (parsed.legacy && !is_builtin_source(script)).then_some(LEGACY_DIALECT_NOTE);
+    let notes = dialect
+        .map(str::to_string)
+        .into_iter()
+        .chain(renamed_note(&parsed))
+        .collect();
+    Ok(CheckedScript {
+        parsed,
+        notes,
+        dialect,
+    })
+}
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R1.4: the log line of a script whose
+/// `meta.name` had to be changed.
+pub(crate) fn renamed_note(parsed: &ParsedScript) -> Option<String> {
+    parsed
+        .source_name
+        .as_ref()
+        .map(|source_name| format!("meta.name {source_name:?} runs as {}", parsed.meta.name))
+}
+
 /// How long the syntax check of a script may take.
 const SYNTAX_CHECK_YIELD_MS: u64 = 30_000;
 
@@ -829,7 +912,7 @@ const SYNTAX_CHECK_SOURCE: &str = r#"(() => {
 /// R8/K3 (live recheck 3): each prefix is probed with a trailing unterminated comment so an
 /// open block is not closed by the wrapper and the search lands on the real line; an unclosed
 /// script names no line but says a block, call or bracket is not closed.
-pub(crate) async fn check_script_syntax(session: &Session, body: &str) -> Result<(), String> {
+async fn check_script_syntax(session: &Session, body: &str) -> Result<(), String> {
     let body = serde_json::to_string(body)
         .map_err(|error| format!("the script cannot be checked: {error}"))?;
     let provider = session.services.code_mode_service.session_provider();
