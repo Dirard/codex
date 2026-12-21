@@ -773,6 +773,7 @@ fn a_prepared_replacement_is_completed_over_the_current_history() {
         steps_end: captured.len(),
         unhandled: UnhandledInput::from_history(&captured),
         note: ResponseItemEnvelope::new(ContextualUserFragment::into(ContinuationNote::MidTurn)),
+        waiting_input_tokens: 0,
     };
     let steps = continuation.steps(CarryoverBudget::remote(/*with_steps*/ true), |_| false);
     let checkpoint = History::default().checkpoint().build().remove(0);

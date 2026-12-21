@@ -194,6 +194,44 @@ fn body_after_prefix_soft_headroom_keeps_a_quarter_of_the_window_headroom() {
     }
 }
 
+/// The input that waits for a candidate counts against the limits themselves, and only while
+/// dropping carried tokens can make both fit.
+#[test]
+fn waiting_input_overflow_counts_only_what_a_smaller_candidate_avoids() {
+    for (candidate, input, carried, expected) in [
+        (50_000, 0, 20_000, 0),
+        (50_000, 40_000, 20_000, 0),
+        (50_000, 45_000, 20_000, 5_000),
+        // The auto-compaction limit is out of reach, the full window is not.
+        (50_000, 55_000, 10_000, 5_000),
+        (50_000, 65_000, 10_000, 0),
+    ] {
+        assert_eq!(
+            waiting_input_overflow(
+                &token_status(candidate, Some(90_000), Some(100_000)),
+                AutoCompactTokenLimitScope::Total,
+                input,
+                carried,
+            ),
+            expected,
+            "candidate={candidate} input={input} carried={carried}"
+        );
+    }
+    // The input is growth of the new window, which starts from the candidate.
+    for (input, expected) in [(45_000, 0), (55_000, 5_000)] {
+        assert_eq!(
+            waiting_input_overflow(
+                &body_after_prefix_status(50_000, Some(100_000)),
+                AutoCompactTokenLimitScope::BodyAfterPrefix,
+                input,
+                /*carried_tokens*/ 20_000,
+            ),
+            expected,
+            "input={input}"
+        );
+    }
+}
+
 #[test]
 fn candidate_request_estimate_counts_tools_outside_history() {
     let base_instructions = BaseInstructions {

@@ -177,6 +177,16 @@ pub(crate) fn set_model_owes_step(turn_context: &TurnContext, owes_step: bool) {
     turn_context.extension_data.insert(ModelOwesStep(owes_step));
 }
 
+/// Text tokens of the input that waits for a pre-turn compaction, kept on the turn like
+/// [`ModelOwesStep`]. The input joins the new window at once, so the steps leave it room.
+struct WaitingInputTokens(i64);
+
+pub(crate) fn set_waiting_input_tokens(turn_context: &TurnContext, tokens: i64) {
+    turn_context
+        .extension_data
+        .insert(WaitingInputTokens(tokens));
+}
+
 /// Tokens a replacement candidate may carry over besides its checkpoint, context and note. The
 /// headroom loop (docs/fork/02-compaction-context.md F1) shrinks `total` until the candidate
 /// fits; the steps come first, and kept messages take what they leave.
@@ -254,6 +264,8 @@ pub(crate) struct Continuation<'a> {
     steps_end: usize,
     unhandled: UnhandledInput,
     note: ResponseItemEnvelope,
+    /// Counted against the limits by `waiting_input_overflow`.
+    pub(crate) waiting_input_tokens: i64,
 }
 
 impl<'a> Continuation<'a> {
@@ -278,6 +290,11 @@ impl<'a> Continuation<'a> {
             steps_end: steps_end.min(history.len()),
             unhandled: UnhandledInput::from_history(history),
             note: ResponseItemEnvelope::new(note),
+            waiting_input_tokens: turn_context
+                .extension_data
+                .get::<WaitingInputTokens>()
+                .filter(|_| matches!(phase, CompactionPhase::PreTurn))
+                .map_or(0, |tokens| tokens.0),
         })
     }
 

@@ -117,19 +117,22 @@ impl<'a> PrefixCompactionInstallation<'a> {
         // Fork: validate the complete prepared replacement, including the framed live suffix and
         // the retained active input context, before advancing the compaction window or mutating
         // history (docs/fork/02-compaction-context.md F3).
-        let overflows = |items: &[ResponseItemEnvelope]| {
+        let overflows = |items: &[ResponseItemEnvelope], waiting_input_tokens| {
             super::fork_compaction::prepared_candidate_overflows(
                 items,
                 base_instructions,
                 self.model_info,
                 self.tool_declaration_tokens,
                 self.turn_context,
+                waiting_input_tokens,
             )
         };
         if let Some((continuation, steps)) = &self.continuation {
-            items = continuation.complete_prepared(current, items, steps, overflows);
+            items = continuation.complete_prepared(current, items, steps, |items| {
+                overflows(items, continuation.waiting_input_tokens)
+            });
         }
-        if overflows(&items) {
+        if overflows(&items, /*waiting_input_tokens*/ 0) {
             return None;
         }
         // Volatile sections must refresh in the new window even if their

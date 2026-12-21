@@ -8,6 +8,7 @@ use anyhow::Result;
 use codex_core::CodexThread;
 use codex_core::ForkSnapshot;
 use codex_core::RecoverTurnRequest;
+use codex_core::StartIfIdleSubmission;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::compact::SUMMARIZATION_PROMPT;
@@ -18,6 +19,7 @@ use codex_history::InitialHistory;
 use codex_history::RolloutItem;
 use codex_login::CodexAuth;
 use codex_prompts::LEGACY_SUMMARY_PREFIX;
+use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
@@ -53,6 +55,7 @@ use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -226,6 +229,21 @@ async fn wait_for_turn_end(test: &TestCodex) {
     .await;
 }
 
+/// Starts a turn that needs an idle thread, which reports the end of a turn shortly before it
+/// is idle.
+async fn start_when_idle<F>(start: impl Fn() -> F) -> Result<()>
+where
+    F: Future<Output = CodexResult<StartIfIdleSubmission>>,
+{
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !matches!(start().await?, StartIfIdleSubmission::Started { .. }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    })
+    .await?
+}
+
 async fn compact(test: &TestCodex) -> Result<()> {
     test.codex.submit(Op::Compact).await?;
     wait_for_turn_end(test).await;
@@ -314,8 +332,10 @@ async fn mid_turn_compaction_keeps_the_latest_steps(compactor: Compactor) -> Res
 
 /// R1.7: the next compaction drops the note and keeps the steps, so a window has one note, and
 /// resume and a fork before the next message replay the window as saved.
+#[test_case(Compactor::Remote)]
+#[test_case(Compactor::Local)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_note_per_window_survives_resume_and_rollback() -> Result<()> {
+async fn one_note_per_window_survives_resume_and_rollback(compactor: Compactor) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let step = |id: &str| {
@@ -335,9 +355,9 @@ async fn one_note_per_window_survives_resume_and_rollback() -> Result<()> {
         &server,
         vec![
             step("one"),
-            Compactor::Remote.response(),
+            compactor.response(),
             step("two"),
-            Compactor::Remote.response(),
+            compactor.response(),
             answer("final"),
             answer("second"),
             answer("resumed"),
@@ -345,7 +365,7 @@ async fn one_note_per_window_survives_resume_and_rollback() -> Result<()> {
         ],
     )
     .await;
-    let test = codex_with(Compactor::Remote, /*enabled*/ true)
+    let test = codex_with(compactor, /*enabled*/ true)
         .build(&server)
         .await?;
     test.submit_turn("Build it.").await?;
@@ -372,7 +392,7 @@ async fn one_note_per_window_survives_resume_and_rollback() -> Result<()> {
         .rollout_path
         .clone()
         .expect("rollout path");
-    let resumed = codex_with(Compactor::Remote, /*enabled*/ true)
+    let resumed = codex_with(compactor, /*enabled*/ true)
         .resume(&server, home, rollout_path.clone())
         .await?;
     resumed.submit_turn("Go on.").await?;
@@ -515,11 +535,11 @@ async fn background_compaction_keeps_the_steps_before_its_cutoff(steps_fit: bool
     test.submit_text_turn(&format!("Draft it: {}", "o".repeat(32_000)))
         .await?;
     server.wait_for_request_count(/*count*/ 3).await;
-    test.codex
-        .start_turn_if_idle(TurnInputRequest::new(TurnInput::ResponseItem(wakeup(
-            "Check the draft.",
-        ))))
-        .await?;
+    start_when_idle(|| {
+        let input = TurnInput::ResponseItem(wakeup("Check the draft."));
+        test.codex.start_turn_if_idle(TurnInputRequest::new(input))
+    })
+    .await?;
     server.wait_for_request_count(/*count*/ 4).await;
     release_background.send(()).expect("release background");
     test.codex.wait_for_background_compaction_for_test().await;
@@ -720,6 +740,75 @@ async fn local_compaction_leaves_headroom_in_a_small_window(context_window: i64)
             MID_TURN.to_string(),
         ]
     );
+    Ok(())
+}
+
+/// R1.5: the message that starts a turn joins the window of the compaction before it at once.
+/// Steps that leave the headroom can still push a long message over a small window, so they
+/// leave it room as well.
+#[test_case(Compactor::Remote, /*message_chars*/ 80_000)]
+#[test_case(Compactor::Local, /*message_chars*/ 90_000)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn steps_leave_room_for_the_message_that_waits(
+    compactor: Compactor,
+    message_chars: usize,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    const WINDOW: i64 = 32_000;
+    /// Codex keeps 5 % of the window of a model in reserve.
+    const USABLE_WINDOW: usize = 30_400;
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_assistant_message("built", &format!("Built {}", "b".repeat(60_000))),
+                ev_completed_with_tokens("first", /*total_tokens*/ 25_000),
+            ]),
+            compactor.response(),
+            sse(vec![
+                ev_assistant_message("done", "Done."),
+                ev_completed_with_tokens("last", /*total_tokens*/ 100),
+            ]),
+        ],
+    )
+    .await;
+    let test = codex_with(compactor, /*enabled*/ true)
+        .with_config(|config| {
+            config.model_context_window = Some(WINDOW);
+            config.model_auto_compact_token_limit = None;
+        })
+        .build(&server)
+        .await?;
+    test.submit_turn("Build it.").await?;
+    test.submit_turn(&format!("Read {}", "r".repeat(message_chars)))
+        .await?;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        without_context(&requests[2].input()),
+        [
+            "user Build it.",
+            CHECKPOINT,
+            "assistant Built bbbbbbbbbbbbbbbbbb",
+            BETWEEN_TURNS,
+            "user Read rrrrrrrrrrrrrrrrrrr",
+        ]
+    );
+    // As the context is estimated: the texts of the input, the instructions and the tools.
+    let texts = requests[2]
+        .input()
+        .iter()
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .map(str::len)
+        .sum::<usize>();
+    let body = requests[2].body_json();
+    let instructions = body["instructions"].as_str().unwrap_or_default().len();
+    let used = (texts + instructions + body["tools"].to_string().len()) / 4;
+    assert!(used <= USABLE_WINDOW, "{used}");
     Ok(())
 }
 
@@ -1331,15 +1420,16 @@ async fn a_recovered_turn_goes_on_after_a_pre_turn_compaction() -> Result<()> {
         _ => None,
     })
     .await;
-    test.codex
-        .recover_turn_if_idle(RecoverTurnRequest {
-            turn_id,
+    start_when_idle(|| {
+        test.codex.recover_turn_if_idle(RecoverTurnRequest {
+            turn_id: turn_id.clone(),
             thread_settings: Default::default(),
             trace: None,
             prompt_cache_ttl: None,
             cyber_access_program: None,
         })
-        .await?;
+    })
+    .await?;
     wait_for_turn_end(&test).await;
 
     let requests = mock.requests();
@@ -1383,11 +1473,11 @@ async fn the_task_of_an_automatic_turn_follows_the_note() -> Result<()> {
         .build(&server)
         .await?;
     test.submit_turn("Build it.").await?;
-    test.codex
-        .start_turn_if_idle(TurnInputRequest::new(TurnInput::ResponseItem(wakeup(
-            "Check the deploy.",
-        ))))
-        .await?;
+    start_when_idle(|| {
+        let input = TurnInput::ResponseItem(wakeup("Check the deploy."));
+        test.codex.start_turn_if_idle(TurnInputRequest::new(input))
+    })
+    .await?;
     wait_for_turn_end(&test).await;
 
     let requests = mock.requests();
@@ -1454,6 +1544,59 @@ async fn a_message_queued_behind_the_final_answer_follows_the_note() -> Result<(
             "context",
             "user Build it.",
             CHECKPOINT,
+            "assistant Built.",
+            BETWEEN_TURNS,
+            "user Now test it.",
+        ]
+    );
+    Ok(())
+}
+
+/// R2.3: a compaction after the answer closes the turn on both paths. The local one does not
+/// record its response, and the answer is still the last step.
+#[test_case(Compactor::Remote)]
+#[test_case(Compactor::Local)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_after_the_answer_closes_the_turn(compactor: Compactor) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                plan_call("plan"),
+                ev_completed_with_tokens("first", /*total_tokens*/ 100),
+            ]),
+            sse(vec![
+                ev_assistant_message("built", "Built."),
+                ev_completed_with_tokens("second", OVER_LIMIT),
+            ]),
+            compactor.response(),
+            sse(vec![
+                ev_assistant_message("done", "Done."),
+                ev_completed_with_tokens("last", /*total_tokens*/ 100),
+            ]),
+        ],
+    )
+    .await;
+    let test = codex_with(compactor, /*enabled*/ true)
+        .with_config(|config| config.model_post_turn_compact_threshold_percent = 50)
+        .build(&server)
+        .await?;
+    test.submit_turn("Build it.").await?;
+    assert_eq!(mock.requests().len(), 3);
+    test.submit_turn("Now test it.").await?;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(
+        outline(&requests[3].input()),
+        [
+            "context",
+            "user Build it.",
+            CHECKPOINT,
+            "call plan",
+            "result plan",
             "assistant Built.",
             BETWEEN_TURNS,
             "user Now test it.",

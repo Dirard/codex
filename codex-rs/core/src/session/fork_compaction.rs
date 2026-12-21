@@ -167,7 +167,7 @@ impl Session {
 mod tests;
 
 /// Fork: whether the complete prepared replacement, including the live suffix, overflows the
-/// compaction headroom. Checked under the state lock before the compaction window advances or
+/// compaction headroom, or a limit once `waiting_input_tokens` join it. Checked under the state lock before the compaction window advances or
 /// history changes, so it stays synchronous.
 pub(super) fn prepared_candidate_overflows(
     items: &[ResponseItemEnvelope],
@@ -175,6 +175,7 @@ pub(super) fn prepared_candidate_overflows(
     model_info: &ModelInfo,
     tool_declaration_tokens: i64,
     turn_context: &TurnContext,
+    waiting_input_tokens: i64,
 ) -> bool {
     let candidate_tokens = crate::compact_remote_v2::estimate_candidate_request_tokens(
         items,
@@ -190,5 +191,11 @@ pub(super) fn prepared_candidate_overflows(
         matches!(scope, AutoCompactTokenLimitScope::BodyAfterPrefix).then_some(candidate_tokens),
     );
     crate::compact_remote_v2::enforces_compaction_headroom(&turn_context.session_source)
-        && crate::compact_remote_v2::compaction_candidate_overflow(&status, scope) > 0
+        && (crate::compact_remote_v2::compaction_candidate_overflow(&status, scope) > 0
+            || crate::compact_remote_v2::waiting_input_overflow(
+                &status,
+                scope,
+                waiting_input_tokens,
+                /*carried_tokens*/ usize::MAX,
+            ) > 0)
 }

@@ -331,7 +331,9 @@ pub(crate) async fn run_turn(
         // Token-budget resets discard history, so keep using recorded usage alone.
         0
     };
-    super::fork_turn::mark_turn_without_input(&sess, &turn_context, &input).await; // Fork
+    // Fork: the compacted window depends on what follows it.
+    super::fork_turn::before_pre_turn_compaction(&sess, &turn_context, &input, pending_tokens)
+        .await;
     if auto_compaction_enabled
         && let Err(err) = preserve_initial_input_during(
             &sess,

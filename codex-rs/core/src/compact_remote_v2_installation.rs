@@ -378,7 +378,33 @@ async fn build_and_install_compaction(
             } else {
                 0
             };
-            if overflow == 0 {
+            // Shrink from what was actually retained; a larger budget rebuilds the same
+            // candidate. Pending mail can follow the summary, so the summary is skipped by value.
+            // Active input context is retained whatever the budget, so it is not counted; the
+            // steps share the budget, so they are.
+            let retained_tokens = compacted_history
+                .iter()
+                .filter(|envelope| {
+                    envelope.item != compaction_output && !active_context.contains(envelope)
+                })
+                .map(|envelope| {
+                    estimate_item_token_count_with_audio(&envelope.item, audio_durations.as_ref())
+                })
+                .fold(0i64, i64::saturating_add);
+            let carried_tokens = usize::try_from(retained_tokens)
+                .unwrap_or(0)
+                .saturating_add(steps.tokens);
+            // The steps leave room for the input that waits for this window. That input does not
+            // make a candidate unacceptable, as without the steps.
+            let input_overflow = continuation.as_ref().map_or(0, |continuation| {
+                waiting_input_overflow(
+                    &status,
+                    scope,
+                    continuation.waiting_input_tokens,
+                    carried_tokens,
+                )
+            });
+            if overflow == 0 && (input_overflow == 0 || budget.total == 0) {
                 break new_history;
             }
             if budget.total == 0 {
@@ -402,23 +428,7 @@ async fn build_and_install_compaction(
                 break new_history;
             }
             attempts += 1;
-            // Shrink from what was actually retained; a larger budget rebuilds the same
-            // candidate. Pending mail can follow the summary, so the summary is skipped by value.
-            // Active input context is retained whatever the budget, so it is not counted; the
-            // steps share the budget, so they are.
-            let retained_tokens = compacted_history
-                .iter()
-                .filter(|envelope| {
-                    envelope.item != compaction_output && !active_context.contains(envelope)
-                })
-                .map(|envelope| {
-                    estimate_item_token_count_with_audio(&envelope.item, audio_durations.as_ref())
-                })
-                .fold(0i64, i64::saturating_add);
-            let carried_tokens = usize::try_from(retained_tokens)
-                .unwrap_or(0)
-                .saturating_add(steps.tokens);
-            budget.shrink(attempts, carried_tokens, overflow);
+            budget.shrink(attempts, carried_tokens, overflow.max(input_overflow));
             (compacted_history, retained_images, steps) = build_candidate(budget);
         };
         Some((new_history, world_state_baseline, prepared_window))

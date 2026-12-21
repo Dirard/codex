@@ -296,14 +296,17 @@ impl TurnLoop {
     }
 }
 
-/// Fork hook of `run_turn` before the pre-turn compaction: a recovered turn or an empty wake
-/// samples at once, so the compacted window must tell the model to go on. Empty input alone
-/// does not mean that: the message that started an automatic turn waits in the queue.
-pub(super) async fn mark_turn_without_input(
+/// Fork hook of `run_turn` before the pre-turn compaction: what follows the compacted window.
+/// The window leaves room for `pending_tokens` of new text. A recovered turn or an empty wake
+/// samples at once, so the window must tell the model to go on. Empty input alone does not mean
+/// that: the message that started an automatic turn waits in the queue.
+pub(super) async fn before_pre_turn_compaction(
     sess: &Session,
     turn_context: &TurnContext,
     input: &[TurnInput],
+    pending_tokens: i64,
 ) {
+    crate::compact_continuation_fork::set_waiting_input_tokens(turn_context, pending_tokens);
     let samples_without_input =
         input.is_empty() && matches!(sess.has_input_for_sampling(turn_context).await, Ok(false));
     crate::compact_continuation_fork::set_model_owes_step(turn_context, samples_without_input);

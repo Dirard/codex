@@ -159,9 +159,9 @@ pub(super) struct LocalReplacement {
 
 /// Builds the replacement of a local compaction and advances to its window. With
 /// `compaction_continuation` the latest steps and a note follow the summary, and the candidate
-/// is rebuilt with less until it leaves the headroom of F1, without another request. Unlike a
-/// remote one it is installed even when the summary alone misses that headroom: the local path
-/// has no error for it.
+/// is rebuilt with less until it leaves the headroom of F1 and room for the input that waits for
+/// it, without another request. Unlike a remote one it is installed even when the summary alone
+/// misses that headroom: the local path has no error for it.
 ///
 /// `live_history` holds the response of the compaction; `compactor_input` is the input of its
 /// last request.
@@ -232,7 +232,11 @@ pub(super) async fn prepare_local_replacement(
             assemble_compaction_history(retained, prefix.clone(), context.clone()),
             &steps,
         );
-        let overflow = headroom.overflow(&candidate);
+        let overflow = headroom.overflow(
+            &candidate,
+            continuation.waiting_input_tokens,
+            carried_tokens,
+        );
         if overflow == 0 || budget.total == 0 {
             break candidate;
         }
