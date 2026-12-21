@@ -1958,15 +1958,17 @@ async fn fork_finish_turn(
         }
     }
 
-    if let Err(err) = client.shutdown().await {
+    // Fork: bounded when a signal made exec leave workflow runs.
+    if let Err(err) = workflow_wait.fork_shutdown(client).await {
         warn!("in-process app-server shutdown failed: {err}");
     }
+    let abandoned_runs = workflow_wait.fork_abandoned_runs(); // Fork
     // An interrupt may have cut off a completed turn's last event. Do not
     // report success or overwrite the last-message file in that case.
-    if !(event_processor.output().truncated() || goal.active && error_seen) {
+    if !(event_processor.output().truncated() || goal.active && error_seen || abandoned_runs) {
         event_processor.print_final_output(bound_output)?;
     }
-    if error_seen || event_processor.output().truncated() {
+    if error_seen || event_processor.output().truncated() || abandoned_runs {
         std::process::exit(1);
     }
 
