@@ -119,6 +119,9 @@ pub(crate) struct WorkflowRun {
     hard_budget_hit: AtomicBool,
     /// R3.12: the provider refused native structured output during this run.
     native_schema_rejected: AtomicBool,
+    /// Resume rule of `specs/claude-workflows-on-codex-2026-12-21.md` R3.1: a call that
+    /// started an agent has ended.
+    live_ended: AtomicBool,
     /// Lines [`Self::log_once`] has written.
     logged_once: Mutex<HashSet<String>>,
 }
@@ -207,6 +210,7 @@ impl WorkflowRun {
             hard_budget: CancellationToken::new(),
             hard_budget_hit: AtomicBool::new(false),
             native_schema_rejected: AtomicBool::new(false),
+            live_ended: AtomicBool::new(false),
             logged_once: Mutex::new(HashSet::new()),
         }
     }
@@ -371,9 +375,25 @@ impl WorkflowRun {
         }
     }
 
+    /// `specs/claude-workflows-on-codex-2026-12-21.md` R3.1: a call whose agent started has
+    /// ended, so whatever the script does next may depend on what that agent changed.
+    pub(crate) fn mark_live_ended(&self) {
+        self.live_ended.store(true, Ordering::Release);
+    }
+
     /// R6.3: the source answer of the call with `key` and `ordinal` and the source run's id,
-    /// if this run resumes a run that answered it; the snapshot's resume counts follow.
-    pub(crate) fn take_cached(&self, key: &str, ordinal: u64) -> Option<(CachedAnswer, String)> {
+    /// if this run resumes a run that answered it; the snapshot's resume counts follow. A
+    /// `legacy` call may take its answer at any time, any other only until the first agent of
+    /// this run ends ([`Self::mark_live_ended`]).
+    pub(crate) fn take_cached(
+        &self,
+        key: &str,
+        ordinal: u64,
+        legacy: bool,
+    ) -> Option<(CachedAnswer, String)> {
+        if !legacy && self.live_ended.load(Ordering::Acquire) {
+            return None;
+        }
         let mut cache = self
             .resume_cache
             .lock()

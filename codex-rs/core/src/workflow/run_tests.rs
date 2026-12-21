@@ -137,10 +137,12 @@ async fn finished_runs_keep_no_resume_answers_and_persistent_files_stay_on_disk(
         Some(("script".to_string(), "{\"a\":1}".to_string())),
         Some(cache),
     );
-    let (answer, from) = run.take_cached("a", 0).expect("cached answer");
+    let (answer, from) = run
+        .take_cached("a", 0, /*legacy*/ false)
+        .expect("cached answer");
     assert_eq!((answer.value, from.as_str()), (json!("x"), "wf-00000001"));
     run.release_finished_state();
-    assert!(run.take_cached("b", 0).is_none());
+    assert!(run.take_cached("b", 0, /*legacy*/ true).is_none());
     assert_eq!(
         run.script_and_args().await,
         Ok(("script".to_string(), "{\"a\":1}".to_string()))
@@ -154,6 +156,41 @@ async fn finished_runs_keep_no_resume_answers_and_persistent_files_stay_on_disk(
         run.script_and_args().await,
         Ok(("on disk".to_string(), "[1]".to_string()))
     );
+}
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R3.1, R3.2: the end of a call that started
+/// an agent closes the source journal to every call but those of legacy scripts.
+#[test]
+fn a_live_end_closes_the_journal_to_claude_calls() {
+    let records: Vec<JournalRecord> = ["a", "b", "c"]
+        .iter()
+        .zip(1..)
+        .map(|(key, seq)| JournalRecord {
+            seq,
+            event: JournalEvent::AgentFinished {
+                call: Some(seq),
+                key: (*key).to_string(),
+                ordinal: 0,
+                label: None,
+                phase: None,
+                ok: true,
+                value: Some(json!(key)),
+                reason: None,
+                tokens: TokenCharge::default(),
+                cached: false,
+                worktree: None,
+                worktree_details: None,
+            },
+        })
+        .collect();
+    let cache = JournalCache::from_records("wf-00000001", &records);
+    let run = test_run(0, None, Journal::in_memory(), None, Some(cache));
+    assert!(run.take_cached("a", 0, /*legacy*/ false).is_some());
+    run.mark_live_ended();
+    assert!(run.take_cached("b", 0, /*legacy*/ false).is_none());
+    assert!(run.take_cached("c", 0, /*legacy*/ true).is_some());
+    let resume = run.snapshot(/*include_agents*/ false).resume;
+    assert_eq!(resume.map(|resume| resume.served), Some(2));
 }
 
 /// `specs/claude-workflows-on-codex-2026-12-21.md` R2.2, R2.4, R2.7: a remark about an option

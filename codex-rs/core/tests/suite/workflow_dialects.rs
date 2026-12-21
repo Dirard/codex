@@ -1,5 +1,5 @@
 //! Fork: scripts written for Claude Code's Workflow tool run unchanged, and the fork's first
-//! scripts keep their semantics (`specs/claude-workflows-on-codex-2026-12-21.md`, UC1, UC2).
+//! scripts keep their semantics (`specs/claude-workflows-on-codex-2026-12-21.md`, UC1–UC3).
 
 use super::*;
 use codex_workflow::LEGACY_DIALECT_NOTE;
@@ -752,6 +752,161 @@ async fn a_claude_script_runs_unchanged() -> Result<()> {
     assert_eq!(
         run.logs_tail.last().map(String::as_str),
         Some("spent 330 of null")
+    );
+    Ok(())
+}
+
+/// A finished run of the test's thread whose journal holds `answers`: the prompt of a call
+/// without options, and its answer, `None` for a call that ended with null.
+fn write_source_run(test: &TestCodex, answers: &[(&str, Option<&str>)]) -> Result<()> {
+    let dir = run_dir(test, OLD_RUN_ID);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("script.js"), ONE_SLOW_AGENT)?;
+    std::fs::write(dir.join("args.json"), "null")?;
+    let tokens = json!({ "charged": 0, "cached": 0 });
+    let mut records = vec![
+        json!({"kind": "run_started", "run_id": OLD_RUN_ID, "name": "source", "script_sha256": "s", "args_sha256": "a", "parent_turn_id": "t", "resume_from": null}),
+    ];
+    records.extend(answers.iter().map(|(prompt, answer)| {
+        json!({
+            "kind": "agent_finished",
+            "key": codex_workflow::call_key(prompt, &serde_json::Map::new()),
+            "ordinal": 0,
+            "ok": answer.is_some(),
+            "value": answer,
+            "reason": answer.is_none().then_some("errored"),
+            "tokens": tokens,
+        })
+    }));
+    records.push(json!({"kind": "run_finished", "status": "completed", "result_bytes": 0, "tokens": tokens, "error": null}));
+    let journal = records
+        .into_iter()
+        .zip(1..)
+        .map(|(mut record, seq)| {
+            record["seq"] = json!(seq);
+            format!("{record}\n")
+        })
+        .collect::<String>();
+    std::fs::write(dir.join("journal.jsonl"), journal)?;
+    Ok(())
+}
+
+/// The result of `script` resumed from [`write_source_run`], and how many of the source's
+/// answers it reused. Agents answer `live <marker>`.
+async fn resume_source_run(
+    script: &str,
+    answers: &[(&'static str, Option<&str>)],
+    live: &[&'static str],
+) -> Result<(Value, u64)> {
+    let server = start_mock_server().await;
+    let responses = ScriptedResponses::mount(&server).await;
+    parent_starts(
+        &responses,
+        json!({ "script": script, "resume_from": OLD_RUN_ID }),
+    );
+    for marker in live {
+        responses.agent(marker, &format!("live {marker}"), (0, 0, 0));
+    }
+    let test = build(&server, |_| {}).await?;
+    write_source_run(&test, answers)?;
+    test.submit_turn("run it").await?;
+    let run_id = new_run_id(&test.codex, &[OLD_RUN_ID]).await;
+    let run = finished_run_with_id(&test.codex, &run_id).await;
+    assert_eq!(run.status, RunStatus::Completed, "{run:?}");
+    for marker in live {
+        assert_eq!(responses.served(marker).len(), 1, "{marker}");
+    }
+    assert!(
+        responses.served("unmatched").is_empty(),
+        "{:?}",
+        responses.rule_order()
+    );
+    let served = run.resume.expect("a resumed run").served;
+    Ok((run_result(&test.codex, &run_id), served))
+}
+
+/// R3.1, R3.2: in the Claude dialect a call after an agent of this run ended runs again, since
+/// it may see what that agent changed, while neighbours of a failed call keep their answers; a
+/// legacy script reuses answers wherever its calls are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claude_resume_reruns_what_follows_a_live_call() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let sequence = |phases: &str| {
+        format!(
+            "export const meta = {{ name: 'sequence', description: 'd', phases: {phases} }};\nconst fix = await agent('TASK-FIX-NEW');\nconst check = await agent('TASK-CHECK');\nreturn {{ fix, check }};\n"
+        )
+    };
+    let source = [
+        ("TASK-FIX-OLD", Some("old fix")),
+        ("TASK-CHECK", Some("old check")),
+    ];
+    assert_eq!(
+        resume_source_run(
+            &sequence("[{ title: 'Fix' }]"),
+            &source,
+            &["TASK-FIX-NEW", "TASK-CHECK"]
+        )
+        .await?,
+        (
+            json!({ "fix": "live TASK-FIX-NEW", "check": "live TASK-CHECK" }),
+            0
+        )
+    );
+    assert_eq!(
+        resume_source_run(&sequence("['Fix']"), &source, &["TASK-FIX-NEW"]).await?,
+        (
+            json!({ "fix": "live TASK-FIX-NEW", "check": "old check" }),
+            1
+        )
+    );
+
+    let fan_out = r#"export const meta = { name: 'fan-out', description: 'd', phases: [{ title: 'Ask' }] };
+return await parallel(['TASK-A', 'TASK-B', 'TASK-C'].map(task => () => agent(task)));
+"#;
+    assert_eq!(
+        resume_source_run(
+            fan_out,
+            &[
+                ("TASK-A", Some("old a")),
+                ("TASK-B", None),
+                ("TASK-C", Some("old c")),
+            ],
+            &["TASK-B"]
+        )
+        .await?,
+        (json!(["old a", "live TASK-B", "old c"]), 2)
+    );
+    Ok(())
+}
+
+/// R3.1: a call that failed before it had an agent changed nothing, so the answers after it are
+/// still reused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calls_without_an_agent_keep_the_journal_open() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let source = [
+        ("TASK-ONE", Some("one")),
+        ("TASK-TWO after one", Some("two")),
+    ];
+    let unknown_role = r#"export const meta = { name: 'role', description: 'd', phases: [{ title: 'Ask' }] };
+return await parallel([
+  () => agent('TASK-ROLE', { agent_type: 'no-such-role' }),
+  () => pipeline(['TASK-ONE'], (prev, item) => agent(item), (prev) => agent(`TASK-TWO after ${prev}`)),
+]);
+"#;
+    assert_eq!(
+        resume_source_run(unknown_role, &source, &[]).await?,
+        (json!([null, ["two"]]), 2)
+    );
+    let no_isolation = r#"export const meta = { name: 'isolation', description: 'd', phases: [{ title: 'Ask' }] };
+const isolated = await agent('TASK-ISOLATED', { isolation: 'worktree' });
+const one = await agent('TASK-ONE');
+const two = await agent(`TASK-TWO after ${one}`);
+return { isolated, one, two };
+"#;
+    assert_eq!(
+        resume_source_run(no_isolation, &source, &[]).await?,
+        (json!({ "isolated": null, "one": "one", "two": "two" }), 2)
     );
     Ok(())
 }

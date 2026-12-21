@@ -192,7 +192,7 @@ async fn answer_agent_call(
     let key = call_key(&input.prompt, &input.opts);
     let ordinal = run.next_ordinal(&key);
     // R6.3: the resumed run's answer needs neither a slot nor an agent start.
-    if let Some((answer, from)) = run.take_cached(&key, ordinal) {
+    if let Some((answer, from)) = run.take_cached(&key, ordinal, input.legacy) {
         ticket.skip();
         return record_cached(
             run,
@@ -1114,6 +1114,9 @@ impl AgentCall<'_> {
 
     /// Journal the call, update the snapshot and build the script's view of the result.
     fn record(&self, outcome: CallOutcome, tokens: TokenCharge) -> JsonValue {
+        if self.agent_started() {
+            self.run.mark_live_ended();
+        }
         // R8.5: agents by outcome and null reason.
         if let Some(metrics) = codex_otel::global() {
             let reason = match &outcome {
