@@ -8,6 +8,8 @@
 use super::*;
 use crate::compact::assemble_compaction_history;
 use crate::compact::build_compaction_context_for_window;
+use crate::compact_continuation_fork::CarryoverBudget;
+use crate::compact_continuation_fork::Continuation;
 use crate::context::world_state::split_prefix_updates;
 use crate::context_manager::updates::merge_world_state_updates;
 use crate::session::CompactedHistoryInstallation;
@@ -283,18 +285,53 @@ async fn build_and_install_compaction(
     let live_history = sess.clone_history().await;
     let active_context = ActiveInputContext::from_history(&live_history);
     let quote_guardian_replies = sess.services.model_client.quotes_guardian_replies();
-    let mut retained_message_token_budget = RETAINED_MESSAGE_TOKEN_BUDGET;
-    let (mut compacted_history, mut retained_images) = build_v2_compacted_history(
-        &active_context,
-        &prompt_input,
-        &prompt_input_metadata,
-        compaction_output.clone(),
-        quote_guardian_replies,
-        sess.features().get(),
-        retained_message_token_budget,
-        retained_image_budget,
-        audio_durations.as_ref(),
+    // Fork: the latest steps and a note follow the checkpoint (`compact_continuation_fork.rs`).
+    let live_items = live_history.annotated_items();
+    let continuation = Continuation::new(
+        sess,
+        turn_context,
+        compaction_metadata.phase(),
+        live_items,
+        prefix
+            .as_ref()
+            .map_or(live_items.len(), |(prefix, ..)| prefix.len),
     );
+    let features = sess.features();
+    let pending_mail = crate::compact_pending_input::pending_mail_sequence(live_items);
+    let kept_elsewhere = |envelope: &ResponseItemEnvelope| {
+        envelope.is_always_retained()
+            || active_context.contains(envelope)
+            || is_retained_for_remote_compaction_v2(
+                envelope,
+                features.get(),
+                quote_guardian_replies,
+            )
+            || pending_mail.is_some_and(|first| is_retained_pending_mail(envelope, first))
+    };
+    let build_candidate = |budget: CarryoverBudget| {
+        let steps = continuation
+            .as_ref()
+            .map(|continuation| continuation.steps(budget, kept_elsewhere))
+            .unwrap_or_default();
+        let (compacted_history, retained_images) = build_v2_compacted_history(
+            &active_context,
+            &prompt_input,
+            &prompt_input_metadata,
+            compaction_output.clone(),
+            quote_guardian_replies,
+            features.get(),
+            budget.messages(steps.tokens),
+            retained_image_budget,
+            audio_durations.as_ref(),
+        );
+        let compacted_history = match &continuation {
+            Some(continuation) => continuation.place_checkpoint(compacted_history),
+            None => compacted_history,
+        };
+        (compacted_history, retained_images, steps)
+    };
+    let mut budget = CarryoverBudget::remote(/*with_steps*/ continuation.is_some());
+    let (mut compacted_history, mut retained_images, mut steps) = build_candidate(budget);
     let mut soft_headroom = None;
     let complete_replacement = if prefix.is_none() {
         let prepared_window = sess.prepare_auto_compact_window().await;
@@ -316,6 +353,10 @@ async fn build_and_install_compaction(
                 window_prefix.clone(),
                 context.clone(),
             );
+            let new_history = match &continuation {
+                Some(continuation) => continuation.complete(new_history, &steps),
+                None => new_history,
+            };
             // The candidate keeps the active input context itself (#65128), so it is the
             // history the installer installs.
             let candidate_tokens = estimate_candidate_request_tokens(
@@ -340,7 +381,7 @@ async fn build_and_install_compaction(
             if overflow == 0 {
                 break new_history;
             }
-            if retained_message_token_budget == 0 {
+            if budget.total == 0 {
                 // Summary-only has the smallest headroom deficit of all candidates. Install it
                 // when it keeps a quarter of the headroom below its limits and shrinks the
                 // context it replaces.
@@ -363,7 +404,8 @@ async fn build_and_install_compaction(
             attempts += 1;
             // Shrink from what was actually retained; a larger budget rebuilds the same
             // candidate. Pending mail can follow the summary, so the summary is skipped by value.
-            // Active input context is retained whatever the budget, so it is not counted.
+            // Active input context is retained whatever the budget, so it is not counted; the
+            // steps share the budget, so they are.
             let retained_tokens = compacted_history
                 .iter()
                 .filter(|envelope| {
@@ -373,24 +415,11 @@ async fn build_and_install_compaction(
                     estimate_item_token_count_with_audio(&envelope.item, audio_durations.as_ref())
                 })
                 .fold(0i64, i64::saturating_add);
-            retained_message_token_budget = if attempts >= 3 {
-                0
-            } else {
-                retained_message_token_budget
-                    .min(usize::try_from(retained_tokens).unwrap_or(0))
-                    .saturating_sub(usize::try_from(overflow).unwrap_or(usize::MAX))
-            };
-            (compacted_history, retained_images) = build_v2_compacted_history(
-                &active_context,
-                &prompt_input,
-                &prompt_input_metadata,
-                compaction_output.clone(),
-                quote_guardian_replies,
-                sess.features().get(),
-                retained_message_token_budget,
-                retained_image_budget,
-                audio_durations.as_ref(),
-            );
+            let carried_tokens = usize::try_from(retained_tokens)
+                .unwrap_or(0)
+                .saturating_add(steps.tokens);
+            budget.shrink(attempts, carried_tokens, overflow);
+            (compacted_history, retained_images, steps) = build_candidate(budget);
         };
         Some((new_history, world_state_baseline, prepared_window))
     } else {
@@ -431,6 +460,9 @@ async fn build_and_install_compaction(
                 // Fork: the prepared-prefix headroom check counts tool declarations
                 // (docs/fork/02 F3, R3).
                 tool_declaration_tokens: tool_declaration_tokens(replacement_step_context),
+                continuation: continuation
+                    .as_ref()
+                    .map(|continuation| (continuation, steps)),
             }),
         )
         .await

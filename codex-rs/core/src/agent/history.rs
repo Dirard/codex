@@ -110,6 +110,10 @@ fn sanitize_forked_rollout_item(
                 .uses_v2_runtime()
                 .then(codex_history::RetainedContext::default);
             if let Some(history) = &mut compacted.replacement_history {
+                // Fork: the parent's steps and note after a compaction are not the child's.
+                if !preserve_fork_prefix {
+                    crate::compact_continuation_fork::remove_steps_for_child(history);
+                }
                 history.retain_mut(&mut retain_envelope);
             }
             true

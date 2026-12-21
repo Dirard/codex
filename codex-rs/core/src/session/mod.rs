@@ -6307,6 +6307,8 @@ impl Session {
         )
     }
 
+    // Fork: local compaction commits a prepared window, so only tests call this upstream helper.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn advance_auto_compact_window(&self) -> (u64, AutoCompactWindowIds) {
         let mut state = self.state.lock().await;
         state.advance_auto_compact_window()

@@ -98,6 +98,64 @@ pub(crate) fn estimate_candidate_request_tokens(
     }
 }
 
+/// Measures the replacement candidates of a local compaction, which upstream installs without
+/// any check, against the limits of the turn that goes on with them.
+pub(crate) struct CandidateHeadroom<'a> {
+    turn: &'a TurnContext,
+    base_instructions: BaseInstructions,
+    tool_tokens: i64,
+}
+
+impl<'a> CandidateHeadroom<'a> {
+    pub(crate) async fn new(sess: &Session, step_context: &'a StepContext) -> Self {
+        Self {
+            turn: &step_context.turn,
+            base_instructions: sess.get_base_instructions().await,
+            tool_tokens: tool_declaration_tokens(step_context),
+        }
+    }
+
+    /// The smallest limit the headroom counts against.
+    pub(crate) fn limit(&self) -> Option<i64> {
+        let status = self.status(/*candidate_tokens*/ 0);
+        let scope_limit = match self.turn.config.model_auto_compact_token_limit_scope {
+            AutoCompactTokenLimitScope::Total => status.auto_compact_scope_limit,
+            AutoCompactTokenLimitScope::BodyAfterPrefix => None,
+        };
+        [scope_limit, status.full_context_window_limit]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    pub(crate) fn overflow(&self, items: &[ResponseItemEnvelope]) -> i64 {
+        let candidate_tokens = estimate_candidate_request_tokens(
+            items,
+            &self.base_instructions,
+            self.turn.model_info().as_ref(),
+            self.tool_tokens,
+        );
+        compaction_candidate_overflow(
+            &self.status(candidate_tokens),
+            self.turn.config.model_auto_compact_token_limit_scope,
+        )
+    }
+
+    fn status(
+        &self,
+        candidate_tokens: i64,
+    ) -> crate::session::context_window::ContextWindowTokenStatus {
+        let scope = self.turn.config.model_auto_compact_token_limit_scope;
+        context_window_token_status_for_usage(
+            self.turn.config.as_ref(),
+            self.turn.model_info().as_ref(),
+            candidate_tokens,
+            matches!(scope, AutoCompactTokenLimitScope::BodyAfterPrefix)
+                .then_some(candidate_tokens),
+        )
+    }
+}
+
 /// Soft headroom: a summary-only candidate that misses the headroom target is still better
 /// than failing the turn when it shrinks the context and leaves a quarter of the target below
 /// every limit its own size counts against: the unbuffered auto-compaction limit for `Total`,

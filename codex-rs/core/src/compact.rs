@@ -8,7 +8,6 @@ use crate::client::ModelClientSession;
 use crate::client::SamplingOptions;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingEvent;
-use crate::compact_pending_input::is_retained_pending_mail;
 use crate::compact_remote_v2::retained_client_items;
 use crate::context::BaseInstructionsFragment;
 use crate::context::CompactionSummary;
@@ -448,52 +447,24 @@ async fn run_compact_task_inner_impl(
     };
     let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
 
-    let mut new_history = build_compacted_history(&history_snapshot, &summary_text);
-    if let Some(summary_item) = new_history.last_mut() {
-        // This replacement history skips `record_conversation_items`; only the appended summary
-        // belongs to this compaction turn.
-        summary_item.set_turn_id_if_missing(&turn_context.sub_id);
-    }
-    // Use the final compactor input, so an overflow retry cannot restore discarded input.
-    let pending_sequence =
-        crate::compact_pending_input::pending_mail_sequence(history.annotated_items());
-    if let Some(first) = pending_sequence {
-        let summary = new_history
-            .pop()
-            .ok_or_else(|| CodexErr::Fatal("local compaction summary is missing".to_string()))?;
-        // A client may also have explicitly retained this mail. Use the final
-        // compactor input for pending mail so each delivery appears once.
-        new_history.retain(|item| !is_retained_pending_mail(item, first));
-        new_history.extend(
-            history
-                .annotated_items()
-                .iter()
-                .filter(|envelope| is_retained_pending_mail(envelope, first))
-                .cloned(),
-        );
-        new_history.sort_by_key(|envelope| {
-            envelope
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.history_sequence)
-        });
-        new_history = crate::compact_remote_v2::truncate_retained_messages_for_remote_compaction(
-            &ActiveInputContext::from_history(&history_snapshot),
-            new_history,
-            COMPACT_USER_MESSAGE_MAX_TOKENS,
-            &history.file_audio_durations,
-        );
-        new_history =
-            crate::compact_pending_input::insert_summary(new_history, summary, pending_sequence);
-    }
-    let rendered = world_state.render_full_with_host_roster().await;
-    let (window_number, window_ids) = sess.advance_auto_compact_window().await;
-    let (updates, world_state_baseline) = sess
-        .assemble_initial_context(&replacement_step_context, rendered)
-        .await;
-    let (prefix, context) = split_prefix_updates(updates);
-    let new_history =
-        assemble_compaction_history(new_history, prefix, merge_world_state_updates(context));
+    // Fork: the window also carries the latest steps and a note, and is measured before it is
+    // installed (`compact_fork.rs`).
+    let fork::LocalReplacement {
+        items: new_history,
+        world_state_baseline,
+        window_number,
+        window_ids,
+    } = fork::prepare_local_replacement(
+        &sess,
+        &turn_context,
+        &replacement_step_context,
+        &world_state,
+        compaction_metadata.phase(),
+        &history_snapshot,
+        &history,
+        &summary_text,
+    )
+    .await?;
     if defer_start {
         sess.emit_turn_item_started(&turn_context, &compaction_item)
             .await;

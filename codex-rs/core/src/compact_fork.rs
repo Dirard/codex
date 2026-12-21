@@ -1,18 +1,35 @@
 //! Fork: local compaction requests carry the step's tools for prompt-cache parity
 //! (docs/fork/02-compaction-context.md F7), and a prepared compaction window renders its
-//! canonical context once (F1, `compact_remote_v2_installation.rs`).
+//! canonical context once (F1, `compact_remote_v2_installation.rs`). A local replacement carries
+//! the steps and the note of `compact_continuation_fork.rs` and is measured like a remote one.
 
 use std::sync::Arc;
 
+use super::COMPACT_USER_MESSAGE_MAX_TOKENS;
+use super::assemble_compaction_history;
+use super::build_compacted_history_with_limit;
+use crate::compact_continuation_fork::CarryoverBudget;
+use crate::compact_continuation_fork::Continuation;
+use crate::compact_continuation_fork::is_checkpoint;
+use crate::compact_pending_input::insert_summary;
+use crate::compact_pending_input::is_retained_pending_mail;
+use crate::compact_pending_input::pending_mail_sequence;
+use crate::compact_remote_v2::CandidateHeadroom;
+use crate::compact_remote_v2::truncate_retained_messages_for_remote_compaction;
+use crate::context::world_state::ActiveInputContext;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::context::world_state::split_prefix_updates;
 use crate::context_manager::ContextManager;
+use crate::context_manager::estimate_item_token_count;
 use crate::context_manager::updates::merge_world_state_updates;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
+use crate::session::turn_context::TurnContext;
 use crate::state::AutoCompactWindowIds;
 use crate::stream_events_utils::last_assistant_message_from_item;
+use codex_analytics::CompactionPhase;
+use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::MessagePhase;
@@ -130,6 +147,164 @@ pub(super) fn remind_once(
     );
     history.record_items(&[reminder.into()], step_context.output_truncation());
     Ok(())
+}
+
+/// A local replacement with the window it was rendered for, which is current by now.
+pub(super) struct LocalReplacement {
+    pub(super) items: Vec<ResponseItemEnvelope>,
+    pub(super) world_state_baseline: WorldStateSnapshot,
+    pub(super) window_number: u64,
+    pub(super) window_ids: AutoCompactWindowIds,
+}
+
+/// Builds the replacement of a local compaction and advances to its window. With
+/// `compaction_continuation` the latest steps and a note follow the summary, and the candidate
+/// is rebuilt with less until it leaves the headroom of F1, without another request. Unlike a
+/// remote one it is installed even when the summary alone misses that headroom: the local path
+/// has no error for it.
+///
+/// `live_history` holds the response of the compaction; `compactor_input` is the input of its
+/// last request.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn prepare_local_replacement(
+    sess: &Session,
+    turn_context: &TurnContext,
+    replacement_step_context: &StepContext,
+    world_state: &WorldState,
+    phase: CompactionPhase,
+    live_history: &ContextManager,
+    compactor_input: &ContextManager,
+    summary_text: &str,
+) -> CodexResult<LocalReplacement> {
+    let live_items = live_history.annotated_items();
+    let active = ActiveInputContext::from_history(live_history);
+    let pending_mail = pending_mail_sequence(compactor_input.annotated_items());
+    let kept_elsewhere = |envelope: &ResponseItemEnvelope| {
+        envelope.is_always_retained()
+            || active.contains(envelope)
+            || pending_mail.is_some_and(|first| is_retained_pending_mail(envelope, first))
+    };
+    let continuation = Continuation::new(
+        sess,
+        turn_context,
+        phase,
+        live_items,
+        /*steps_end*/ live_items.len(),
+    );
+    let headroom = CandidateHeadroom::new(sess, replacement_step_context).await;
+    let mut budget = match &continuation {
+        Some(_) => CarryoverBudget::local(COMPACT_USER_MESSAGE_MAX_TOKENS, headroom.limit()),
+        None => CarryoverBudget::messages_only(COMPACT_USER_MESSAGE_MAX_TOKENS),
+    };
+    let window = sess.prepare_auto_compact_window().await;
+    let (prefix, context, world_state_baseline) = build_compaction_context_for_window(
+        sess,
+        replacement_step_context,
+        world_state,
+        Some(window.ids.clone()),
+    )
+    .await;
+    let mut attempts = 0;
+    let items = loop {
+        let steps = continuation
+            .as_ref()
+            .map(|continuation| continuation.steps(budget, kept_elsewhere))
+            .unwrap_or_default();
+        let retained = retained_history(
+            &active,
+            live_history,
+            compactor_input,
+            summary_text,
+            &turn_context.sub_id,
+            budget.messages(steps.tokens),
+        )?;
+        let Some(continuation) = &continuation else {
+            break assemble_compaction_history(retained, prefix, context);
+        };
+        let retained = continuation.place_checkpoint(retained);
+        let carried_tokens = retained
+            .iter()
+            .filter(|envelope| !is_checkpoint(&envelope.item) && !active.contains(envelope))
+            .map(|envelope| usize::try_from(estimate_item_token_count(&envelope.item)).unwrap_or(0))
+            .sum::<usize>()
+            .saturating_add(steps.tokens);
+        let candidate = continuation.complete(
+            assemble_compaction_history(retained, prefix.clone(), context.clone()),
+            &steps,
+        );
+        let overflow = headroom.overflow(&candidate);
+        if overflow == 0 || budget.total == 0 {
+            break candidate;
+        }
+        attempts += 1;
+        budget.shrink(attempts, carried_tokens, overflow);
+    };
+    let (window_number, window_ids) = (window.window_number, window.ids.clone());
+    if !sess.commit_prepared_auto_compact_window(window).await {
+        return Err(CodexErr::Fatal(
+            "auto-compact window changed while building the local replacement".to_string(),
+        ));
+    }
+    Ok(LocalReplacement {
+        items,
+        world_state_baseline,
+        window_number,
+        window_ids,
+    })
+}
+
+/// Upstream's kept messages, unread mail and summary, within `message_budget`.
+fn retained_history(
+    active: &ActiveInputContext<'_>,
+    live_history: &ContextManager,
+    compactor_input: &ContextManager,
+    summary_text: &str,
+    turn_id: &str,
+    message_budget: usize,
+) -> CodexResult<Vec<ResponseItemEnvelope>> {
+    let mut history = build_compacted_history_with_limit(
+        active,
+        live_history.annotated_items(),
+        summary_text,
+        message_budget,
+        &live_history.file_audio_durations,
+    );
+    if let Some(summary_item) = history.last_mut() {
+        // This replacement history skips `record_conversation_items`; only the appended summary
+        // belongs to this compaction turn.
+        summary_item.set_turn_id_if_missing(turn_id);
+    }
+    // Use the final compactor input, so an overflow retry cannot restore discarded input.
+    let pending_sequence = pending_mail_sequence(compactor_input.annotated_items());
+    let Some(first) = pending_sequence else {
+        return Ok(history);
+    };
+    let summary = history
+        .pop()
+        .ok_or_else(|| CodexErr::Fatal("local compaction summary is missing".to_string()))?;
+    // A client may also have explicitly retained this mail. Use the final
+    // compactor input for pending mail so each delivery appears once.
+    history.retain(|item| !is_retained_pending_mail(item, first));
+    history.extend(
+        compactor_input
+            .annotated_items()
+            .iter()
+            .filter(|envelope| is_retained_pending_mail(envelope, first))
+            .cloned(),
+    );
+    history.sort_by_key(|envelope| {
+        envelope
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.history_sequence)
+    });
+    let history = truncate_retained_messages_for_remote_compaction(
+        active,
+        history,
+        message_budget,
+        &compactor_input.file_audio_durations,
+    );
+    Ok(insert_summary(history, summary, pending_sequence))
 }
 
 /// Client-executed tool calls that a compaction response must not leave unanswered.

@@ -981,7 +981,7 @@ fn retained_message_token_count(
         .fold(0, usize::saturating_add)
 }
 
-fn truncate_message_text_to_token_budget(
+pub(crate) fn truncate_message_text_to_token_budget(
     mut envelope: ResponseItemEnvelope,
     max_tokens: usize,
 ) -> Option<ResponseItemEnvelope> {

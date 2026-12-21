@@ -11,6 +11,7 @@ use codex_protocol::error::Result as CodexResult;
 use codex_thread_store::PersistContext;
 use tokio_util::sync::CancellationToken;
 
+use super::TurnInput;
 use super::context_window::ContextWindowTokenStatus;
 use super::input_queue::InputQueueEntry;
 use super::session::Session;
@@ -160,13 +161,18 @@ impl TurnLoop {
     }
 
     /// Fork hook of `run_turn` before a mid-turn compaction: whether it compacts now
-    /// (`check_compaction_progress` with the turn's `TurnCompactionLimit`).
+    /// (`check_compaction_progress` with the turn's `TurnCompactionLimit`). The compacted
+    /// window tells the model whether it still owes the turn a step.
     pub(super) async fn before_compaction(
         &mut self,
         sess: &Session,
         turn_context: &TurnContext,
         token_status: &ContextWindowTokenStatus,
     ) -> CodexResult<bool> {
+        crate::compact_continuation_fork::set_model_owes_step(
+            turn_context,
+            self.model_follow_up_pending,
+        );
         let scope = turn_context.config.model_auto_compact_token_limit_scope;
         let history_estimate = if body_is_no_measure(scope, token_status) {
             Some(replaced_history_estimate(
@@ -288,6 +294,19 @@ impl TurnLoop {
         }
         Ok(!blocked)
     }
+}
+
+/// Fork hook of `run_turn` before the pre-turn compaction: a recovered turn or an empty wake
+/// samples at once, so the compacted window must tell the model to go on. Empty input alone
+/// does not mean that: the message that started an automatic turn waits in the queue.
+pub(super) async fn mark_turn_without_input(
+    sess: &Session,
+    turn_context: &TurnContext,
+    input: &[TurnInput],
+) {
+    let samples_without_input =
+        input.is_empty() && matches!(sess.has_input_for_sampling(turn_context).await, Ok(false));
+    crate::compact_continuation_fork::set_model_owes_step(turn_context, samples_without_input);
 }
 
 /// The context a compaction replaces, as the turn's `TurnCompactionLimit` counts it. With
