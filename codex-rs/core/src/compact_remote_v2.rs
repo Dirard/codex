@@ -740,10 +740,15 @@ fn is_retained_for_remote_compaction_v2(
     };
 
     match role.as_str() {
-        "user" => matches!(
-            crate::event_mapping::parse_turn_item(item),
-            Some(TurnItem::UserMessage(_) | TurnItem::HookPrompt(_))
-        ),
+        "user" => match crate::event_mapping::parse_turn_item(item) {
+            // Fork: a local summary is not a message, and nothing would ever drop it from
+            // remote windows (specs/compaction-continuation-2026-12-21.md, R2.5).
+            Some(TurnItem::UserMessage(user)) => {
+                !crate::compact::is_summary_message(&user.message())
+            }
+            Some(TurnItem::HookPrompt(_)) => true,
+            _ => false,
+        },
         _ => false,
     }
 }
