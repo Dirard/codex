@@ -86,6 +86,7 @@ use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::UserMessageEvent;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement;
+use codex_rollout::RolloutImageMode;
 use codex_rollout::RolloutItem;
 use codex_thread_store::AppendThreadItemsParams;
 use codex_thread_store::CreateThreadParams;
@@ -676,6 +677,7 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -722,6 +724,7 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "commentary-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -731,12 +734,15 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        content_format: None,
+                        rendering: None,
                     }),
                 ),
                 paginated_completed_item(
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "partial-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -746,12 +752,15 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        content_format: None,
+                        rendering: None,
                     }),
                 ),
                 paginated_completed_item(
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "final-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -761,6 +770,8 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        content_format: None,
+                        rendering: None,
                     }),
                 ),
                 paginated_turn_completed("turn-1"),
@@ -1919,7 +1930,121 @@ async fn thread_turns_list_rejects_unmaterialized_loaded_thread() -> Result<()> 
 }
 
 #[tokio::test]
-async fn thread_items_list_defers_requested_outputs() -> Result<()> {
+async fn paginated_history_defers_and_reads_blob_backed_user_images() -> Result<()> {
+    use codex_protocol::models::ImageReference as CoreImageReference;
+    use codex_protocol::user_input::UserInput as CoreUserInput;
+
+    let home = TempDir::new()?;
+    let thread_id = codex_protocol::ThreadId::new();
+    let store = create_paginated_thread_with_images(
+        home.path(),
+        thread_id,
+        RolloutImageMode::BlobReferences,
+    )
+    .await?;
+    let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=";
+    let image = |image| CoreUserInput::Image {
+        image,
+        detail: None,
+    };
+    let message = CoreTurnItem::UserMessage(UserMessageItem {
+        id: "user".into(),
+        client_id: Some("upload".into()),
+        content: vec![
+            CoreUserInput::Text {
+                text: "Compare these".into(),
+                text_elements: Vec::new(),
+            },
+            image(CoreImageReference::File {
+                file_id: "file_123".into(),
+            }),
+            // The missing blob must still count toward the next image's source key.
+            image(CoreImageReference::Inline {
+                image_url: "data:image/png;base64,YQ==".into(),
+            }),
+            image(CoreImageReference::Inline {
+                image_url: url.into(),
+            }),
+        ],
+    });
+    let items = vec![
+        paginated_turn_started("turn"),
+        paginated_completed_item(thread_id, "turn", message),
+        paginated_turn_completed("turn"),
+    ];
+    store
+        .append_items(AppendThreadItemsParams { thread_id, items })
+        .await?;
+    store.shutdown_thread(thread_id).await?;
+
+    let db_path = codex_rollout::image_db_path(home.path());
+    let pool = codex_state::SqliteConfig::new_for_testing(home.path().abs())
+        .open_read_write_pool(&db_path)
+        .await?;
+    let removed = sqlx::query(
+        "DELETE FROM image_owners WHERE digest IN (SELECT digest FROM images WHERE bytes = X'61')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(removed.rows_affected(), 1);
+    pool.close().await;
+
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    // Listing must not need the blob. On Unix we can move the database even if
+    // SQLite is still closing the writer. Restore it only for the targeted read.
+    #[cfg(unix)]
+    let (image_db, offline) = {
+        let image_db = codex_rollout::image_db_path(home.path());
+        let offline = home.path().join("offline.sqlite");
+        std::fs::rename(&image_db, &offline)?;
+        (image_db, offline)
+    };
+    // The text takes a content slot. The file and missing image each take an attachment slot.
+    let expected = json!({
+        "type": "image",
+        "detail": null,
+        "imageRef": {
+            "turnId": "turn", "itemId": "user", "index": 3,
+            "width": 3, "height": 2, "sourceKey": "upload:2",
+        }
+    });
+    for (method, path) in [
+        ("thread/items/list", "/data/0/item/content/3"),
+        ("thread/items/read", "/data/0/item/content/3"),
+        ("thread/turns/list", "/data/0/items/0/content/3"),
+    ] {
+        let mut params = json!({"threadId": thread_id, "deferImages": true});
+        if method == "thread/items/read" {
+            params["turnId"] = "turn".into();
+            params["itemIds"] = json!(["user"]);
+        }
+        let id = app.send_request(method, Some(params)).await?;
+        let page: Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+        assert_eq!(page.pointer(path), Some(&expected), "{method}");
+    }
+    #[cfg(unix)]
+    std::fs::rename(offline, image_db)?;
+
+    let id = app
+        .send_request(
+            "thread/images/read",
+            Some(json!({
+                "threadId": thread_id, "turnId": "turn", "itemId": "user",
+                "index": 3, "sourceKey": "upload:2",
+            })),
+        )
+        .await?;
+    let image: Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    assert_eq!(image, json!({"url": url}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_items_list_and_read_defer_requested_outputs_and_images() -> Result<()> {
     use codex_protocol::items::CommandExecutionStatus::Completed;
     use codex_protocol::items::CommandExecutionStatus::Declined;
     use codex_protocol::items::CommandExecutionStatus::Failed;
@@ -1930,6 +2055,15 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
         params["limit"] = json!(100);
         let id = server
             .send_request("thread/items/list", Some(params))
+            .await?;
+        timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await?
+    }
+
+    async fn read(server: &mut TestAppServer, mut params: Value) -> Result<Value> {
+        // Request a subset in reverse order. Reads still return it in stored order.
+        params["itemIds"] = json!(["photo", "large-mcp", "large"]);
+        let id = server
+            .send_request("thread/items/read", Some(params))
             .await?;
         timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await?
     }
@@ -1968,6 +2102,7 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
                 aggregated_output: output.cloned(),
                 exit_code,
                 sandbox_type: None,
+                executor_environment_id: None,
                 model_context: None,
                 plugin_id: None,
                 script_path: None,
@@ -1978,8 +2113,23 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
         ));
     }
     let mcp_items = mcp_output_deferral_items(thread_id)?;
-    let expected_count = commands.len() + mcp_items.len();
+    let image_index = commands.len() + mcp_items.len();
     items.extend(mcp_items);
+    let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    items.push(paginated_completed_item(
+        thread_id,
+        "turn",
+        CoreTurnItem::UserMessage(UserMessageItem {
+            id: "photo".to_string(),
+            client_id: Some("message".to_string()),
+            content: vec![codex_protocol::user_input::UserInput::Image {
+                image: codex_protocol::models::ImageReference::Inline {
+                    image_url: url.into(),
+                },
+                detail: None,
+            }],
+        }),
+    ));
     store
         .append_items(AppendThreadItemsParams { thread_id, items })
         .await?;
@@ -2003,8 +2153,13 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
     let mut params = json!({"threadId": thread_id, "turnId": "turn"});
     let full = list(&mut stable, params.clone()).await?;
     let entries = full["data"].as_array().expect("list entries");
-    assert_eq!(entries.len(), expected_count);
+    assert_eq!(entries.len(), image_index + 1);
+    assert_eq!(entries[image_index]["item"]["content"][0]["url"], url);
     let mcp_index = commands.len();
+    let selected = |page: &Value| {
+        let rows = &page["data"];
+        json!({"data": [rows[0], rows[mcp_index], rows[image_index]]})
+    };
     assert_eq!(entries[mcp_index]["item"]["id"], "large-mcp");
     let saved = &entries[mcp_index]["item"]["result"];
     let preview = saved["content"][0]["text"].as_str().expect("saved preview");
@@ -2102,6 +2257,11 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
         let response = list(&mut experimental, params.clone()).await?;
         assert_eq!(response, expected);
 
+        assert_eq!(
+            read(&mut experimental, params.clone()).await?,
+            selected(&response)
+        );
+
         let page: ThreadItemsListResponse = serde_json::from_value(response)?;
         let deferred: Vec<_> = page
             .data
@@ -2119,11 +2279,40 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
                         .turn_id
                         .clone(),
                     item_ids: deferred.into_iter().map(|item| item.item_id).collect(),
+                    defer_images: false,
+                    defer_output: None,
                 },
             })
             .await?;
         assert_eq!(exact, json!({"data": originals}));
     }
+
+    let mut params = json!({"threadId": thread_id, "turnId": "turn", "deferImages": true});
+    let projected = list(&mut experimental, params.clone()).await?;
+    let by_id = read(&mut experimental, params.clone()).await?;
+    assert_eq!(by_id, selected(&projected));
+    let image = &by_id["data"][2]["item"]["content"][0];
+    assert!(image.get("url").is_none());
+    let mut reference = image["imageRef"].clone();
+    assert_eq!(reference["sourceKey"], "message:0");
+    reference["threadId"] = json!(thread_id);
+    let id = experimental
+        .send_request("thread/images/read", Some(reference))
+        .await?;
+    let recovered: Value = timeout(DEFAULT_READ_TIMEOUT, experimental.read_response(id)).await??;
+    assert_eq!(recovered, json!({"url": url}));
+
+    params["deferOutput"] = json!({"commandExecution": true, "mcpToolCall": true});
+    let projected = list(&mut experimental, params.clone()).await?;
+    assert_eq!(read(&mut experimental, params).await?, selected(&projected));
+    assert_eq!(
+        read(
+            &mut experimental,
+            json!({"threadId": thread_id, "turnId": "turn"})
+        )
+        .await?,
+        selected(&full)
+    );
 
     let across_turns = list(
         &mut experimental,
@@ -2274,6 +2463,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -2283,6 +2473,8 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        content_format: None,
+                        rendering: None,
                     }),
                 ),
                 paginated_completed_item(
@@ -2342,6 +2534,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 content: Vec::new(),
             },
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "agent-1".to_string(),
                 text: "first".to_string(),
@@ -2349,6 +2542,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
         ]
         .into_iter()
@@ -2558,7 +2752,8 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         Some(TurnItemsView::Summary),
     )
     .await?;
-    assert_eq!(first_page.items_revision, None);
+    assert_eq!(first_page.items_revision, preview.items_revision);
+    assert!(first_page.data[0].metadata.is_none());
     let first_page = TurnsPage::from(first_page);
     assert_eq!(
         first_page.data,
@@ -2573,6 +2768,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                     content: Vec::new(),
                 },
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "agent-1".to_string(),
                     text: "first".to_string(),
@@ -2580,6 +2776,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                     memory_citation: None,
                     delivery: None,
                     questions: None,
+                    intelligent_ui: None,
                 },
             ]
             .into_iter()
@@ -2795,6 +2992,8 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 "missing".to_string(),
             ],
             turn_id: "turn-1".to_string(),
+            defer_images: false,
+            defer_output: None,
         })
         .await?;
     let read: ThreadItemsReadResponse =
@@ -2822,6 +3021,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 output_deferred: false,
                 item: codex_app_server_protocol::ThreadItem {
                     payload: ThreadItemPayload::AgentMessage {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         text: "first".to_string(),
@@ -2829,6 +3029,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        intelligent_ui: None,
                     },
                     started_at_ms: Some(0),
                     completed_at_ms: Some(1)
@@ -2916,6 +3117,8 @@ async fn thread_items_read_validates_ids_before_history_access() -> Result<()> {
         thread_id: "00000000-0000-4000-8000-000000000123".to_string(),
         item_ids: vec!["item".to_string()],
         turn_id: "turn".to_string(),
+        defer_images: false,
+        defer_output: None,
     };
     for item_ids in [
         Vec::new(),
@@ -3097,6 +3300,7 @@ fn append_agent_message(path: &Path, timestamp: &str, text: &str) -> anyhow::Res
             "timestamp": timestamp,
             "type": "event_msg",
             "payload": serde_json::to_value(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: text.to_string(),
                 phase: None,
@@ -3207,6 +3411,14 @@ async fn create_paginated_thread(
     codex_home: &Path,
     thread_id: codex_protocol::ThreadId,
 ) -> Result<LocalThreadStore> {
+    create_paginated_thread_with_images(codex_home, thread_id, RolloutImageMode::Inline).await
+}
+
+async fn create_paginated_thread_with_images(
+    codex_home: &Path,
+    thread_id: codex_protocol::ThreadId,
+    rollout_image_mode: RolloutImageMode,
+) -> Result<LocalThreadStore> {
     let sqlite = codex_state::SqliteConfig::new_for_testing(codex_home.abs());
     let state_db =
         codex_state::StateRuntime::init(sqlite.clone(), "mock_provider".to_string()).await?;
@@ -3246,6 +3458,7 @@ async fn create_paginated_thread(
                 cwd: Some(codex_home.to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode,
             },
         })
         .await?;
@@ -3368,6 +3581,7 @@ async fn seed_pathless_store_thread(
                 cwd: None,
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Disabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;

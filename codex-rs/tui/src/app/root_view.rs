@@ -17,7 +17,6 @@ pub(super) struct RootContext {
     settings: BackendSettings,
     pub(super) parked_at: std::time::Instant,
     feedback_audience: FeedbackAudience,
-    pub(super) navigation: AgentNavigationState,
 }
 
 pub(super) struct LoadedRoot {
@@ -27,26 +26,24 @@ pub(super) struct LoadedRoot {
 }
 
 impl BackendSettings {
-    // The picker keeps explicit choices. Command Center derives the task's overrides for /cd.
+    // Match normal navigation. Only Command Center restores task settings for /cd.
     fn root_runtime(&self, task: &Config, base: &Config, picker: bool) -> Option<RuntimeOverrides> {
+        let mut runtime = RuntimeOverrides {
+            working_directory: self.runtime.working_directory.clone(),
+            ..Default::default()
+        };
+        if picker {
+            return Some(runtime);
+        }
         let policy = task.permissions.approval_policy.value();
         let profile = RuntimePermissionProfileOverride::from_restored_config(task);
         let same_policy = policy == base.permissions.approval_policy.value();
         let same_profile = profile.matches_config(base);
         let same_reviewer = task.approvals_reviewer == base.approvals_reviewer;
-        let mut runtime = self.runtime.clone();
-        let requested = if picker {
-            let explicit = runtime.explicit_permissions();
-            runtime.approval_policy = runtime.approval_policy.filter(|_| explicit.approval_policy);
-            runtime.permission_profile = runtime.permission_profile.filter(|_| explicit.profile);
-            &runtime
-        } else {
-            let restored = RuntimeApprovalPolicyOverride::Restored(policy.into());
-            runtime.approval_policy = (!same_policy).then_some(restored);
-            runtime.approvals_reviewer = None;
-            runtime.permission_profile = (!same_profile || !same_reviewer).then_some(profile);
-            &self.runtime
-        };
+        let restored = RuntimeApprovalPolicyOverride::Restored(policy.into());
+        runtime.approval_policy = (!same_policy).then_some(restored);
+        runtime.permission_profile = (!same_profile || !same_reviewer).then_some(profile);
+        let requested = &self.runtime;
         let remote = self.target.uses_remote_workspace();
         let selected = requested.approval_policy.map(|p| p.policy().to_core());
         let reviewer = requested.approvals_reviewer;
@@ -66,21 +63,18 @@ impl RootContext {
 
 impl App {
     pub(super) fn forget_parked_root(&mut self, key: ThreadKey) {
-        self.threads.parked_stores.remove(&key);
+        self.threads.retire_parked_subscription(key);
         self.invalidate_parked_view(key);
     }
 
     pub(super) fn invalidate_parked_view(&mut self, key: ThreadKey) {
         if let Some(view) = self.thread_views.get_mut(key)
-            && let Some(presentation) = view.parked.take()
+            && view.parked.take().is_some()
         {
             if let Some(parked) = self.threads.parked_stores.get_mut(&key)
                 && view.receives_from(&parked.store)
             {
-                parked.invalidated = Some(match presentation {
-                    ParkedView::Root(root) => ParkedView::Root(Box::new(root.navigation)),
-                    ParkedView::Agent(parent) => ParkedView::Agent(parent),
-                });
+                parked.invalidated = view.task_root;
             }
             self.thread_views.retire_passive_subscription(key);
             self.invalidate_thread_view(key);
@@ -113,14 +107,14 @@ impl App {
             blank.session = session.clone();
         }
 
-        let Some(id) = self.primary_thread_id else {
+        let Some(key) = self.task_root else {
             return;
         };
-        let key = self.thread_view_key(id);
-        if self.selected_backend_id() != key.backend_id {
+        let id = key.thread_id;
+        if self.check_thread_owner(key).is_err() {
             return;
         }
-        for (child, entry) in self.threads.agent_navigation.ordered_threads() {
+        for (child, entry) in self.threads.agents.get(Some(key)).ordered_threads() {
             if entry.is_running
                 && !self.threads.thread_event_channels.contains_key(&child)
                 && self.backend_registry.observe(key.backend_id, child)
@@ -150,7 +144,6 @@ impl App {
             settings: self.backend_settings(),
             parked_at: std::time::Instant::now(),
             feedback_audience: self.feedback_audience,
-            navigation: AgentNavigationState::default(),
         });
         if let Some(view) = self.thread_views.get_mut(key) {
             view.parked = root.map(|root| ParkedView::Root(Box::new(root)));
@@ -183,7 +176,7 @@ impl App {
             || self.voice_owner_thread_id().is_some()
             || self.windows_sandbox_blocks_thread_switch()
             || self.pending_thread_switch_resets != 0
-            || overview.pending_archives.contains_key(&key.thread_id)
+            || overview.blocks_open(&key.thread_id)
         {
             return Ok(None);
         }
@@ -194,6 +187,13 @@ impl App {
         let cwd = widget.session_cwd().to_path_buf();
         let target = &backend.target;
         let remote = target.uses_remote_workspace();
+        // Let the normal resume path verify an explicit directory on the remote server.
+        if picker
+            && matches!(target, AppServerTarget::Remote { .. })
+            && (server.remote_cwd_override().is_some() || self.harness_overrides.cwd.is_some())
+        {
+            return Ok(None);
+        }
         let Some(resume_cwd) = self.resume_cwd_context(
             target,
             &backend.local_settings,
@@ -266,11 +266,6 @@ impl App {
         {
             return Ok(None);
         }
-        if picker
-            && self.reject_remote_resume_permission_override(&config, target, &backend.runtime)
-        {
-            return Err(AppRunControl::Continue);
-        }
         let updated = self
             .confirm_directory_trust_for_target(
                 tui,
@@ -281,6 +276,10 @@ impl App {
                 &cwd,
                 crate::onboarding::DirectoryTrustOptions {
                     resumed_thread: resumed.as_ref(),
+                    defer_resume: (picker
+                        && same_backend
+                        && self.chat_widget.is_agent_turn_running())
+                    .then_some(id),
                     ..Default::default()
                 },
                 /*startup_draft*/ None,
@@ -330,6 +329,8 @@ impl App {
                 tui.frame_requester().schedule_frame();
                 return None;
             }
+            self.revalidate_cloud_account_skills(server).await;
+            self.preload_cloud_account_skills(server);
         }
         if !self.docked_task_opening(tui) {
             tui.defer_thread_switch_clear();
@@ -396,10 +397,30 @@ impl App {
         if !same_backend {
             view.chat_widget.statusline_blocked_by_policy =
                 server.loaded_statusline_blocked(enabled_at_startup).await;
+            // Another thread may have bootstrapped this backend while this root was parked.
+            let widget = &mut view.chat_widget;
+            let retained = widget.model_catalog();
+            let mut current = ModelCatalog::from_catalogs(server.catalogs.clone());
+            // An empty, unscoped session has no replacement catalog for the parked task.
+            if !retained.shares_cache(&current)
+                && (current.provider().is_some() || !current.models().is_empty())
+            {
+                widget.dismiss_stale_model_picker();
+                if current.provider().is_some() {
+                    current.select_provider(prepared.session.model_provider_id.clone());
+                }
+                let refresh = current.models().is_empty() || widget.daybreak_uses_api_key_auth();
+                widget.refresh_retained_model_catalog(Arc::new(
+                    current
+                        .for_backend(key.backend_id, &mut self.provider_writes)
+                        .with_collaboration_modes(retained.collaboration_modes.clone()),
+                ));
+                if refresh {
+                    widget.refresh_account_scoped_models();
+                }
+            }
         }
         self.feedback_audience = root.feedback_audience;
-        self.threads.agent_navigation = root.navigation;
-        self.primary_thread_id = Some(id);
         self.threads.overview.hidden_threads.remove(&id);
         self.local_settings = root.settings.local_settings;
         self.config = if root.settings.target.uses_remote_workspace() {
@@ -417,8 +438,9 @@ impl App {
         self.file_search
             .update_search_dir(self.config.cwd.to_path_buf());
         self.remember_attached_host_project(server);
-        let navigation = &mut self.threads.agent_navigation;
-        if navigation.picker_refresh.take().is_some() || navigation.needs_discovery {
+        let navigation = self.agents_mut();
+        navigation.begin_visit(id, navigation.is_parent_owned(id));
+        if navigation.needs_discovery {
             self.refresh_agent_picker_threads(server, id);
         }
         self.finish_resident_selection(tui, server, id).await;
@@ -426,9 +448,11 @@ impl App {
             self.focus_workspace_composer(tui);
             self.repaint_agents_overview();
         }
-        self.replay_agents_overview_requests(server, id).await;
-        self.maybe_prompt_resume_paused_goal_after_resume(server, id)
-            .await;
+        if !self.chat_widget.cloud_connection_pending() {
+            self.replay_agents_overview_requests(server, id).await;
+            self.maybe_prompt_resume_paused_goal_after_resume(server, id)
+                .await;
+        }
         let mode = super::thread_attachment::SelectionMode::Live;
         self.finish_thread_selection(tui, /*previous_thread_id*/ None, id, mode)
             .await;
@@ -450,10 +474,12 @@ impl App {
             return;
         }
         let mut update = |apply: &dyn Fn(&mut AgentNavigationState)| {
-            for (root, navigation, _) in self
-                .thread_views
-                .parked_trees(key, &mut self.threads.parked_stores)
+            for (key, navigation) in self
+                .threads
+                .agents
+                .parked_trees(key, &self.threads.parked_stores)
             {
+                let root = key.thread_id;
                 if let Some(pane) = self.threads.sidebars.get_mut(&Some(root)) {
                     pane.agents.observe_status(notification);
                 }
@@ -512,13 +538,14 @@ impl App {
 
     /// An agent can be resumed as a root while its ancestor is parked.
     pub(super) fn shares_parked_child(&mut self, parent: ThreadKey, child: ThreadId) -> bool {
-        let navigation = &self.threads.agent_navigation;
-        let owns = |id| self.primary_thread_id == Some(id) || navigation.get(&id).is_some();
+        let navigation = self.agents();
+        let owns = |id| self.root_thread_id() == Some(id) || navigation.get(&id).is_some();
         parent.backend_id == self.selected_backend_id()
             && (owns(parent.thread_id) || owns(child))
             && self
-                .thread_views
-                .parked_trees(parent, &mut self.threads.parked_stores)
+                .threads
+                .agents
+                .parked_trees(parent, &self.threads.parked_stores)
                 .next()
                 .is_some()
     }
@@ -531,13 +558,20 @@ impl App {
         mut update: impl FnMut(&mut AgentNavigationState, Option<&mut ChatWidget>),
     ) -> Option<&mut Vec<BufferedServerRequest>> {
         let mut trees = self
-            .thread_views
-            .parked_trees(parent, &mut self.threads.parked_stores)
+            .threads
+            .agents
+            .parked_trees(parent, &self.threads.parked_stores)
             .peekable();
         if trees.peek().is_none() || !self.backend_registry.observe(parent.backend_id, child) {
             return None;
         }
-        for (root, navigation, widget) in trees {
+        for (key, navigation) in trees {
+            let root = key.thread_id;
+            let widget = self
+                .thread_views
+                .get_mut(key)
+                .filter(|view| matches!(view.parked, Some(ParkedView::Root(_))))
+                .map(|view| &mut view.chat_widget);
             if widget
                 .as_ref()
                 .is_some_and(|w| w.local_settings.workspace_enabled(w.config_ref()))
@@ -553,38 +587,5 @@ impl App {
         }
         let requests = &mut self.threads.overview.dispatched_requests;
         Some(requests.entry(child).or_default())
-    }
-}
-
-impl super::thread_views::ThreadViews {
-    fn parked_trees<'a>(
-        &'a mut self,
-        key: ThreadKey,
-        stores: &'a mut HashMap<ThreadKey, super::backend_threads::ParkedSubscription>,
-    ) -> impl Iterator<
-        Item = (
-            ThreadId,
-            &'a mut AgentNavigationState,
-            Option<&'a mut ChatWidget>,
-        ),
-    > {
-        let invalidated = stores.iter_mut().filter_map(move |(&owner, parked)| {
-            let nav = parked.invalidated.as_mut()?.root_mut()?;
-            (owner.backend_id == key.backend_id
-                && (owner == key || nav.get(&key.thread_id).is_some()))
-            .then_some((owner.thread_id, nav, None))
-        });
-        self.iter_mut()
-            .filter_map(move |(owner, view)| {
-                let owner = owner.filter(|id| id.backend_id == key.backend_id)?;
-                let navigation = &mut view.parked.as_mut()?.root_mut()?.navigation;
-                let belongs_to_tree = owner == key || navigation.get(&key.thread_id).is_some();
-                belongs_to_tree.then_some((
-                    owner.thread_id,
-                    navigation,
-                    Some(&mut view.chat_widget),
-                ))
-            })
-            .chain(invalidated)
     }
 }

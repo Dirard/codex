@@ -87,9 +87,13 @@ pub(super) fn validate_page_size(page_size: usize) -> ThreadStoreResult<()> {
 }
 
 fn push_items_revision(query: &mut QueryBuilder<Sqlite>, segment: &RolloutLineageSegment) {
+    // Realtime history disqualifies saved metadata even when ordinary items are unchanged.
     query
         .push(
-            r#"(SELECT items_revision FROM thread_history_projection_state
+            r#"(SELECT items_revision || CASE WHEN EXISTS (
+                    SELECT 1 FROM thread_realtime_items WHERE thread_id = s.thread_id
+                ) THEN ':r' ELSE '' END
+                FROM thread_history_projection_state AS s
                 WHERE items_revision_byte_offset = next_rollout_byte_offset AND thread_id = "#,
         )
         .push_bind(segment.rollout_id().to_string())
@@ -171,6 +175,7 @@ pub(super) async fn page_turn_rows(
     let TurnReadOptions {
         include_sources: include_metadata,
         turn_id,
+        ..
     } = options;
     let ListTurnsParams {
         items_view,
@@ -210,6 +215,7 @@ pub(super) async fn page_turn_rows(
     final_agent_item_id,
 "#,
         );
+        let include_metadata = include_metadata && segment.metadata_eligible;
         if include_metadata {
             // Match metadata to the same projected history as the turn summary.
             query.push(
@@ -217,15 +223,22 @@ pub(super) async fn page_turn_rows(
                   AND NOT EXISTS (SELECT 1 FROM thread_realtime_items WHERE thread_id = thread_turns.thread_id)
                   AND NOT EXISTS (SELECT 1 FROM thread_items
                                   WHERE thread_id = thread_turns.thread_id AND turn_id = thread_turns.turn_id
-                                    AND updated_at_ordinal > thread_turns.rollout_end_ordinal)
-                  THEN rollout_end_ordinal END",
+                                    AND updated_at_ordinal > thread_turns.rollout_end_ordinal)",
             );
+            // The range filter checks the start. Cached facts cover the whole turn.
+            if let Some(end) = segment.end_ordinal() {
+                query
+                    .push(" AND rollout_end_ordinal < ")
+                    .push_bind(sqlite_integer(end)?);
+            }
+            query.push(" THEN rollout_end_ordinal END");
         } else {
             query.push("NULL");
         }
         query.push(" AS metadata_position");
-        let read_revision =
-            matches!(items_view, StoredTurnItemsView::NotLoaded) && range.newer.is_empty();
+        let read_revision = (matches!(items_view, StoredTurnItemsView::NotLoaded)
+            || include_metadata)
+            && range.newer.is_empty();
         if read_revision {
             // SQLite evaluates this uncorrelated lookup once, in the turn rows' read snapshot.
             query.push(", ");
@@ -307,24 +320,30 @@ LEFT JOIN thread_items AS final_agent
         rows.extend(
             segment_rows
                 .into_iter()
-                .map(|row| {
-                    let summary_items = if matches!(items_view, StoredTurnItemsView::Summary) {
-                        StoredSummaryColumns::from_row(&row)?.into_stored_items()?
-                    } else {
-                        Vec::new()
-                    };
-                    let mut turn = stored_turn_row(row)?;
-                    turn.summary_items = summary_items;
-                    Ok(turn)
-                })
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
+                .map(|row| (segment.rollout_id(), row)),
         );
         if turn_id.is_some() && !rows.is_empty() {
             break;
         }
     }
+    let page = finish_page(
+        requested_thread_id,
+        CursorScope::Turns,
+        rows,
+        page_size,
+        |(rollout, row)| {
+            let summary_items = if matches!(items_view, StoredTurnItemsView::Summary) {
+                StoredSummaryColumns::from_row(&row)?.into_stored_items()?
+            } else {
+                Vec::new()
+            };
+            let mut turn = stored_turn_row(rollout, row)?;
+            turn.summary_items = summary_items;
+            Ok(turn)
+        },
+    )?;
     Ok((
-        finish_page(requested_thread_id, CursorScope::Turns, rows, page_size)?,
+        page,
         items_revision.filter(|_| lineage.leaf_covers_history()),
     ))
 }
@@ -496,10 +515,7 @@ FROM thread_items"#,
                 .build()
                 .fetch_all(pool)
                 .await
-                .map_err(thread_history_error)?
-                .into_iter()
-                .map(stored_thread_item_row)
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
+                .map_err(thread_history_error)?,
         );
     }
     finish_page(
@@ -507,6 +523,7 @@ FROM thread_items"#,
         CursorScope::ItemsByCreatedAtOrdinal,
         rows,
         params.page_size,
+        stored_thread_item_row,
     )
 }
 
@@ -556,10 +573,7 @@ WHERE thread_id =
                 .build()
                 .fetch_all(pool)
                 .await
-                .map_err(thread_history_error)?
-                .into_iter()
-                .map(stored_thread_item_row)
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
+                .map_err(thread_history_error)?,
         );
     }
     finish_page(
@@ -567,6 +581,7 @@ WHERE thread_id =
         CursorScope::ItemsByUpdatedAtOrdinal,
         rows,
         params.page_size,
+        stored_thread_item_row,
     )
 }
 
@@ -635,14 +650,20 @@ fn remaining_limit(page_size: usize, row_count: usize) -> ThreadStoreResult<i64>
     i64::try_from(limit).map_err(|_| page_size_too_large())
 }
 
-fn finish_page<T: HasPosition>(
+fn finish_page<R, T: HasPosition>(
     requested_thread_id: ThreadId,
     scope: CursorScope,
-    mut rows: Vec<T>,
+    mut rows: Vec<R>,
     page_size: usize,
+    decode: impl Fn(R) -> ThreadStoreResult<T>,
 ) -> ThreadStoreResult<SegmentPage<T>> {
     let has_more = rows.len() > page_size;
+    // A lookahead payload can use a newer schema than the requested page.
     rows.truncate(page_size);
+    let rows = rows
+        .into_iter()
+        .map(decode)
+        .collect::<ThreadStoreResult<Vec<_>>>()?;
     let backwards_cursor = rows
         .first()
         .map(|row| {
