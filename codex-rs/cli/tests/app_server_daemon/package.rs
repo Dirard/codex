@@ -10,6 +10,7 @@ use anyhow::ensure;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use support::TestDaemon;
+use support::signal;
 use support::wait_for_exit;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -198,7 +199,13 @@ fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {
         assert_eq!(standalone.join("current").canonicalize()?, cli_selection);
     }
     if action == "bootstrap" {
-        assert_eq!(output["autoUpdateEnabled"], false);
+        // Fork: only a package of version 0.0.0, which upstream's sources have, gets no updater;
+        // the sources of the fork have the version of their release.
+        let released = env!("CARGO_PKG_VERSION") != "0.0.0";
+        assert_eq!(output["autoUpdateEnabled"], released);
+        if released {
+            signal(daemon.pid("daemon-updater.pid")?, libc::SIGTERM)?;
+        }
     }
     Ok(())
 }
