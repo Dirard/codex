@@ -398,10 +398,16 @@ async fn omitted_model_uses_bundled_settings_without_rejoining_the_picker(
         .into_iter()
         .filter(|model| model.supported_in_api)
     {
+        let slug = bundled.slug.clone();
+        let mut expected: ModelInfo = bundled.into();
+        // Fork: catalog texts name the fork's Code Mode global (model_info_fork.rs, F7).
+        let messages = serde_json::to_string(&expected.model_messages)?;
+        expected.model_messages =
+            serde_json::from_str(&messages.replace("ALL_TOOLS", "EXEC_TOOLS"))?;
         assert_eq!(
-            manager.get_model_info(&bundled.slug, &config).await,
+            manager.get_model_info(&slug, &config).await,
             CatalogModel {
-                model: bundled.into(),
+                model: expected.into(),
                 origin: ModelOrigin::Bundled,
             }
         );

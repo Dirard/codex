@@ -160,6 +160,14 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
             &[
                 ("use_search_mcp", "thread/start.useSearchMcp"),
                 (
+                    "disable_implicit_project_trust",
+                    "thread/start.disableImplicitProjectTrust",
+                ),
+                (
+                    "isolated_dynamic_tools",
+                    "thread/start.isolatedDynamicTools",
+                ),
+                (
                     "allow_provider_model_fallback",
                     "thread/start.allowProviderModelFallback",
                 ),
@@ -320,6 +328,10 @@ fn request_param_experimental_fields(method: &'static str) -> Vec<ExperimentalFi
                 wire_value: "chatgptAuthTokens",
             }),
         }],
+        "feedback/upload" => experimental_fields(
+            "FeedbackUploadParams",
+            &[("model_request_share", "feedback/upload.modelRequestShare")],
+        ),
         "command/exec" => experimental_fields(
             "CommandExecParams",
             &[("permission_profile", "command/exec.permissionProfile")],
@@ -333,6 +345,10 @@ fn request_response_experimental_fields(method: &'static str) -> Vec<Experimenta
         "thread/start" => experimental_response_fields(
             "ThreadStartResponse",
             &[
+                (
+                    "isolated_dynamic_tools",
+                    "thread/start.isolatedDynamicTools",
+                ),
                 (
                     "runtime_workspace_roots",
                     "thread/start.runtimeWorkspaceRoots",

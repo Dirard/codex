@@ -1127,6 +1127,24 @@ fn field_level_experimental_inventory_covers_current_client_and_server_payloads(
         client_request(&manifest.experimental.client_requests, "thread/start"),
         &[
             (
+                "disable_implicit_project_trust",
+                "thread/start.disableImplicitProjectTrust",
+                "ThreadStartParams",
+                true,
+            ),
+            (
+                "isolated_dynamic_tools",
+                "thread/start.isolatedDynamicTools",
+                "ThreadStartParams",
+                true,
+            ),
+            (
+                "isolated_dynamic_tools",
+                "thread/start.isolatedDynamicTools",
+                "ThreadStartResponse",
+                false,
+            ),
+            (
                 "use_search_mcp",
                 "thread/start.useSearchMcp",
                 "ThreadStartParams",

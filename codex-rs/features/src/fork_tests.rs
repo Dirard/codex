@@ -219,11 +219,7 @@ fn default_on_experimental_exception_is_limited_to_fork_stages() {
             assert!(crate::fork_owns_stage(spec.id), "{}", spec.key);
         }
     }
-    for feature in [
-        Feature::AnalyticsPlanHistory,
-        Feature::LoginShellPackagePath,
-        Feature::RespectSystemProxy,
-    ] {
+    for feature in [Feature::LoginShellPackagePath, Feature::RespectSystemProxy] {
         assert!(
             matches!(feature.stage(), crate::Stage::Experimental { .. }),
             "{feature:?}"
