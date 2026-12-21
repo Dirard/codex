@@ -859,6 +859,12 @@ return await parallel(['TASK-SLOW-1', 'TASK-SLOW-2', 'TASK-QUEUED'].map(task => 
     assert_eq!(snapshot.status, RunStatus::Cancelled, "{snapshot:?}");
     assert_eq!(snapshot.agents.null_results, 3, "{snapshot:?}");
     assert_eq!(snapshot.null_reasons.get("cancelled"), Some(&3));
+    // The calls end themselves, in time for the journal.
+    let cancelled = journal_records(&test, &run_id)
+        .iter()
+        .filter(|record| record["kind"] == "agent_finished" && record["reason"] == "cancelled")
+        .count();
+    assert_eq!(cancelled, 3);
     // A second cancel returns the same snapshot.
     let again = test.codex.cancel_workflow_run(&run_id).await.expect("run");
     assert_eq!(again.revision, snapshot.revision);

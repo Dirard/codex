@@ -1024,8 +1024,12 @@ async fn drive_cell(
         .await
         .map_err(|error| format!("failed to start the workflow cell: {error}"))?;
     let cell_id = started.cell_id.clone();
+    // Dropping the first response abandons the cell and drops its calls, so it lives until a
+    // cancelled run has let them interrupt their agents and record themselves.
+    let first_response = started.initial_response();
+    tokio::pin!(first_response);
     let mut response = tokio::select! {
-        response = started.initial_response() => response?,
+        response = &mut first_response => response?,
         _ = run.cancel.cancelled() => return terminate_cell(session, run, code_mode, cell_id).await,
     };
     loop {
