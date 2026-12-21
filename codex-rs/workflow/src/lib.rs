@@ -48,6 +48,7 @@ pub use journal::JOURNAL_FILE;
 pub use journal::Journal;
 pub use journal::JournalEvent;
 pub use journal::JournalRecord;
+pub use journal::JournalTail;
 pub use journal::RESULT_FILE;
 pub use journal::SCRIPT_FILE;
 pub use journal::TokenCharge;

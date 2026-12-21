@@ -1,6 +1,8 @@
 //! Fork: `codex exec` waits for workflow runs (`specs/dynamic-workflow-2026-10-25.md`, R7.5).
 #![cfg(not(target_os = "windows"))]
 
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -16,8 +18,13 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path_regex;
 
+// Fork: `codex exec workflow` (specs/claude-workflows-on-codex-2026-12-21.md, UC4).
+#[path = "workflow_command.rs"]
+mod command;
+
 const AGENT_MARKER: &str = "You are a workflow agent started by an orchestration script";
 const NOTIFICATION_MARKER: &str = "<workflow_notification>";
+const AGENT_SCRIPT: &str = "export const meta = { name: 'exec-run', description: 'd' };\nreturn await agent('TASK-EXEC');\n";
 
 /// Answers the parent and the workflow agent by request content.
 #[derive(Clone, Default)]
@@ -33,6 +40,55 @@ fn message(id: &str, text: &str) -> String {
         responses::ev_assistant_message(&format!("msg-{id}"), text),
         responses::ev_completed(id),
     ])
+}
+
+/// The directories of every workflow run under `home`.
+fn run_dirs(home: &Path) -> Vec<PathBuf> {
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect()
+    };
+    children(&home.join("workflows"))
+        .iter()
+        .flat_map(|thread| children(thread))
+        .collect()
+}
+
+fn journal_records(run_dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(run_dir.join("journal.jsonl"))
+        .expect("journal")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record"))
+        .collect()
+}
+
+fn send_signal(pid: u32, signal: libc::c_int) {
+    let pid = libc::pid_t::try_from(pid).expect("pid");
+    // SAFETY: `pid` is a child process of this test that nobody has waited for yet.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+}
+
+/// The built-in provider would first try WebSockets, which the mock server does not speak.
+fn provider_config(server: &wiremock::MockServer) -> String {
+    format!(
+        r#"model_provider = "mock"
+
+[model_providers.mock]
+name = "mock"
+base_url = "{}/v1"
+env_key = "CODEX_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+"#,
+        server.uri()
+    )
 }
 
 fn has_call_output(body: &str) -> bool {
@@ -106,7 +162,7 @@ async fn run_exec_with_flags(
     let server = responses::start_mock_server().await;
     let routed = Routed {
         served: Arc::default(),
-        script: "export const meta = { name: 'exec-run', description: 'd' };\nreturn await agent('TASK-EXEC');\n".to_string(),
+        script: AGENT_SCRIPT.to_string(),
         agent_delay,
     };
     Mock::given(method("POST"))

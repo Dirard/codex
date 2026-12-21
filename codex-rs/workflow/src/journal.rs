@@ -293,6 +293,43 @@ pub fn read_records(dir: &Path) -> io::Result<Vec<JournalRecord>> {
         .collect())
 }
 
+/// Follows the journal of an active run from its start
+/// (`specs/claude-workflows-on-codex-2026-12-21.md`, UC4, R4.6): every record exactly once, in
+/// journal order. The file is opened for each read, so the tail holds nothing open.
+#[derive(Debug)]
+pub struct JournalTail {
+    path: PathBuf,
+    /// End of the last whole line read.
+    offset: u64,
+}
+
+impl JournalTail {
+    /// The tail of the journal in the run directory `dir`.
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            path: dir.join(JOURNAL_FILE),
+            offset: 0,
+        }
+    }
+
+    /// Records written since the last call. A last line without its end is still being
+    /// written and stays for the next call.
+    pub fn read_new(&mut self) -> io::Result<Vec<JournalRecord>> {
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let Some(end) = bytes.iter().rposition(|byte| *byte == b'\n') else {
+            return Ok(Vec::new());
+        };
+        self.offset += end as u64 + 1;
+        Ok(bytes[..end]
+            .split(|byte| *byte == b'\n')
+            .filter_map(parse_record)
+            .collect())
+    }
+}
+
 /// One journal line, or `None` for a blank, cut or foreign line.
 fn parse_record(line: &[u8]) -> Option<JournalRecord> {
     if line.trim_ascii().is_empty() {

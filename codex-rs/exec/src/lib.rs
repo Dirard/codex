@@ -20,6 +20,8 @@ mod fork_startup_warnings;
 // Fork: `codex exec review --workflow` (specs/builtin-workflows-2026-11-07.md, UC10).
 mod review_workflow;
 mod workflow_wait;
+// Fork: `codex exec workflow` (specs/claude-workflows-on-codex-2026-12-21.md, UC4).
+mod workflow_command;
 // Fork end
 mod launch_flags;
 mod mcp_log_filter;
@@ -221,6 +223,8 @@ enum InitialOperation {
     Review {
         review_request: ReviewRequest,
     },
+    /// Fork: `codex exec workflow`.
+    ForkWorkflow,
 }
 
 enum StdinPromptBehavior {
@@ -312,6 +316,7 @@ fn exec_stderr_env_filter() -> (EnvFilter, Option<mcp_log_filter::McpWorkerFilte
 }
 
 pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
+    workflow_command::fork_prepare(&mut cli)?; // Fork: `codex exec workflow` claims its files first
     cli.apply_launch_flags()?;
     cli.apply_conversation_options()?;
     let use_memories = cli.memory_preference()?;
@@ -371,6 +376,8 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
             Some(ExecCommand::Fork(args)) if args.prompt.is_none() && prompt.is_none() => {
                 anyhow::bail!("Forking with --cyber-access-program requires a prompt");
             }
+            // Fork: `codex exec workflow` has refused the flag.
+            Some(ExecCommand::Workflow(_)) => {}
             Some(ExecCommand::Resume(_) | ExecCommand::Fork(_)) | None => {}
         }
     }
@@ -409,6 +416,7 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
             Some(ExecCommand::Review(_)) => {
                 anyhow::bail!("--worktree is not supported with `codex exec review`");
             }
+            Some(ExecCommand::Workflow(_)) => {} // Fork: refused already
             Some(ExecCommand::Fork(_)) | None => {}
         }
     }
@@ -836,6 +844,7 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
             Some(ExecCommand::Resume(_)) => "exec_resume",
             Some(ExecCommand::Fork(_)) => "exec_fork",
             Some(ExecCommand::Review(_)) => "review",
+            Some(ExecCommand::Workflow(_)) => "exec_workflow", // Fork
         };
         override_usage.record(
             config.analytics_enabled,
@@ -1082,6 +1091,11 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         (Some(ExecCommand::Review(review_cli)), _, _) if review_cli.fork_workflow.is_some() => {
             review_workflow::fork_review_workflow_operation(review_cli, &config)?
         }
+        // Fork: the script is the whole operation; the root model gets no prompt.
+        (Some(ExecCommand::Workflow(args)), _, _) => (
+            InitialOperation::ForkWorkflow,
+            workflow_command::summary(args),
+        ),
         (Some(ExecCommand::Review(review_cli)), _, _) => {
             let review_request = build_review_request(review_cli)?;
             let summary = codex_core::review_prompts::user_facing_hint(&review_request.target);
@@ -1487,6 +1501,18 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 std::process::exit(1);
             }
             return Ok(());
+        }
+        // Fork: a run of its own instead of a turn.
+        InitialOperation::ForkWorkflow => {
+            return workflow_command::run(
+                command,
+                &config,
+                client,
+                request_ids,
+                primary_thread_id,
+                interrupt_rx,
+            )
+            .await;
         }
         InitialOperation::UserTurn {
             items,

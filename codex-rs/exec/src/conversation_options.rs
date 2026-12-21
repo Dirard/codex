@@ -39,7 +39,8 @@ pub(crate) struct MemoryOptions {
 }
 
 impl MemoryOptions {
-    fn preference(&self) -> Option<bool> {
+    // Fork: `workflow_command.rs` reads it too.
+    pub(crate) fn preference(&self) -> Option<bool> {
         (self.read_memories || self.no_read_memories).then_some(self.read_memories)
     }
 }
@@ -48,7 +49,7 @@ impl Cli {
     pub(crate) fn memory_preference(&self) -> anyhow::Result<Option<bool>> {
         let preference = self.memory.preference();
         let selected = match &self.command {
-            None => preference,
+            None | Some(crate::Command::Workflow(_)) => preference, // Fork: Workflow
             Some(crate::Command::Review(args)) => args.memory.preference().or(preference),
             Some(crate::Command::Resume(_) | crate::Command::Fork(_)) => {
                 anyhow::ensure!(
@@ -113,7 +114,7 @@ impl Cli {
             }
             Some(crate::Command::Fork(args)) => Some(&args.new_conversation),
             Some(crate::Command::Review(args)) => Some(&args.new_conversation),
-            None => None,
+            None | Some(crate::Command::Workflow(_)) => None, // Fork: Workflow
         };
         let tier = child
             .and_then(|opts| opts.service_tier.clone())
