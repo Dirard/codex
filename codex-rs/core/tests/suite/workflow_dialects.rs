@@ -11,7 +11,7 @@ const UNCAPPED_MARKER: &str =
 
 /// The parent calls `workflow` with `arguments`, then acknowledges the tool result and the
 /// completion notification.
-fn parent_starts(responses: &ScriptedResponses, arguments: Value) {
+pub(super) fn parent_starts(responses: &ScriptedResponses, arguments: Value) {
     responses.parent_calls(
         "parent_start",
         "workflow",

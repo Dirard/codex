@@ -4,7 +4,9 @@
 //!   while bundled skills and skill instructions are on.
 //! - UC3: only a step that exposes `workflow` lists the skill in its catalog and opens it with
 //!   `skills.read`; workflow agents and roots without workflows do not see it.
-//! - UC2.2: the engine accepts every example script of the skill with its example `args`.
+//! - UC2.2: the engine accepts every example script of the skill with its example `args`; each
+//!   one reports what is missing when agents do not answer or the budget runs out
+//!   (`specs/claude-workflows-on-codex-2026-12-21.md` UC7, R7.1).
 //!
 //! The tests run against the scripted Responses mock of the workflow suite.
 
@@ -337,7 +339,7 @@ fn examples() -> Vec<Example> {
 
 /// R2.2.3: the engine accepts every example with its example `args`: the static checks,
 /// `meta.args` and compilation pass, the run starts its agents, and it is cancelled before
-/// they answer.
+/// they answer. No example is of the legacy dialect.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_engine_accepts_every_example_script() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -373,6 +375,7 @@ async fn the_engine_accepts_every_example_script() -> Result<()> {
         let started: Value = serde_json::from_str(&output)?;
         assert_eq!(started["status"], "running", "{}: {output}", example.name);
         assert_eq!(started["name"], example.name.as_str());
+        assert_eq!(started.get("dialect"), None, "{}", example.name);
         let run_id = started["run_id"].as_str().expect("run_id").to_string();
 
         let deadline = tokio::time::Instant::now() + RUN_TIMEOUT;
@@ -408,6 +411,125 @@ async fn the_engine_accepts_every_example_script() -> Result<()> {
             example.name,
             cancelled.logs_tail
         );
+    }
+    Ok(())
+}
+
+/// A value that fits `schema`: every property, one element per array, the first of an `enum`.
+fn fitting_value(schema: &Value) -> Value {
+    if let Some(first) = schema["enum"].get(0) {
+        return first.clone();
+    }
+    match schema["type"].as_str() {
+        Some("object") => schema["properties"]
+            .as_object()
+            .expect("properties")
+            .iter()
+            .map(|(name, property)| (name.clone(), fitting_value(property)))
+            .collect(),
+        Some("array") => json!([fitting_value(&schema["items"])]),
+        Some("string") => json!("x"),
+        Some("integer") => json!(0),
+        Some("boolean") => json!(true),
+        _ => panic!("no example uses {schema}"),
+    }
+}
+
+/// Dialects R7.1, R1.5: a `null` reaches the next stage of a `pipeline`, so every example must
+/// check for it: with agents that never match their schema each run completes, no stage throws,
+/// and the summary names what nobody covered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_example_script_reports_unanswered_agents() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    for (example, summary) in examples().into_iter().zip([
+        "0 defects, 0 unverified; not audited: billing, users",
+        "1 places after 2 rounds, stopped by round cap",
+        "0 defects, 0 unverified; angles unanswered: regressions, scope",
+    ]) {
+        let server = start_mock_server().await;
+        let responses = ScriptedResponses::mount(&server).await;
+        responses.parent_runs_workflow(&example.script, example.args.clone());
+        responses.rule(
+            "agents",
+            usize::MAX,
+            Duration::ZERO,
+            |body| body.contains(AGENT_MARKER),
+            message("resp-agent", "{}"),
+        );
+        let test = root_builder("").build(&server).await?;
+
+        test.submit_turn("run it").await?;
+        let run = finished_run(&test.codex).await;
+        assert_eq!(
+            run.status,
+            RunStatus::Completed,
+            "{}: {run:?}",
+            example.name
+        );
+        assert!(
+            !run.logs_tail.iter().any(|line| line.contains(" failed: ")),
+            "{}: {:?}",
+            example.name,
+            run.logs_tail
+        );
+        let result = run_result(&test.codex, &run.run_id);
+        assert_eq!(result["summary"], summary, "{}: {result}", example.name);
+    }
+    Ok(())
+}
+
+/// Dialects R7.1, R1.7, R2.6: past the budget `agent()` throws, and an example must not lose
+/// what its first agents found: two answers spend the budget, so the calls after them do not
+/// start, and the claims stay in the result as unverified. The answers come from the strict
+/// schemas the agents were asked with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_example_script_keeps_its_findings_past_the_budget() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    for (example, summary) in examples().into_iter().zip([
+        "0 defects, 2 unverified; not audited: none",
+        "2 places after 1 rounds, stopped by low budget",
+        "0 defects, 2 unverified; angles unanswered: none",
+    ]) {
+        let server = start_mock_server().await;
+        let responses = ScriptedResponses::mount(&server).await;
+        dialects::parent_starts(
+            &responses,
+            json!({ "script": example.script, "args": example.args, "budget_tokens": 200_000 }),
+        );
+        responses.rule_with(
+            "agents",
+            usize::MAX,
+            Duration::ZERO,
+            |body| body.contains(AGENT_MARKER),
+            |body| {
+                let body: Value = serde_json::from_str(body).expect("json");
+                let format = &body["text"]["format"];
+                assert_eq!(format["strict"], true, "{format}");
+                let answer = fitting_value(&format["schema"]).to_string();
+                sse(vec![
+                    ev_response_created("resp-agent"),
+                    final_answer("msg-agent", &answer),
+                    completed("resp-agent", 110_000, 0, 0),
+                ])
+            },
+        );
+        let test = root_builder("")
+            // Both first agents start before one of them ends.
+            .with_config(|config| config.workflows.max_concurrent_agents = 2)
+            .build(&server)
+            .await?;
+
+        test.submit_turn("run it").await?;
+        let run = finished_run(&test.codex).await;
+        assert_eq!(
+            run.status,
+            RunStatus::Completed,
+            "{}: {run:?}",
+            example.name
+        );
+        assert_eq!(responses.served("agents").len(), 2, "{}", example.name);
+        let result = run_result(&test.codex, &run.run_id);
+        assert_eq!(result["summary"], summary, "{}: {result}", example.name);
     }
     Ok(())
 }
