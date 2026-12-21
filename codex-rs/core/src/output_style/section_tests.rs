@@ -316,7 +316,16 @@ fn messages_snapshot() {
 async fn assembled(
     configure: impl FnOnce(&mut TurnContext),
 ) -> (Option<serde_json::Value>, Vec<String>) {
-    let (session, mut turn) = make_session_and_context().await;
+    let isolation = codex_extension_api::SessionIsolation::default();
+    assembled_with_isolation(isolation, configure).await
+}
+
+async fn assembled_with_isolation(
+    isolation: codex_extension_api::SessionIsolation,
+    configure: impl FnOnce(&mut TurnContext),
+) -> (Option<serde_json::Value>, Vec<String>) {
+    let (mut session, mut turn) = make_session_and_context().await;
+    session.isolation = isolation;
     {
         let config = Arc::make_mut(&mut turn.config);
         config
@@ -357,6 +366,17 @@ async fn root_thread_announces_the_selected_style() {
     assert_eq!(section["style"]["name"], json!("outcome-first"));
     assert_eq!(messages.len(), 1);
     assert!(messages[0].starts_with("<output_style>\nOutput style: `outcome-first`."));
+}
+
+/// An explicitly isolated thread takes no configured prompts (upstream #67973), so the
+/// configured style does not reach its model.
+#[tokio::test]
+async fn explicitly_isolated_threads_ignore_the_configured_style() {
+    let isolation = codex_extension_api::SessionIsolation::Explicit;
+    let (section, messages) = assembled_with_isolation(isolation, |_| {}).await;
+    let section = section.expect("section present while the feature is on");
+    assert_eq!(section.get("style"), None);
+    assert_eq!(messages, Vec::<String>::new());
 }
 
 /// R3.5: spawned agents, Guardian and internal sessions use `default` even when the config

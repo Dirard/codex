@@ -89,9 +89,8 @@ async fn request_estimate(sess: &Session, step: &StepContext) -> i64 {
 }
 
 async fn prefill(sess: &Session) -> Option<i64> {
-    sess.auto_compact_window_snapshot()
-        .await
-        .prefill_input_tokens
+    let state = sess.state.lock().await;
+    state.auto_compact_window_snapshot().prefill_input_tokens
 }
 
 /// Tokens counted against the auto-compact limit of the current scope.

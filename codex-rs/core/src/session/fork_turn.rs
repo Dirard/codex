@@ -15,8 +15,9 @@ use super::context_window::ContextWindowTokenStatus;
 use super::input_queue::InputQueueEntry;
 use super::session::Session;
 use super::step_context::StepContext;
-use super::turn::run_hooks_and_record_input_entries;
 use super::turn_context::TurnContext;
+use super::turn_recording::Recording;
+use super::turn_recording::run_hooks_and_record_input_entries;
 use crate::config::Config;
 use crate::context::world_state::WorldState;
 
@@ -248,6 +249,9 @@ impl TurnLoop {
     /// turn, so they run now. If they block all of it, nothing is left to sample and the
     /// answer completes the turn like any other. Returns whether the turn needs a follow-up;
     /// a failure to record the input fails the turn, as it does for upstream's steered input.
+    ///
+    /// A Guardian reviewer's mail stays queued for the loop top, which budgets its evidence
+    /// before recording it (`GuardianInput::mail`, #69238).
     pub(super) async fn settle_queued_input(
         &mut self,
         sess: &Arc<Session>,
@@ -255,14 +259,13 @@ impl TurnLoop {
         has_pending_input: bool,
         needs_follow_up: bool,
     ) -> CodexResult<bool> {
-        if self.model_follow_up_pending || !has_pending_input {
+        if self.model_follow_up_pending
+            || !has_pending_input
+            || crate::guardian::is_basic_session_source(&turn_context.session_source)
+        {
             return Ok(needs_follow_up);
         }
-        let pending_input = sess
-            .input_queue
-            .get_pending_input(&sess.active_turn)
-            .await
-            .0;
+        let pending_input = sess.take_for_sampling(turn_context).await?;
         // An empty drain, such as a stale mailbox signal, leaves nothing to sample.
         let blocked = pending_input.is_empty()
             || run_hooks_and_record_input_entries(
@@ -271,18 +274,17 @@ impl TurnLoop {
                 &turn_context.capture_current_model_info(),
                 /*initial_input*/ None,
                 &pending_input,
-                PersistContext::SteeredUserInput,
+                Recording::Live(PersistContext::SteeredUserInput),
             )
-            .await?;
+            .await?
+            .blocked;
         if !blocked {
             self.accepted_pending_input = Some(pending_input);
         } else if self.answered {
             // The queued input kept mailbox delivery open past the terminal answer. Close it
             // as that answer would have, so queue-only mail that arrives while the turn
             // completes waits for the next turn.
-            sess.input_queue
-                .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &turn_context.sub_id)
-                .await;
+            sess.defer_mailbox_delivery_to_next_turn(turn_context).await;
         }
         Ok(!blocked)
     }

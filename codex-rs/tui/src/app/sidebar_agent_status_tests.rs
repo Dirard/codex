@@ -111,7 +111,7 @@ async fn chooser_lists_subagents_by_observed_outcome() -> color_eyre::Result<()>
     enable_side_retention(&mut app)?;
     let root = ThreadId::new();
     attach_thread(&mut app, root);
-    app.primary_thread_id = Some(root);
+    app.bind_task_root(root);
     app.local_settings.tui.animations = false;
     let first = ThreadId::new();
     let second = ThreadId::new();
@@ -127,7 +127,7 @@ async fn chooser_lists_subagents_by_observed_outcome() -> color_eyre::Result<()>
             /*is_closed*/ false,
         );
     }
-    app.threads.agent_navigation.mark_parent_owned(first);
+    app.agents_mut().mark_parent_owned(first);
     app.sidebar_mut()
         .agents
         .states
@@ -218,7 +218,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
     let mut completed_thread = thread.clone();
     completed_thread.id = completed.to_string();
     attach_thread(&mut app, root);
-    app.primary_thread_id = Some(root);
+    app.bind_task_root(root);
     let failed = ThreadId::new();
     let mut failed_thread = thread.clone();
     failed_thread.id = failed.to_string();
@@ -261,13 +261,12 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
     ));
     assert!(
         std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
-            matches!(event, crate::app_event::AppEvent::DiscoverSidebarAgents(id) if id == root)
+            matches!(event, crate::app_event::AppEvent::DiscoverSidebarAgents(key) if key.thread_id == root)
         }),
         "a live status update must start discovery even without chooser input"
     );
     let request = app
-        .threads
-        .agent_navigation
+        .agents_mut()
         .begin_picker_refresh(root)
         .expect("start discovery");
     assert!(
@@ -287,7 +286,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
     ));
     assert!(
         std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
-            matches!(event, crate::app_event::AppEvent::DiscoverSidebarAgents(id) if id == root)
+            matches!(event, crate::app_event::AppEvent::DiscoverSidebarAgents(key) if key.thread_id == root)
         }),
         "a later active update must retry discovery for a running unconfirmed agent"
     );
@@ -322,7 +321,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
         app.sidebar()
             .unwrap()
             .agents
-            .chooser_rows(&app.threads.agent_navigation)
+            .chooser_rows(app.agents())
             .into_iter()
             .map(|row| (row.id, (row.status, row.selectable)))
             .collect::<HashMap<_, _>>()
@@ -350,7 +349,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
         Some(crate::app::sidebar::PaneFocus::Sidebar)
     );
     assert!(
-        app.threads.agent_navigation.picker_refresh.is_some(),
+        app.agents().picker_refresh.is_some(),
         "opening the hidden chooser retries discovery before the first draw"
     );
     let request = loop {
@@ -576,8 +575,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser_scenario()
         ),
     ));
     assert!(
-        app.threads
-            .agent_navigation
+        app.agents()
             .picker_refresh
             .as_ref()
             .unwrap()
@@ -867,6 +865,14 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser_scenario()
     while let Ok(event) = rx.try_recv() {
         Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
     }
+    // Switching away and back must retire even a still-visible parent's request.
+    app.sidebar_mut().focus_document_request = Some(uuid::Uuid::new_v4());
+    for target in [root, child] {
+        Box::pin(app.select_agent_thread(&mut tui, &mut server, target)).await?;
+        drain_app_events(&mut app, &mut tui, &mut server, &mut rx).await?;
+        assert_eq!(app.current_displayed_thread_id(), Some(target));
+    }
+    assert!(app.sidebar().unwrap().focus_document_request.is_none());
     let cell = crate::multi_agents::sub_agent_activity_history_cell(
         &ThreadItemPayload::SubAgentActivity {
             id: "nested-started".into(),

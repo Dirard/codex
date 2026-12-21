@@ -50,11 +50,12 @@ impl Handler {
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
         let ToolInvocation {
             session,
-            turn,
+            step_context,
             payload,
             call_id,
             ..
         } = invocation;
+        let turn = step_context.turn.clone();
         let arguments = function_arguments(payload)?;
         let args: WaitArgs = parse_arguments(&arguments)?;
         let min_timeout_ms = turn.config.multi_agent_v2.min_wait_timeout_ms;
@@ -74,11 +75,6 @@ impl Handler {
         let wait_started = Instant::now();
         let deadline = wait_started + Duration::from_millis(timeout_ms as u64);
 
-        // Fork: the fork rechecks this turn's input activity after its agent snapshot.
-        let turn_state = session
-            .input_queue
-            .turn_state_for_sub_id(&session.active_turn, &turn.sub_id)
-            .await;
         let (mut activity_rx, pending_activity) =
             subscribe_input_activity(&session, &turn.sub_id).await;
 
@@ -113,7 +109,7 @@ impl Handler {
             // Fork: an expected background terminal notification is worth waiting for.
             let terminals_only = no_agents && session.has_pending_background_terminal_work().await;
             if no_agents && !terminals_only {
-                recheck_activity(session.as_ref(), turn_state.as_deref())
+                recheck_activity(session.as_ref(), &turn.sub_id)
                     .await
                     .unwrap_or(WaitOutcome::NoActiveAgents)
             } else {
@@ -129,14 +125,8 @@ impl Handler {
                 } else {
                     deadline
                 };
-                wait_for_activity(
-                    session.as_ref(),
-                    turn.as_ref(),
-                    turn_state.as_deref(),
-                    &mut activity_rx,
-                    deadline,
-                )
-                .await?
+                wait_for_activity(session.as_ref(), turn.as_ref(), &mut activity_rx, deadline)
+                    .await?
             }
         };
         // Dropped waits do not have an observed outcome and are not included.
@@ -251,7 +241,6 @@ enum WaitOutcome {
 async fn wait_for_activity(
     session: &crate::session::session::Session,
     turn: &crate::session::turn_context::TurnContext,
-    turn_state: Option<&tokio::sync::Mutex<crate::state::TurnState>>,
     activity_rx: &mut tokio::sync::watch::Receiver<InputQueueActivity>,
     deadline: Instant,
 ) -> Result<WaitOutcome, FunctionCallError> {
@@ -265,7 +254,7 @@ async fn wait_for_activity(
                 return Ok(outcome);
             }
             let snapshot = active_descendant_snapshot(session, turn).await?;
-            if let Some(outcome) = recheck_activity(session, turn_state).await {
+            if let Some(outcome) = recheck_activity(session, &turn.sub_id).await {
                 return Ok(outcome);
             }
             Ok(WaitOutcome::TimedOut(

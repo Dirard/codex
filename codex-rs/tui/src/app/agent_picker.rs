@@ -61,10 +61,10 @@ impl App {
             *cell = updated;
         }
         if !self.reconnect.offline
-            && let Some(root) = self.primary_thread_id
+            && let Some(root) = self.root_thread_id()
             && cell.needs_names()
             && (self.initial_history_replay_buffer.is_some()
-                || !self.threads.agent_navigation.queue_picker_refresh(root))
+                || !self.agents_mut().queue_picker_refresh(root))
         {
             self.refresh_agent_picker_threads(app_server, root);
         }
@@ -99,9 +99,10 @@ impl App {
         app_server: &AppServerSession,
         root: ThreadId,
     ) {
-        let Some(request_id) = self.threads.agent_navigation.begin_picker_refresh(root) else {
+        let Some(request_id) = self.agents_mut().begin_picker_refresh(root) else {
             return;
         };
+        let key = app_server.backend_id().thread(root);
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -180,7 +181,7 @@ impl App {
             .await;
 
             app_event_tx.send(AppEvent::AgentPickerThreadsLoaded {
-                primary_thread_id: root,
+                root: key,
                 request_id,
                 result,
             });
@@ -194,16 +195,13 @@ impl App {
         request_id: Uuid,
         result: Result<AgentPickerThreadRefresh, String>,
     ) -> Option<PendingLink> {
-        let completion = self
-            .threads
-            .agent_navigation
-            .finish_picker_refresh(root, request_id)?;
+        let completion = self.agents_mut().finish_picker_refresh(root, request_id)?;
         let pending_link = self
             .threads
             .sidebars
             .get_mut(&Some(root))
             .and_then(|pane| pane.agents.pending_link.take());
-        if self.primary_thread_id != Some(root) {
+        if self.root_thread_id() != Some(root) {
             return None;
         }
         let refresh = match result {
@@ -234,7 +232,7 @@ impl App {
                 .thread_event_channels
                 .get(&thread_id)
                 .is_some_and(|channel| channel.attachment() == ThreadEventAttachment::Live);
-            let previous = self.threads.agent_navigation.get(&thread_id);
+            let previous = self.agents().get(&thread_id);
             let is_running = matches!(thread.status, ThreadStatus::Active { .. });
             let update_liveness = previous.is_none() || !is_running;
             let is_closed = !live && matches!(thread.status, ThreadStatus::NotLoaded);
@@ -260,16 +258,12 @@ impl App {
                 .agent_role
                 .or_else(|| previous.and_then(|entry| entry.agent_role.clone()));
             if thread.can_accept_direct_input == Some(false) {
-                self.threads.agent_navigation.mark_parent_owned(thread_id);
+                self.agents_mut().mark_parent_owned(thread_id);
             }
             self.upsert_agent_picker_thread(thread_id, agent_nickname, agent_role, is_closed);
-            self.threads
-                .agent_navigation
-                .set_agent_path(thread_id, agent_path);
+            self.agents_mut().set_agent_path(thread_id, agent_path);
             if !live && update_liveness {
-                self.threads
-                    .agent_navigation
-                    .set_running(thread_id, is_running);
+                self.agents_mut().set_running(thread_id, is_running);
             }
             if sidebar_agent && !live {
                 self.seed_discovered_sidebar_agent(root, thread_id, &thread.status);
@@ -300,9 +294,7 @@ impl App {
                 );
             }
         }
-        self.threads
-            .agent_navigation
-            .prune_untracked_picker_exclusions();
+        self.agents_mut().prune_untracked_picker_exclusions();
 
         self.refresh_collab_history();
         self.refresh_agent_picker();
@@ -340,8 +332,7 @@ impl App {
         {
             channel.mark_replay_only();
         }
-        self.threads
-            .agent_navigation
+        self.agents_mut()
             .set_picker_thread_visibility(thread_id, visibility);
     }
 
@@ -359,16 +350,13 @@ impl App {
             return;
         };
         let refresh_uncached_thread = matches!(visibility, AgentPickerThreadVisibility::Visible)
-            && self.threads.agent_navigation.get(&thread_id).is_none();
+            && self.agents().get(&thread_id).is_none();
         self.set_agent_picker_thread_visibility(thread_id, visibility);
         if refresh_uncached_thread
-            && let Some(primary_thread_id) = self.primary_thread_id
-            && !self
-                .threads
-                .agent_navigation
-                .queue_picker_refresh(primary_thread_id)
+            && let Some(root_thread_id) = self.root_thread_id()
+            && !self.agents_mut().queue_picker_refresh(root_thread_id)
         {
-            self.refresh_agent_picker_threads(app_server, primary_thread_id);
+            self.refresh_agent_picker_threads(app_server, root_thread_id);
         }
     }
 
@@ -376,8 +364,7 @@ impl App {
     pub(super) fn refresh_agent_picker(&mut self) -> bool {
         self.sync_active_agent_label();
         let pending = self
-            .threads
-            .agent_navigation
+            .agents()
             .pending_approval_threads()
             .map(|id| self.thread_label(id))
             .collect();
@@ -391,13 +378,7 @@ impl App {
             .chat_widget
             .selected_index_for_present_view(AGENT_PICKER_VIEW_ID)
             .and_then(|index| self.fork_picker_visible_index(index)) // Fork: run rows, R8.6.7
-            .and_then(|index| {
-                self.threads
-                    .agent_navigation
-                    .picker_row_ids
-                    .get(index)
-                    .copied()
-            });
+            .and_then(|index| self.agents().picker_row_ids.get(index).copied());
         let params = self.agent_picker_selection_view_params(selected);
         let params = self.fork_reselect_picker_run(params, selected_run); // Fork: R8.6.7
         self.chat_widget

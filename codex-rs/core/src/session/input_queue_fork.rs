@@ -4,6 +4,8 @@
 //! specs/dynamic-workflow-2026-10-25.md UC7, specs/blocked-batch-turn-input-2026-10-25.md).
 
 use std::collections::VecDeque;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
 
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::ResponseItem;
@@ -12,7 +14,6 @@ use codex_protocol::turn_input::TurnStartOptions;
 use super::InputQueue;
 use super::InputQueueActivity;
 use super::InputQueueEntry;
-use super::PendingMailboxCommunication;
 use super::TurnInput;
 use super::TurnInputQueue;
 use crate::context::BackgroundTerminalNotification;
@@ -33,7 +34,7 @@ impl TurnInput {
     pub(crate) fn needs_model_step(&self) -> bool {
         match self {
             TurnInput::UserInput { content, .. } => !content.is_empty(),
-            TurnInput::FunctionCallOutput(_) => true,
+            TurnInput::FunctionCallOutput { .. } => true,
             TurnInput::ResponseItem(envelope) => {
                 matches!(
                     envelope.item,
@@ -44,6 +45,13 @@ impl TurnInput {
             }
             TurnInput::InterAgentCommunication(mail) => mail.trigger_turn,
         }
+    }
+
+    /// Fork: a terminal exit, output watch or finished workflow notification, which an abort
+    /// returns to the thread queue instead of dropping it with the turn (R3.7).
+    pub(crate) fn is_background_notification(&self) -> bool {
+        matches!(self, TurnInput::ResponseItem(envelope)
+            if is_background_notification_item(&envelope.item))
     }
 }
 
@@ -96,8 +104,8 @@ pub(super) struct BackgroundNotificationQueue {
     dropped: usize,
     dropped_session_ids: Vec<i32>,
     dropped_wakes: bool,
-    /// Queue metadata of notifications a turn took, newest last, so an abort or a lost wake
-    /// returns them with their key and limit class (review 2026-10-27, P3-3).
+    /// Queue metadata of notifications a turn took, newest last, so an abort returns them with
+    /// their key and limit class (review 2026-10-27, P3-3).
     taken: VecDeque<TakenNotification>,
 }
 
@@ -216,6 +224,15 @@ fn dropped_summary(dropped: usize, session_ids: &[i32]) -> String {
 }
 
 impl InputQueue {
+    /// Fork: like the mailbox, the queue is synchronous, since the sampler takes notifications
+    /// while it holds `active_turn` (#69207). Release this guard before acquiring that lock.
+    /// Producers outside the session keep the async methods below.
+    fn lock_background_notifications(&self) -> MutexGuard<'_, BackgroundNotificationQueue> {
+        self.background_notifications
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Fork: queue a background terminal exit notification for the next model step.
     ///
     /// `render` receives whether the notification may include its output tail. `key`
@@ -228,7 +245,7 @@ impl InputQueue {
         render: impl FnOnce(/*with_output*/ bool) -> R,
     ) -> BackgroundNotificationEnqueue {
         let outcome = {
-            let mut queue = self.background_notifications.lock().await;
+            let mut queue = self.lock_background_notifications();
             let terminals = queue.terminal_count();
             if terminals >= MAX_PENDING_BACKGROUND_NOTIFICATIONS {
                 queue.dropped += 1;
@@ -264,7 +281,7 @@ impl InputQueue {
         render: impl FnOnce(/*queued*/ bool) -> Option<ResponseItem>,
     ) -> bool {
         let changed = {
-            let mut queue = self.background_notifications.lock().await;
+            let mut queue = self.lock_background_notifications();
             let position = queue.items.iter().position(|entry| entry.key == Some(key));
             match (render(position.is_some()), position) {
                 (None, _) => false,
@@ -299,7 +316,7 @@ impl InputQueue {
         redundant: impl FnOnce() -> bool,
     ) {
         let withdrawn: Vec<BackgroundNotificationEntry> = {
-            let mut queue = self.background_notifications.lock().await;
+            let mut queue = self.lock_background_notifications();
             let Some(position) = queue.items.iter().position(|entry| entry.key == Some(key)) else {
                 return;
             };
@@ -316,7 +333,7 @@ impl InputQueue {
         // Dropping a withdrawn entry drops its release callback: the poll that showed the
         // exit already removed the process entry.
         let withdrawn: VecDeque<BackgroundNotificationEntry> = {
-            let mut queue = self.background_notifications.lock().await;
+            let mut queue = self.lock_background_notifications();
             let (withdrawn, kept) = std::mem::take(&mut queue.items)
                 .into_iter()
                 .partition(|entry| entry.key == Some(key));
@@ -331,13 +348,13 @@ impl InputQueue {
     /// a workflow notification still asks for a turn, which the user's interrupt or Plan
     /// mode hold back like any wake (dynamic workflow R7.7). Each keeps the withdrawal or
     /// merge key and the limit class it had in the queue (R2.10, R6.7, R6.10; P3-3).
-    pub(crate) async fn requeue_background_notifications(&self, items: Vec<ResponseItem>) {
+    fn requeue_background_notifications(&self, items: Vec<ResponseItem>) {
         if items.is_empty() {
             return;
         }
         let mut workflow_requeued = false;
         {
-            let mut queue = self.background_notifications.lock().await;
+            let mut queue = self.lock_background_notifications();
             for item in items.into_iter().rev() {
                 let workflow = WorkflowNotification::is_notification_item(&item);
                 workflow_requeued |= workflow;
@@ -370,60 +387,11 @@ impl InputQueue {
         });
     }
 
-    /// Fork (H5 in `docs/fork/01-multi-agent-runtime.md`): a wake that lost its turn
-    /// reservation before its turn started puts the input it took back in front of the thread
-    /// queues; nothing else would deliver it. Mail that asks for a turn gets the start options
-    /// of the wake (queue-only mail has none); background notifications go back as an abort
-    /// returns them. Other input of the reservation is dropped, as `clear_pending` drops it.
-    pub(crate) async fn requeue_lost_wake_input(
-        &self,
-        input: Vec<impl Into<InputQueueEntry>>,
-        start_options: TurnStartOptions,
-    ) {
-        let input: Vec<InputQueueEntry> = input.into_iter().map(Into::into).collect();
-        let (notifications, rest) = take_background_notification_items(input);
-        let mut mails: Vec<PendingMailboxCommunication> = Vec::new();
-        for entry in rest {
-            match entry.input {
-                TurnInput::InterAgentCommunication(communication) => {
-                    let start_options = if communication.trigger_turn {
-                        start_options.clone()
-                    } else {
-                        TurnStartOptions::default()
-                    };
-                    mails.push(PendingMailboxCommunication::new(
-                        communication,
-                        start_options,
-                    ));
-                }
-                // Agent messages queued behind a mail (`injected_after`) go back with it.
-                TurnInput::ResponseItem(envelope)
-                    if matches!(envelope.item, ResponseItem::AgentMessage { .. }) =>
-                {
-                    if let Some(mail) = mails.last_mut() {
-                        mail.injected_after.push(envelope);
-                    }
-                }
-                // Dropped before any queue lock is taken.
-                _ => {}
-            }
-        }
-        if !mails.is_empty() {
-            let mut pending = self.mailbox_pending_mails.lock().await;
-            for mail in mails.into_iter().rev() {
-                pending.push_front(mail);
-            }
-            drop(pending);
-            self.activity_tx.send_replace(InputQueueActivity::Mailbox);
-        }
-        self.requeue_background_notifications(notifications).await;
-    }
-
     /// Fork: take every queued notification, with the overflow summary, for a shutdown
     /// that records them in the thread history (R2.5).
     pub(crate) async fn take_background_notifications(&self) -> Vec<ResponseItem> {
         // The shutdown already stopped every process, so nothing is left to release.
-        let (items, _sampled) = self.background_notifications.lock().await.drain();
+        let (items, _sampled) = self.lock_background_notifications().drain();
         items
             .into_iter()
             .filter_map(|input| match input {
@@ -436,9 +404,7 @@ impl InputQueue {
     /// Fork: queue the completion notification of a workflow run. It always asks for a turn
     /// and is never dropped: a thread has few runs (dynamic workflow, UC7, R7.1).
     pub(crate) async fn enqueue_workflow_notification(&self, item: ResponseItem) {
-        self.background_notifications
-            .lock()
-            .await
+        self.lock_background_notifications()
             .items
             .push_back(BackgroundNotificationEntry {
                 item,
@@ -452,51 +418,43 @@ impl InputQueue {
 
     /// Fork: whether any background terminal notification is queued.
     pub(crate) async fn has_background_notifications(&self) -> bool {
-        !self.background_notifications.lock().await.is_empty()
+        !self.lock_background_notifications().is_empty()
     }
 
     /// Fork: whether a queued background terminal notification asks for a turn.
     pub(crate) async fn has_waking_background_notifications(&self) -> bool {
-        self.background_notifications.lock().await.wakes()
+        self.lock_background_notifications().wakes()
     }
 
     /// Fork: mail or background terminal notifications wait for the next model step.
-    pub(crate) async fn has_pending_queued_input(&self) -> bool {
-        self.has_background_notifications().await || self.has_pending_mailbox_items().await
+    pub(crate) fn has_pending_queued_input(&self) -> bool {
+        self.has_pending_mailbox_items() || !self.lock_background_notifications().is_empty()
     }
 
-    /// Fork: drains mail and the queued background notifications; the body is upstream's
-    /// `drain_mailbox_input_items`, renamed `drain_mailbox_input_items_for_task`.
-    pub(crate) async fn drain_mailbox_input_items(&self) -> (Vec<TurnInput>, TurnStartOptions) {
-        self.drain_mailbox_input_items_for_task(/*take_background_notifications*/ true)
-            .await
+    /// Fork: the input a model step takes from the thread queues: mail, then the queued
+    /// background notifications.
+    pub(crate) fn fork_drain_queued_input(&self) -> Vec<TurnInput> {
+        let mut items = self.drain_mailbox_input_items();
+        items.extend(self.fork_take_background_notifications());
+        items
     }
 
-    /// Fork: when `take`, appends the queued background notifications to drained mail. A task
-    /// other than a regular turn leaves them queued with their wake, withdrawal key and release
-    /// callback, so a waking notification still starts its own turn after that task
-    /// (background-exec R3.8, dynamic workflow R7.7). Release callbacks run after the queue
-    /// lock is released (R2.12).
-    pub(super) async fn fork_take_background_notifications(
-        &self,
-        take: bool,
-        items: &mut Vec<TurnInput>,
-    ) {
-        if !take {
-            return;
-        }
-        let (notifications, sampled) = self.background_notifications.lock().await.drain();
-        items.extend(notifications);
+    /// Fork: the queued background notifications, as turn input. Release callbacks run after
+    /// the queue lock is released (R2.12); they only spawn, so a caller may hold
+    /// `active_turn`.
+    pub(crate) fn fork_take_background_notifications(&self) -> Vec<TurnInput> {
+        let (notifications, sampled) = self.lock_background_notifications().drain();
         for callback in sampled {
             callback();
         }
+        notifications
     }
 
     /// Fork: names a queue-only wake by a queued finished workflow run (dynamic workflow, UC7)
     /// or background terminal exit (UC3, R3.1). It only looks at the queue: upstream keeps
     /// queued input in the thread queue until the wake's task registers (#61198).
-    pub(crate) async fn fork_name_wake_trigger(&self, start_options: &mut TurnStartOptions) {
-        let trigger = match self.fork_background_activity().await {
+    pub(crate) fn fork_name_wake_trigger(&self, start_options: &mut TurnStartOptions) {
+        let trigger = match self.fork_background_activity() {
             Some(InputQueueActivity::Workflow) => crate::workflow::WORKFLOW_TURN_TRIGGER,
             Some(InputQueueActivity::BackgroundTerminal) => {
                 crate::session::BACKGROUND_TERMINAL_TURN_TRIGGER
@@ -508,14 +466,12 @@ impl InputQueue {
 
     /// Fork: the activity of queued background notifications; a queued workflow notification
     /// names its own activity.
-    pub(super) async fn fork_background_activity(&self) -> Option<InputQueueActivity> {
-        if !self.has_background_notifications().await {
+    pub(super) fn fork_background_activity(&self) -> Option<InputQueueActivity> {
+        let queue = self.lock_background_notifications();
+        if queue.is_empty() {
             return None;
         }
-        let workflow = self
-            .background_notifications
-            .lock()
-            .await
+        let workflow = queue
             .items
             .iter()
             .any(|entry| WorkflowNotification::is_notification_item(&entry.item));
@@ -528,16 +484,15 @@ impl InputQueue {
 
     /// Fork: background notifications in the input of an aborted turn or task, terminal exits
     /// and finished workflow runs alike, go back to the thread queue, so an abort before the
-    /// turn sampled them does not lose them (R3.7, dynamic workflow R7.7). The rest of that
-    /// input is dropped first, with the turn state lock already released.
-    pub(super) async fn fork_requeue_background_notifications(
+    /// turn sampled them does not lose them (R3.7, dynamic workflow R7.7). Returns the rest of
+    /// that input.
+    pub(super) fn fork_requeue_background_notifications(
         &self,
-        pending_input: TurnInputQueue,
-    ) {
-        let (notifications, pending_input) =
-            take_background_notification_items(pending_input.items);
-        drop(pending_input);
-        self.requeue_background_notifications(notifications).await;
+        pending_input: Vec<InputQueueEntry>,
+    ) -> Vec<InputQueueEntry> {
+        let (notifications, rest) = take_background_notification_items(pending_input);
+        self.requeue_background_notifications(notifications);
+        rest
     }
 }
 
@@ -549,10 +504,7 @@ impl InputQueue {
 pub(crate) fn fork_initial_context_index(input: &[TurnInput]) -> usize {
     let notifications = input
         .iter()
-        .take_while(|item| {
-            matches!(item, TurnInput::ResponseItem(envelope)
-                if is_background_notification_item(&envelope.item))
-        })
+        .take_while(|item| item.is_background_notification())
         .count();
     if notifications == input.len() {
         0
@@ -597,13 +549,11 @@ impl TurnInputQueue {
             )
         }) {
             Some(InputQueueActivity::Workflow)
-        } else if self.items.iter().any(|entry| {
-            matches!(
-                &entry.input,
-                TurnInput::ResponseItem(envelope)
-                    if is_background_notification_item(&envelope.item)
-            )
-        }) {
+        } else if self
+            .items
+            .iter()
+            .any(|entry| entry.input.is_background_notification())
+        {
             Some(InputQueueActivity::BackgroundTerminal)
         } else {
             None

@@ -1,4 +1,5 @@
 use super::ThreadEvictionOutcome;
+use super::ThreadEvictionPolicy;
 use super::V2ResidencySlot;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
@@ -107,7 +108,11 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
             .expect("dispatch the accepted prefix");
         assert_eq!(
             state
-                .try_evict_v2_thread(Arc::clone(&first.thread), &membership)
+                .try_evict_v2_thread(
+                    Arc::clone(&first.thread),
+                    &membership,
+                    ThreadEvictionPolicy::Standard
+                )
                 .await
                 .unwrap(),
             ThreadEvictionOutcome::Busy,
@@ -118,6 +123,24 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
         .update_thread_settings(ThreadSettingsOverrides::default())
         .await
         .expect("dispatch queued notice before eviction");
+
+    // Passive progress observers must not cause the session to discard a running
+    // hook. Explicit capacity pressure below still uses the standard eviction policy.
+    first
+        .thread
+        .session
+        .hooks()
+        .schedule_async_task(std::future::pending());
+    assert_eq!(
+        manager
+            .try_evict_v2_thread_with_policy(
+                Arc::clone(&first.thread),
+                ThreadEvictionPolicy::PreserveSessionState,
+            )
+            .await
+            .unwrap(),
+        ThreadEvictionOutcome::Busy,
+    );
 
     let second_slot = control
         .reserve_v2_residency_slot(&state, &config, &membership, ThreadId::new())
@@ -130,6 +153,9 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
         },
         Ok(_) => panic!("expected evicted thread to be missing"),
     }
+    // A wake that began before eviction can still be looking up its routing options.
+    let queue = &first.thread.session.input_queue;
+    assert!(queue.pending_wake_options().is_none());
     let retained = first
         .thread
         .session
@@ -269,7 +295,11 @@ async fn grandchild_result_is_retained_for_evicted_parent() {
 
     mark_thread_completed(worker.thread.as_ref()).await;
     let outcome = state
-        .try_evict_v2_thread(Arc::clone(&worker.thread), &membership)
+        .try_evict_v2_thread(
+            Arc::clone(&worker.thread),
+            &membership,
+            crate::ThreadEvictionPolicy::Standard,
+        )
         .await
         .expect("evict idle worker");
     assert!(matches!(outcome, ThreadEvictionOutcome::Evicted));
@@ -332,21 +362,24 @@ async fn queued_background_terminal_notification_blocks_eviction() {
         .await;
 
     let outcome = state
-        .try_evict_v2_thread(Arc::clone(&worker.thread), &membership)
+        .try_evict_v2_thread(
+            Arc::clone(&worker.thread),
+            &membership,
+            crate::ThreadEvictionPolicy::Standard,
+        )
         .await
         .expect("try to evict worker");
     assert_eq!(outcome, ThreadEvictionOutcome::Busy);
     assert!(manager.get_thread(worker.thread_id).await.is_ok());
 
     // Once the notification is consumed the idle worker can be unloaded again.
-    worker
-        .thread
-        .session
-        .input_queue
-        .drain_mailbox_input_items()
-        .await;
+    worker.thread.session.input_queue.fork_drain_queued_input();
     let outcome = state
-        .try_evict_v2_thread(Arc::clone(&worker.thread), &membership)
+        .try_evict_v2_thread(
+            Arc::clone(&worker.thread),
+            &membership,
+            crate::ThreadEvictionPolicy::Standard,
+        )
         .await
         .expect("evict idle worker");
     assert_eq!(outcome, ThreadEvictionOutcome::Evicted);
@@ -397,7 +430,11 @@ async fn pending_wakeup_blocks_eviction() {
     }));
 
     let outcome = state
-        .try_evict_v2_thread(Arc::clone(&worker.thread), &membership)
+        .try_evict_v2_thread(
+            Arc::clone(&worker.thread),
+            &membership,
+            crate::ThreadEvictionPolicy::Standard,
+        )
         .await
         .expect("try to evict worker");
     assert_eq!(outcome, ThreadEvictionOutcome::Busy);
@@ -405,7 +442,11 @@ async fn pending_wakeup_blocks_eviction() {
 
     beacon.set(None);
     let outcome = state
-        .try_evict_v2_thread(Arc::clone(&worker.thread), &membership)
+        .try_evict_v2_thread(
+            Arc::clone(&worker.thread),
+            &membership,
+            crate::ThreadEvictionPolicy::Standard,
+        )
         .await
         .expect("evict idle worker");
     assert_eq!(outcome, ThreadEvictionOutcome::Evicted);
@@ -460,7 +501,11 @@ async fn passive_background_terminal_notification_does_not_block_eviction() {
         .await;
 
     let outcome = state
-        .try_evict_v2_thread(Arc::clone(&worker.thread), &membership)
+        .try_evict_v2_thread(
+            Arc::clone(&worker.thread),
+            &membership,
+            crate::ThreadEvictionPolicy::Standard,
+        )
         .await
         .expect("evict worker");
     assert_eq!(outcome, ThreadEvictionOutcome::Evicted);

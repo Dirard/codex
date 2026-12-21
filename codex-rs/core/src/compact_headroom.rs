@@ -8,6 +8,7 @@
 
 use std::future::Future;
 
+use super::CompactionFallback;
 use super::RETAINED_MESSAGE_TOKEN_BUDGET;
 use crate::context_manager::ContextManager;
 use crate::hook_runtime::PreCompactHookOutcome;
@@ -17,6 +18,7 @@ use crate::session::turn_context::TurnContext;
 use codex_analytics::CompactionTrigger;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ResponseItem;
@@ -229,13 +231,49 @@ pub(super) async fn fork_hooks(
     }
 }
 
-/// Awaits the compaction request, or drops it unpolled with the hopeless error.
+/// Awaits the compaction request, or drops it unpolled with the hopeless error. A hopeless
+/// compaction that only the incoming text asked for declines by the same rule as a candidate
+/// without headroom (`fork_decline_before_input`).
 pub(super) async fn fork_unless_hopeless(
+    sess: &Session,
+    turn_context: &TurnContext,
+    fallback: CompactionFallback,
     hopeless: Option<CodexErr>,
     compaction: impl Future<Output = CodexResult<bool>>,
 ) -> CodexResult<bool> {
     match hopeless {
-        Some(error) => Err(error),
+        Some(error) => fork_decline_before_input(sess, turn_context, fallback, Err(error)).await,
         None => compaction.await,
     }
+}
+
+/// A compaction that only the incoming text asked for (`CompactionFallback::BeforeInput`,
+/// #68618) is optional while the recorded context still fits. When no candidate leaves the
+/// headroom it declines, and the turn samples its prompt with the history it has, as before
+/// that trigger existed; failing here would end the turn before the prompt reaches the model.
+pub(super) async fn fork_decline_before_input(
+    sess: &Session,
+    turn_context: &TurnContext,
+    fallback: CompactionFallback,
+    result: CodexResult<bool>,
+) -> CodexResult<bool> {
+    let err = match result {
+        Err(err)
+            if matches!(fallback, CompactionFallback::BeforeInput(_))
+                && matches!(err.details(), CodexErrorDetails::ContextWindowExceeded) =>
+        {
+            err
+        }
+        result => return result,
+    };
+    let status =
+        crate::session::context_window::context_window_token_status(sess, turn_context).await;
+    if status.token_limit_reached {
+        return Err(err);
+    }
+    tracing::warn!(
+        turn_id = %turn_context.sub_id,
+        "skipped a compaction without headroom that only the incoming prompt asked for"
+    );
+    Ok(false)
 }

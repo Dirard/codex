@@ -7,6 +7,7 @@ use crate::agent::api::AgentInput;
 use crate::agent::api::AgentTarget;
 use crate::agent::api::SendRequest;
 use crate::agent::child_config::build_agent_message_resume_config;
+use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::agent::types::MessageDeliveryMode;
 use crate::tools::context::FunctionToolOutput;
 
@@ -46,11 +47,12 @@ pub(super) async fn handle_message_string_tool(
     let message = message_content(message)?;
     let ToolInvocation {
         session,
-        turn,
+        step_context,
         call_id,
         source,
         ..
     } = invocation;
+    let turn = step_context.turn.clone();
     let receiver_thread_id = resolve_agent_target(&session, &turn, &target).await?;
     analytics.set_receiver(receiver_thread_id);
     // Fork: an explorer's messages share its result limit (explorer-and-questions spec, R5.5).
@@ -77,6 +79,7 @@ pub(super) async fn handle_message_string_tool(
                     turn.config.multi_agent_v2.message_delivery,
                 ),
                 mode,
+                source_response_id: step_context.source_response_id.get().cloned(),
                 source_tool_call_id: session
                     .services
                     .rollout_thread_trace
@@ -88,7 +91,7 @@ pub(super) async fn handle_message_string_tool(
                     .then(|| turn.sub_id.clone()),
                 root_turn_id: turn.turn_metadata_state.root_turn_id(),
                 turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                cyber_access_program: turn.cyber_access_program,
+                cyber_access_program: explicit_program_for_agent(&turn),
                 ..Default::default()
             },
         })

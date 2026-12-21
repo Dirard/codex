@@ -229,12 +229,13 @@ pub(super) fn ready_activity(
     }
 }
 
+/// Input that arrived for this turn while the wait took its agent snapshot.
 pub(super) async fn recheck_activity(
     session: &crate::session::session::Session,
-    turn_state: Option<&tokio::sync::Mutex<crate::state::TurnState>>,
+    turn_id: &str,
 ) -> Option<WaitOutcome> {
     let (mut activity_rx, pending_activity) =
-        session.input_queue.subscribe_activity(turn_state).await;
+        crate::thread_input::subscribe_input_activity(session, turn_id).await;
     ready_activity(&mut activity_rx, pending_activity)
 }
 

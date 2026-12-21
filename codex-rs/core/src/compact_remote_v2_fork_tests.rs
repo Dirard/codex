@@ -89,6 +89,7 @@ fn buffered_token_status(
         full_context_window_limit_reached,
         token_limit_reached,
         turn_end_compaction_threshold_reached: false,
+        pending_input_policy: crate::session::context_window::PendingInputPolicy::Ignore,
     }
 }
 
@@ -109,6 +110,7 @@ fn body_after_prefix_status(
         full_context_window_limit_reached,
         token_limit_reached: full_context_window_limit_reached,
         turn_end_compaction_threshold_reached: false,
+        pending_input_policy: crate::session::context_window::PendingInputPolicy::Ignore,
     }
 }
 
@@ -247,7 +249,7 @@ fn image_message(image_url: &str) -> ResponseItem {
         role: "user".to_string(),
         content: vec![ContentItem::InputImage {
             image: ImageReference::Inline {
-                image_url: image_url.to_string(),
+                image_url: Arc::from(image_url),
             },
             detail: None,
         }],
@@ -268,7 +270,7 @@ fn mixed_text_image_message(text: &str) -> ResponseItem {
             },
             ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "data:image/png;base64,AAAA".to_string(),
+                    image_url: Arc::from("data:image/png;base64,AAAA"),
                 },
                 detail: None,
             },
@@ -363,4 +365,60 @@ fn retained_history_truncation_rechecks_final_item_cost() {
     );
 
     assert!(retained.is_empty());
+}
+
+/// Upstream #68618 compacts before a prompt that would cross the limit. While the recorded
+/// context still fits, a candidate without headroom must not fail that turn before its prompt
+/// reaches the model; any other failure, and any compaction the recorded context forces, does.
+#[tokio::test]
+async fn a_prompt_driven_compaction_without_headroom_declines_while_the_context_fits() {
+    let (sess, turn) = crate::session::tests::make_session_and_context().await;
+    let before_input = CompactionFallback::BeforeInput(1_000);
+    let no_headroom = || Err(CodexErr::ContextWindowExceeded);
+
+    let declined = fork_decline_before_input(&sess, &turn, before_input, no_headroom()).await;
+    assert!(matches!(declined, Ok(false)));
+    for (fallback, result) in [
+        (CompactionFallback::Foreground, no_headroom()),
+        (before_input, Err(CodexErr::TurnAborted)),
+    ] {
+        assert!(
+            fork_decline_before_input(&sess, &turn, fallback, result)
+                .await
+                .is_err()
+        );
+    }
+    // A hopeless compaction never sends its request and follows the same rule.
+    for (fallback, declines) in [
+        (before_input, true),
+        (CompactionFallback::Foreground, false),
+    ] {
+        let result = fork_unless_hopeless(
+            &sess,
+            &turn,
+            fallback,
+            Some(CodexErr::ContextWindowExceeded),
+            async { Ok(true) },
+        )
+        .await;
+        assert!(!matches!(result, Ok(true)), "the request was polled");
+        assert_eq!(matches!(result, Ok(false)), declines);
+    }
+
+    sess.fork_set_token_info_for_test(codex_protocol::protocol::TokenUsageInfo {
+        total_token_usage: Default::default(),
+        last_usage_includes_reasoning: None,
+        last_token_usage: TokenUsage {
+            total_tokens: 100_000_000,
+            ..Default::default()
+        },
+        model_context_window: None,
+    })
+    .await;
+    assert!(
+        fork_decline_before_input(&sess, &turn, before_input, no_headroom())
+            .await
+            .is_err(),
+        "the recorded context itself is over the limit"
+    );
 }

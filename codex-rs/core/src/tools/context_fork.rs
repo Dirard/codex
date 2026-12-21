@@ -45,10 +45,13 @@ pub(super) const OUTPUT_WATCH_ASCII_NOTE: &str = ". The pattern was too large wi
 
 impl McpToolOutput {
     /// The text of the result as the model would see it without truncation and without the
-    /// `Wall time` header: text items joined with `"\n"` after the `mcp_max_lines` join, or the
-    /// serialized `structuredContent`; no media or encrypted content (R2.3).
+    /// `Wall time` header: text items joined with `"\n"` after the `mcp_max_lines` join, the
+    /// serialized `structuredContent`, or both when the output mode keeps both; no media or
+    /// encrypted content (R2.3).
     pub(super) fn fork_spill_text(&self) -> Option<Cow<'_, str>> {
-        let mut payload = self.result.as_function_call_output_payload();
+        let mut payload = self
+            .result
+            .as_function_call_output_payload(self.output_mode);
         self.join_text_for_mcp_line_limit(&mut payload);
         Some(Cow::Owned(match payload.body {
             FunctionCallOutputBody::Text(text) => text,

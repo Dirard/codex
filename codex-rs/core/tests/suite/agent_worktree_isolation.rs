@@ -2801,7 +2801,9 @@ async fn apply_agent_worktree_asks_for_approval_under_untrusted() -> Result<()> 
     };
     // R11.5: the approval shows the merged change like any patch.
     assert!(
-        approval.changes.contains_key(&parent.join("top.txt")),
+        approval
+            .changes
+            .contains_key(parent.join("top.txt").to_string_lossy().as_ref()),
         "{:?}",
         approval.changes.keys()
     );

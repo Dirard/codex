@@ -8,6 +8,7 @@ use pretty_assertions::assert_eq;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 
 use super::super::context_window::ContextWindowTokenStatus;
+use super::super::context_window::PendingInputPolicy;
 use super::DEFAULT_TURN_COMPACTION_TOKEN_LIMIT;
 use super::SamplingOutcome;
 use super::TurnCompactionLimit;
@@ -349,6 +350,7 @@ fn a_body_after_prefix_compaction_counts_only_the_body() {
         full_context_window_limit_reached: false,
         token_limit_reached: true,
         turn_end_compaction_threshold_reached: false,
+        pending_input_policy: PendingInputPolicy::Ignore,
     };
     assert!(!body_is_no_measure(
         AutoCompactTokenLimitScope::BodyAfterPrefix,
@@ -388,6 +390,7 @@ fn a_compaction_the_body_does_not_measure_counts_the_replaced_history() {
         full_context_window_limit_reached: true,
         token_limit_reached: true,
         turn_end_compaction_threshold_reached: false,
+        pending_input_policy: PendingInputPolicy::Ignore,
     };
     let scope = AutoCompactTokenLimitScope::BodyAfterPrefix;
     assert!(body_is_no_measure(scope, &full_window));

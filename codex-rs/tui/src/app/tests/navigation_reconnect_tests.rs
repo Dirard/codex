@@ -53,7 +53,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         };
         app.config.model = Some("gpt-test".into());
         app.bind_thread_view(previous_thread);
-        app.primary_thread_id = previous_thread;
+        app.task_root = previous_thread.map(|id| app.selected_backend_id().thread(id));
         if let Some(id) = previous_thread {
             app.config
                 .permissions
@@ -251,8 +251,8 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                         }
                         "turn/start" => {
                             let params = request.params.as_ref().unwrap();
-                            assert_eq!(params["approvalPolicy"], "on-request");
-                            assert_eq!(params["sandboxPolicy"]["type"], if changed_child_permissions { json!(null) } else { json!("readOnly") });
+                            assert!(params["approvalPolicy"].is_null());
+                            assert!(params["sandboxPolicy"].is_null());
                             assert_eq!(params["input"][0]["text"], "latest draft!");
                             Some(json!({"result": {"turn": {"id": "fresh", "items": [], "status": "inProgress"}}}))
                         }
@@ -285,6 +285,9 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             crate::connect_remote_app_server(endpoint).await?,
             ThreadParamsMode::Embedded,
         );
+        let network = crate::app_server_session::NetworkPolicy::new(/*rules*/ None);
+        app.config.application_network_policy = network.policy();
+        session.network_policy = Some(network);
         app.bind_test_backend(session.backend_id());
         app.backend_registry.connect(&session);
         let parked =
@@ -380,6 +383,10 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             assert_eq!(draft(&app), "Keep this task draft!");
         }
         let connected = app.prepare_reconnect(&session).await?;
+        // Restoring Agents Overview can request the Dot catalog immediately.
+        app.config
+            .application_network_policy
+            .acquire(&"https://chatgpt.com".parse()?)?;
         let old_event_tx = app.app_event_tx.channel();
         app.agents_overview.active_refresh = Some((Uuid::new_v4(), parked_owner));
         crate::boxed_future!(app.finish_reconnect(
@@ -590,7 +597,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             app.select_agent_thread(&mut tui, &mut session, child)
                 .await?;
             assert_eq!(app.recap.progress(), child_recap);
-            assert_eq!(app.primary_thread_id, Some(id));
+            assert_eq!(app.root_thread_id(), Some(id));
             assert_eq!(
                 app.chat_widget
                     .config_ref()
@@ -605,7 +612,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 app.runtime_permission_profile_override = Some(
                     RuntimePermissionProfileOverride::from_config(app.chat_widget.config_ref()),
                 );
-                app.select_agent_thread(&mut tui, &mut session, id).await?;
+                crate::boxed_future!(app.select_agent_thread(&mut tui, &mut session, id)).await?;
                 assert!(app.thread_unavailable(id));
                 assert_eq!(app.current_displayed_thread_id(), Some(id));
                 assert_eq!(
@@ -625,9 +632,9 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             .await?;
             assert!(!app.thread_unavailable(id));
             assert_eq!(app.root_session().await.unwrap().thread_id, id);
-            assert!(!app.threads.agent_navigation.get(&id).unwrap().is_closed);
-            app.threads.agent_navigation.mark_running(id);
-            assert!(app.threads.agent_navigation.get(&id).unwrap().is_running);
+            assert!(!app.agents().get(&id).unwrap().is_closed);
+            app.agents_mut().mark_running(id);
+            assert!(app.agents().get(&id).unwrap().is_running);
             assert_eq!(
                 app.chat_widget.composer_text_with_pending(),
                 "latest draft!"

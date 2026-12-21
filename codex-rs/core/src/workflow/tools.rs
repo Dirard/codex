@@ -503,12 +503,12 @@ impl ToolExecutor<ToolInvocation> for WorkflowStartHandler {
         Box::pin(async move {
             let ToolInvocation {
                 session,
-                turn,
                 step_context,
                 call_id,
                 payload,
                 ..
             } = invocation;
+            let turn = Arc::clone(&step_context.turn);
             let arguments = function_arguments(payload, WORKFLOW_TOOL)?;
             let args: WorkflowArgs = parse_arguments(&arguments)?;
             let ScriptSource {
@@ -908,11 +908,12 @@ impl ToolExecutor<ToolInvocation> for WorkflowStatusHandler {
         Box::pin(async move {
             let ToolInvocation {
                 session,
-                turn,
+                step_context,
                 payload,
                 cancellation_token,
                 ..
             } = invocation;
+            let turn = Arc::clone(&step_context.turn);
             let arguments = function_arguments(payload, STATUS_TOOL)?;
             let args: StatusArgs = parse_arguments(&arguments)?;
             let Some(run_id) = args.run_id else {
@@ -1008,10 +1009,11 @@ impl ToolExecutor<ToolInvocation> for WorkflowCancelHandler {
         Box::pin(async move {
             let ToolInvocation {
                 session,
-                turn,
+                step_context,
                 payload,
                 ..
             } = invocation;
+            let turn = Arc::clone(&step_context.turn);
             let arguments = function_arguments(payload, CANCEL_TOOL)?;
             let args: CancelArgs = parse_arguments(&arguments)?;
             let run = super::resume::find_or_restore_run(&session, &turn.config, &args.run_id)

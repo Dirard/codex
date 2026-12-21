@@ -48,9 +48,13 @@ fn needs_model_step_covers_prompts_tool_output_and_turn_mail() {
         ("empty prompt", prompt(Vec::new()), false),
         (
             "standalone tool output",
-            TurnInput::FunctionCallOutput(item(serde_json::json!({
-                "type": "function_call_output", "name": "send", "output": "done",
-            }))),
+            TurnInput::FunctionCallOutput {
+                item: item(serde_json::json!({
+                    "type": "function_call_output", "name": "send", "output": "done",
+                })),
+                kind: None,
+                is_steer: false,
+            },
             true,
         ),
         (
@@ -100,10 +104,9 @@ fn background_notification(body: &str) -> ResponseItem {
 #[tokio::test]
 async fn background_notifications_queue_after_mail_and_report_activity() {
     let input_queue = InputQueue::new();
-    let (mut activity_rx, pending_activity) =
-        input_queue.subscribe_activity(/*turn_state*/ None).await;
-    assert_eq!(pending_activity, None);
-    assert!(!input_queue.has_pending_queued_input().await);
+    let mut activity_rx = input_queue.subscribe_activity();
+    assert_eq!(input_queue.pending_activity(/*turn_activity*/ None), None);
+    assert!(!input_queue.has_pending_queued_input());
 
     let mail = make_mail(
         AgentPath::try_from("/root/worker").expect("agent path"),
@@ -122,15 +125,13 @@ async fn background_notifications_queue_after_mail_and_report_activity() {
             },
         )
         .await;
-    input_queue
-        .enqueue_mailbox_communication(mail.clone().into(), Default::default())
-        .await;
+    input_queue.enqueue_mailbox_communication(mail.clone().into(), Default::default());
     activity_rx.changed().await.expect("activity");
-    assert!(input_queue.has_pending_queued_input().await);
+    assert!(input_queue.has_pending_queued_input());
     assert!(!input_queue.has_waking_background_notifications().await);
-    assert!(!input_queue.has_trigger_turn_mailbox_items().await);
+    assert!(!input_queue.has_trigger_turn_mailbox_items());
     assert_eq!(
-        input_queue.subscribe_activity(/*turn_state*/ None).await.1,
+        input_queue.pending_activity(/*turn_activity*/ None),
         Some(InputQueueActivity::BackgroundTerminal)
     );
 
@@ -144,7 +145,7 @@ async fn background_notifications_queue_after_mail_and_report_activity() {
         .await;
     assert!(input_queue.has_waking_background_notifications().await);
 
-    let (items, _) = input_queue.drain_mailbox_input_items().await;
+    let items = input_queue.fork_drain_queued_input();
     assert_eq!(
         items,
         vec![
@@ -156,7 +157,7 @@ async fn background_notifications_queue_after_mail_and_report_activity() {
         ]
     );
     assert!(items[1].needs_model_step());
-    assert!(!input_queue.has_pending_queued_input().await);
+    assert!(!input_queue.has_pending_queued_input());
     assert!(!input_queue.has_waking_background_notifications().await);
 }
 
@@ -201,7 +202,7 @@ async fn background_notifications_are_bounded() {
     // The dropped notification still asks for a turn.
     assert!(input_queue.has_waking_background_notifications().await);
 
-    let (items, _) = input_queue.drain_mailbox_input_items().await;
+    let items = input_queue.fork_drain_queued_input();
     assert_eq!(items.len(), MAX_PENDING_BACKGROUND_NOTIFICATIONS + 1);
     assert_eq!(
         items.last(),
@@ -211,7 +212,7 @@ async fn background_notifications_are_bounded() {
             )
         )))
     );
-    assert!(!input_queue.has_pending_queued_input().await);
+    assert!(!input_queue.has_pending_queued_input());
 }
 
 /// Fork (R3.4): the summary lists a bounded number of dropped sessions.
@@ -282,9 +283,19 @@ async fn draining_a_notification_runs_its_release_callback() {
     }
     assert!(input_queue.withdraw_background_notification(2).await);
     assert!(released.lock().expect("released").is_empty());
-    let (items, _) = input_queue.drain_mailbox_input_items().await;
+    let items = input_queue.fork_drain_queued_input();
     assert_eq!(items.len(), 1);
     assert_eq!(*released.lock().expect("released"), vec![1]);
+}
+
+/// Aborts a turn that still holds `input`, as the abort finalizer does.
+async fn abort_with(input_queue: &InputQueue, input: impl IntoIterator<Item = TurnInput>) {
+    let mut pending = TurnInputQueue::default();
+    pending.extend(input);
+    let turn = ActiveTurn::default();
+    input_queue
+        .clear_pending(&turn.turn_state, &turn.prompts, pending)
+        .await;
 }
 
 /// Fork (R3.7): an abort returns the turn's background terminal notifications to the
@@ -300,26 +311,21 @@ async fn clear_pending_returns_background_notifications_to_the_thread_queue() {
             |_| background_notification("still queued"),
         )
         .await;
-    let active_turn = ActiveTurn::default();
-    input_queue
-        .extend_pending_input_for_turn_state(
-            active_turn.turn_state.as_ref(),
-            vec![
-                TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification(
-                    "taken by the aborted turn",
-                ))),
-                TurnInput::UserInput {
-                    content: vec![ResolvedUserInput::text("dropped".to_string())],
-                    client_id: None,
-                    metadata: UserInputMetadata::default(),
-                },
-            ],
-        )
-        .await;
+    abort_with(
+        &input_queue,
+        [
+            TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification(
+                "taken by the aborted turn",
+            ))),
+            TurnInput::UserInput {
+                content: vec![ResolvedUserInput::text("dropped".to_string())],
+                client_id: None,
+                metadata: UserInputMetadata::default(),
+            },
+        ],
+    )
+    .await;
 
-    input_queue.clear_pending(&active_turn).await;
-
-    assert!(active_turn.turn_state.lock().await.pending_input.is_empty());
     assert!(!input_queue.has_waking_background_notifications().await);
     assert_eq!(
         input_queue.take_background_notifications().await,
@@ -340,23 +346,18 @@ fn workflow_notification(body: &str) -> ResponseItem {
 #[tokio::test]
 async fn clear_pending_returns_workflow_notifications_as_waking() {
     let input_queue = InputQueue::new();
-    let (mut activity_rx, _) = input_queue.subscribe_activity(/*turn_state*/ None).await;
-    let active_turn = ActiveTurn::default();
-    input_queue
-        .extend_pending_input_for_turn_state(
-            active_turn.turn_state.as_ref(),
-            vec![
-                TurnInput::ResponseItem(ResponseItemEnvelope::new(workflow_notification(
-                    "Workflow \"x\" (wf-1) completed in 1.0s.",
-                ))),
-                TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification(
-                    "exited",
-                ))),
-            ],
-        )
-        .await;
+    let mut activity_rx = input_queue.subscribe_activity();
 
-    input_queue.clear_pending(&active_turn).await;
+    abort_with(
+        &input_queue,
+        [
+            TurnInput::ResponseItem(ResponseItemEnvelope::new(workflow_notification(
+                "Workflow \"x\" (wf-1) completed in 1.0s.",
+            ))),
+            TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification("exited"))),
+        ],
+    )
+    .await;
 
     activity_rx.changed().await.expect("activity");
     assert_eq!(*activity_rx.borrow(), InputQueueActivity::Workflow);
@@ -398,20 +399,16 @@ async fn non_regular_tasks_leave_background_notifications_queued() {
         "mail",
         /*trigger_turn*/ false,
     );
-    input_queue
-        .enqueue_mailbox_communication(mail.clone().into(), Default::default())
-        .await;
+    input_queue.enqueue_mailbox_communication(mail.clone().into(), Default::default());
 
-    let (items, _) = input_queue
-        .drain_mailbox_input_items_for_task(/*take_background_notifications*/ false)
-        .await;
+    let items = input_queue.drain_mailbox_input_items();
     assert_eq!(items, vec![TurnInput::InterAgentCommunication(mail.into())]);
     assert!(input_queue.has_waking_background_notifications().await);
     assert!(!released.load(std::sync::atomic::Ordering::SeqCst));
     // The withdrawal key survived.
     assert!(input_queue.withdraw_background_notification(7).await);
 
-    let (items, _) = input_queue.drain_mailbox_input_items().await;
+    let items = input_queue.fork_drain_queued_input();
     assert_eq!(
         items,
         vec![TurnInput::ResponseItem(ResponseItemEnvelope::new(
@@ -508,7 +505,7 @@ async fn output_watch_notifications_replace_their_queued_entry_and_are_not_count
         assert_eq!(outcome, expected);
     }
 
-    let (items, _) = input_queue.drain_mailbox_input_items().await;
+    let items = input_queue.fork_drain_queued_input();
     let output_items = items
         .iter()
         .filter(|item| {
@@ -530,110 +527,15 @@ async fn output_watch_notifications_replace_their_queued_entry_and_are_not_count
     assert_eq!(queued_after_drain, Some(false));
 }
 
-#[tokio::test]
-async fn turn_local_background_notification_reports_its_activity() {
-    let input_queue = InputQueue::new();
-    let turn_state = Mutex::new(TurnState::default());
-    input_queue
-        .extend_pending_input_for_turn_state(
-            &turn_state,
-            vec![TurnInput::ResponseItem(ResponseItemEnvelope::new(
-                background_notification("exited"),
-            ))],
-        )
-        .await;
+#[test]
+fn turn_local_background_notification_reports_its_activity() {
+    let mut queue = TurnInputQueue::default();
+    queue.extend([TurnInput::ResponseItem(ResponseItemEnvelope::new(
+        background_notification("exited"),
+    ))]);
     assert_eq!(
-        input_queue.subscribe_activity(Some(&turn_state)).await.1,
+        queue.pending_activity(),
         Some(InputQueueActivity::BackgroundTerminal)
-    );
-}
-
-/// Fork (H5): a wake that lost its turn reservation puts its mail and background
-/// notifications back in front of the thread queues. Mail that asks for a turn carries the
-/// wake's start options; other input of the reservation is dropped.
-#[tokio::test]
-async fn lost_wake_input_returns_to_the_front_of_the_thread_queues() {
-    let input_queue = InputQueue::new();
-    let later_mail = make_mail(
-        AgentPath::root(),
-        AgentPath::root(),
-        "later mail",
-        /*trigger_turn*/ false,
-    );
-    input_queue
-        .enqueue_mailbox_communication(later_mail.clone().into(), Default::default())
-        .await;
-    input_queue
-        .enqueue_background_notification(
-            /*key*/ None,
-            /*session_id*/ None,
-            /*wakes*/ false,
-            |_| background_notification("later notification"),
-        )
-        .await;
-    let lost_trigger_mail = make_mail(
-        AgentPath::root(),
-        AgentPath::root(),
-        "lost trigger mail",
-        /*trigger_turn*/ true,
-    );
-    let lost_queued_mail = make_mail(
-        AgentPath::root(),
-        AgentPath::root(),
-        "lost queue-only mail",
-        /*trigger_turn*/ false,
-    );
-
-    input_queue
-        .requeue_lost_wake_input(
-            vec![
-                TurnInput::InterAgentCommunication(lost_trigger_mail.clone().into()),
-                TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification(
-                    "lost notification",
-                ))),
-                TurnInput::InterAgentCommunication(lost_queued_mail.clone().into()),
-                TurnInput::UserInput {
-                    content: vec![ResolvedUserInput::text("dropped".to_string())],
-                    client_id: None,
-                    metadata: UserInputMetadata::default(),
-                },
-            ],
-            TurnStartOptions {
-                turn_trigger: Some("agent_message".to_string()),
-                parent_turn_id: Some("parent-turn".to_string()),
-                root_turn_id: Some("root-turn".to_string()),
-                ..Default::default()
-            },
-        )
-        .await;
-
-    assert!(input_queue.has_trigger_turn_mailbox_items().await);
-    let (items, start_options) = input_queue.drain_mailbox_input_items().await;
-    assert_eq!(
-        items,
-        vec![
-            TurnInput::InterAgentCommunication(lost_trigger_mail.into()),
-            TurnInput::InterAgentCommunication(lost_queued_mail.into()),
-            TurnInput::InterAgentCommunication(later_mail.into()),
-            TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification(
-                "lost notification"
-            ))),
-            TurnInput::ResponseItem(ResponseItemEnvelope::new(background_notification(
-                "later notification"
-            ))),
-        ]
-    );
-    assert_eq!(
-        (
-            start_options.turn_trigger.as_deref(),
-            start_options.parent_turn_id.as_deref(),
-            start_options.root_turn_id.as_deref(),
-        ),
-        (
-            Some("agent_message"),
-            Some("parent-turn"),
-            Some("root-turn")
-        )
     );
 }
 
@@ -662,12 +564,8 @@ async fn requeued_notifications_keep_their_keys_and_limit_class() {
             |_| Some(background_notification(watch_text)),
         )
         .await;
-    let (taken, _) = input_queue.drain_mailbox_input_items().await;
-    let active_turn = ActiveTurn::default();
-    input_queue
-        .extend_pending_input_for_turn_state(active_turn.turn_state.as_ref(), taken)
-        .await;
-    input_queue.clear_pending(&active_turn).await;
+    let taken = input_queue.fork_drain_queued_input();
+    abort_with(&input_queue, taken).await;
 
     // The watch's next events join its returned notification instead of queueing another.
     let mut queued = None;
@@ -696,16 +594,13 @@ async fn requeued_notifications_keep_their_keys_and_limit_class() {
     assert!(input_queue.withdraw_background_notification(11).await);
 
     // Unknown items fall back to their text: an output watch notification is not counted.
-    let active_turn = ActiveTurn::default();
-    input_queue
-        .extend_pending_input_for_turn_state(
-            active_turn.turn_state.as_ref(),
-            vec![TurnInput::ResponseItem(ResponseItemEnvelope::new(
-                background_notification(&watch_text.replace("1001", "1002")),
-            ))],
-        )
-        .await;
-    input_queue.clear_pending(&active_turn).await;
+    abort_with(
+        &input_queue,
+        [TurnInput::ResponseItem(ResponseItemEnvelope::new(
+            background_notification(&watch_text.replace("1001", "1002")),
+        ))],
+    )
+    .await;
     let outcome = input_queue
         .enqueue_background_notification(/*key*/ None, Some(3000), /*wakes*/ false, |_| {
             background_notification("exited")

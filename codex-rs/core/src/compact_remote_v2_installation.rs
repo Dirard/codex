@@ -33,6 +33,18 @@ pub(super) async fn run_compaction(
     candidate: Option<BackgroundCompactionCandidate>,
     fallback: CompactionFallback,
 ) -> CodexResult<bool> {
+    let candidate = if candidate.is_none() && fallback != CompactionFallback::Skip {
+        let pending = crate::session::async_compaction::wait_for_pending(sess, step_context);
+        // Let the turn runner record the initial prompt before interrupt cleanup.
+        let prepared = if matches!(compaction_metadata.phase(), CompactionPhase::PreTurn) {
+            pending.or_cancel(&step_context.turn_cancellation).await?
+        } else {
+            pending.await
+        };
+        prepared.map(|candidate| *candidate)
+    } else {
+        candidate
+    };
     let mut installed_prefix = false;
     if let Some(candidate) = candidate {
         let installed = build_and_install_compaction(
@@ -73,7 +85,13 @@ pub(super) async fn run_compaction(
             } else {
                 !status.token_limit_reached
             };
-            if fits {
+            let input_overflow = match fallback {
+                CompactionFallback::BeforeInput(tokens) => {
+                    status.input_reaches_limit(tokens, /*already_compacted*/ true)
+                }
+                CompactionFallback::Foreground | CompactionFallback::Skip => false,
+            };
+            if fits && !input_overflow {
                 return Ok(true);
             }
             // The live suffix can leave an adopted prefix over budget. Try the existing
@@ -93,6 +111,14 @@ pub(super) async fn run_compaction(
         analytics_details,
         started_item,
         /*candidate*/ None,
+    )
+    .await;
+    // Fork: a compaction that only the incoming text asked for declines without headroom (F1).
+    let foreground = headroom::fork_decline_before_input(
+        sess,
+        &replacement_step_context.turn,
+        fallback,
+        foreground,
     )
     .await;
     match foreground {

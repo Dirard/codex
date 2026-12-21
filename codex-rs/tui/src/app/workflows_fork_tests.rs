@@ -70,7 +70,7 @@ async fn app_with_agents(
     .await
     .expect("embedded app server");
     let root = thread(ROOT);
-    app.primary_thread_id = Some(root);
+    app.bind_task_root(root);
     let channel = ThreadEventChannel::new(/*capacity*/ 16);
     channel
         .store
@@ -83,18 +83,16 @@ async fn app_with_agents(
             },
         ));
     app.threads.thread_event_channels.insert(root, channel);
-    app.threads.agent_navigation = AgentNavigationState::default();
+    *app.agents_mut() = AgentNavigationState::default();
     for (id, path) in agents {
         match path {
-            Some(path) => {
-                app.threads
-                    .agent_navigation
-                    .record_sub_agent_activity(SubAgentActivityDisplay {
-                        thread_id: thread(id),
-                        agent_path: path.to_string(),
-                        is_running_hint: true,
-                    })
-            }
+            Some(path) => app
+                .agents_mut()
+                .record_sub_agent_activity(SubAgentActivityDisplay {
+                    thread_id: thread(id),
+                    agent_path: path.to_string(),
+                    is_running_hint: true,
+                }),
             None => app.upsert_agent_picker_thread(
                 thread(id),
                 /*agent_nickname*/ None,
@@ -112,11 +110,7 @@ fn selected_thread(app: &App) -> Option<ThreadId> {
         .chat_widget
         .selected_index_for_present_view(AGENT_PICKER_VIEW_ID)?;
     let row = app.fork_picker_visible_index(display)?;
-    app.threads
-        .agent_navigation
-        .picker_row_ids
-        .get(row)
-        .copied()
+    app.agents().picker_row_ids.get(row).copied()
 }
 
 fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) {
@@ -154,10 +148,7 @@ fn agent_path_arrives(app: &mut App, thread_id: ThreadId, agent_path: &str) {
 
 /// `thread_id` starts waiting for approval, as `refresh_pending_thread_approvals` records it.
 fn approval_requested(app: &mut App, thread_id: ThreadId) {
-    app.threads
-        .agent_navigation
-        .pending_approvals
-        .insert(thread_id);
+    app.agents_mut().pending_approvals.insert(thread_id);
     app.refresh_agent_picker();
 }
 
@@ -233,7 +224,7 @@ async fn subagents_rows_are_unchanged_without_the_feature() {
         "{popup}"
     );
     // Display rows are the upstream rows.
-    assert_eq!(app.threads.agent_navigation.fork_picker_layout, None);
+    assert_eq!(app.agents().fork_picker_layout, None);
     assert_eq!(app.fork_picker_visible_index(1), Some(1));
     assert_eq!(app.fork_picker_visible_index(2), Some(2));
 }
@@ -286,11 +277,8 @@ async fn subagents_list_waiting_agents_first_around_workflow_groups() {
     agents.push((REVIEWER, None));
     let (mut app, mut app_event_rx, mut app_server) =
         Box::pin(app_with_agents(true, &agents)).await;
-    app.threads
-        .agent_navigation
-        .pending_approvals
-        .insert(thread(REVIEWER));
-    app.threads.agent_navigation.fork_worktrees.insert(
+    app.agents_mut().pending_approvals.insert(thread(REVIEWER));
+    app.agents_mut().fork_worktrees.insert(
         thread(REVIEWER),
         worktree(
             "/home/u/.codex/worktrees/6d88/demo",
@@ -298,7 +286,7 @@ async fn subagents_list_waiting_agents_first_around_workflow_groups() {
             ThreadAgentWorktreeStatus::Changed,
         ),
     );
-    app.threads.agent_navigation.fork_worktrees.insert(
+    app.agents_mut().fork_worktrees.insert(
         thread(VERIFY),
         worktree(
             "/home/u/.codex/worktrees/1f2e/demo",

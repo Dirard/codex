@@ -28,4 +28,12 @@ impl Session {
         self.services.agent_control = std::sync::Arc::new(control);
         manager
     }
+
+    /// Records token usage as a model response would.
+    pub(crate) async fn fork_set_token_info_for_test(
+        &self,
+        info: codex_protocol::protocol::TokenUsageInfo,
+    ) {
+        self.state.lock().await.set_token_info(Some(info));
+    }
 }

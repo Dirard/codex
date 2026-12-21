@@ -90,6 +90,7 @@ pub(crate) struct CodeModeService {
     heartbeat_interval_s: u32,
     shutdown_token: CancellationToken,
     unavailable_warning_emitted: AtomicBool,
+    executed: AtomicBool,
 }
 
 impl CodeModeService {
@@ -110,7 +111,13 @@ impl CodeModeService {
             heartbeat_interval_s: config.heartbeat_interval_s,
             shutdown_token: CancellationToken::new(),
             unavailable_warning_emitted: AtomicBool::new(false),
+            executed: AtomicBool::new(false),
         }
+    }
+
+    /// Prewarming alone creates no state. An executed cell can leave store() values behind.
+    pub(crate) fn has_executed(&self) -> bool {
+        self.executed.load(Ordering::Relaxed)
     }
 
     pub(crate) fn is_available(&self) -> bool {
@@ -157,10 +164,9 @@ impl CodeModeService {
             broker: Arc::clone(&self.dispatch_broker),
             step_context,
         });
-        self.session()
-            .await?
-            .execute(request, delegate, preempt)
-            .await
+        let session = self.session().await?;
+        self.executed.store(true, Ordering::Relaxed);
+        session.execute(request, delegate, preempt).await
     }
 
     pub(crate) async fn wait(

@@ -121,7 +121,6 @@ struct ApplyAgentWorktreeArgs {
 async fn handle_apply(invocation: ToolInvocation) -> Result<FunctionToolOutput, FunctionCallError> {
     let ToolInvocation {
         session,
-        turn,
         step_context,
         cancellation_token,
         tracker,
@@ -130,6 +129,7 @@ async fn handle_apply(invocation: ToolInvocation) -> Result<FunctionToolOutput, 
         payload,
         ..
     } = invocation;
+    let turn = Arc::clone(&step_context.turn);
     if !turn
         .config
         .features

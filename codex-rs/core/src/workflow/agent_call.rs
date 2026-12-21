@@ -872,6 +872,7 @@ impl AgentCall<'_> {
                     message: AgentMessage::Plaintext(message),
                     mode: MessageDeliveryMode::TriggerTurn,
                     source_tool_call_id: None,
+                    source_response_id: self.step_context.source_response_id.get().cloned(),
                 },
                 start_options: TurnStartOptions {
                     final_output_json_schema,

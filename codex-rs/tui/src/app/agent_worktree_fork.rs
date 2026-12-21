@@ -21,10 +21,7 @@ impl App {
             .as_ref()
             .and_then(|extra| extra.agent_worktree.clone())
         {
-            self.threads
-                .agent_navigation
-                .fork_worktrees
-                .insert(thread_id, worktree);
+            self.agents_mut().fork_worktrees.insert(thread_id, worktree);
         }
     }
 
@@ -35,14 +32,11 @@ impl App {
         &self,
         mut items: Vec<SelectionItem>,
     ) -> Vec<SelectionItem> {
-        let worktrees = &self.threads.agent_navigation.fork_worktrees;
+        let worktrees = &self.agents().fork_worktrees;
         if worktrees.is_empty() {
             return items;
         }
-        for (item, thread_id) in items
-            .iter_mut()
-            .zip(&self.threads.agent_navigation.picker_row_ids)
-        {
+        for (item, thread_id) in items.iter_mut().zip(&self.agents().picker_row_ids) {
             if let Some(worktree) = worktrees.get(thread_id) {
                 let label = worktree_label(worktree);
                 item.description = Some(match item.description.take() {

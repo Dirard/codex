@@ -1,7 +1,6 @@
 use codex_login::AuthOwner;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use crate::compact_retained_tool_outputs::is_retained_tool_output;
 use crate::session::FileAudioDurations;
@@ -9,6 +8,7 @@ use crate::session::FileAudioDurations;
 use crate::Prompt;
 use crate::client::ModelClientSession;
 use crate::client::ResponsesHttpExecutor;
+use crate::client::ResponsesTurnState;
 use crate::client::SamplingOptions;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingEvent;
@@ -126,6 +126,8 @@ enum CompactionRequestTransport<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompactionFallback {
     Foreground,
+    /// Reserve the incoming text when checking the installed history.
+    BeforeInput(i64),
     Skip,
 }
 
@@ -250,14 +252,6 @@ async fn run_remote_compact_task_inner(
     } else {
         None
     };
-    let candidate = if candidate.is_none()
-        && fallback == CompactionFallback::Foreground
-        && hopeless.is_none()
-    {
-        crate::session::async_compaction::wait_for_pending(sess, step_context).await
-    } else {
-        candidate
-    };
     // Box the combined request/install future to keep it off the turn stack.
     let result = Box::pin(run_compaction(
         sess,
@@ -271,8 +265,10 @@ async fn run_remote_compact_task_inner(
         candidate.map(|candidate| *candidate),
         fallback,
     ));
-    // Fork: a hopeless compaction drops the request unpolled and returns its error.
-    let result = headroom::fork_unless_hopeless(hopeless, result).await;
+    // Fork: a hopeless compaction drops the request unpolled; it declines or returns its error.
+    let replacement_turn = &replacement_step_context.turn;
+    let result =
+        headroom::fork_unless_hopeless(sess, replacement_turn, fallback, hopeless, result).await;
     // Keep the registration through installation, not just through receiving the summary.
     let interrupted = SamplingInterrupt::enabled(turn_context)
         && SamplingInterrupt::unregister(sess, turn_context).await;
@@ -350,10 +346,10 @@ async fn run_remote_compaction_request_v2(
                 .await;
             let trace = InferenceTraceContext::disabled();
             // Replay the routing token without letting this request change foreground routing.
-            let turn_state = Arc::new(turn_state.clone().map(OnceLock::from).unwrap_or_default());
+            let mut turn_state = ResponsesTurnState::new(auth_owner.clone(), turn_state.clone());
             let http_executor = ResponsesHttpExecutor::new(&sess.services.model_client);
             let send = http_executor.stream_responses_http(
-                &turn_state,
+                &mut turn_state,
                 auth_owner.clone(),
                 /*event_sender*/ None,
                 prompt,
@@ -1430,13 +1426,13 @@ mod tests {
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,abc".to_string(),
+                        image_url: Arc::from("data:image/png;base64,abc"),
                     },
                     detail: None,
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,def".to_string(),
+                        image_url: Arc::from("data:image/png;base64,def"),
                     },
                     detail: None,
                 },
@@ -1504,7 +1500,7 @@ mod tests {
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,abc".to_string(),
+                        image_url: Arc::from("data:image/png;base64,abc"),
                     },
                     detail: None,
                 },
@@ -1518,7 +1514,7 @@ mod tests {
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,def".to_string(),
+                        image_url: Arc::from("data:image/png;base64,def"),
                     },
                     detail: None,
                 },
@@ -1578,7 +1574,7 @@ mod tests {
                     },
                     ContentItem::InputImage {
                         image: ImageReference::Inline {
-                            image_url: "data:image/png;base64,abc".to_string()
+                            image_url: Arc::from("data:image/png;base64,abc")
                         },
                         detail: None,
                     },
@@ -1589,7 +1585,7 @@ mod tests {
                     },
                     ContentItem::InputImage {
                         image: ImageReference::Inline {
-                            image_url: "data:image/png;base64,def".to_string()
+                            image_url: Arc::from("data:image/png;base64,def")
                         },
                         detail: None,
                     },
@@ -1620,7 +1616,7 @@ mod tests {
             role: "user".to_string(),
             content: vec![ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "data:image/png;base64,abc".to_string(),
+                    image_url: Arc::from("data:image/png;base64,abc"),
                 },
                 detail: None,
             }],
@@ -1648,7 +1644,7 @@ mod tests {
             role: "user".to_string(),
             content: vec![ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "data:image/png;base64,abc".to_string(),
+                    image_url: Arc::from("data:image/png;base64,abc"),
                 },
                 detail: None,
             }],
@@ -1697,7 +1693,9 @@ mod tests {
             )))
         } else {
             Ok(ResponseEvent::Completed {
+                interrupted: false,
                 response_id: "compact".into(),
+                cyber_access_program: None,
                 token_usage: Some(usage.clone()),
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1844,7 +1842,9 @@ mod tests {
         });
         let stream = response_stream(vec![SamplingEvent {
             event: Ok(ResponseEvent::Completed {
+                interrupted: false,
                 response_id: "resp-compact".into(),
+                cyber_access_program: None,
                 token_usage: provider_usage.clone(),
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1913,7 +1913,9 @@ mod tests {
             ))),
             Ok(ResponseEvent::OutputItemDone(compaction.clone())),
             Ok(ResponseEvent::Completed {
+                interrupted: false,
                 response_id: "resp-compact".to_string(),
+                cyber_access_program: None,
                 token_usage: Some(TokenUsage {
                     input_tokens: 123_456,
                     cached_input_tokens: 7_890,

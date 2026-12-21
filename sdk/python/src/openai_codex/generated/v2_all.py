@@ -1105,6 +1105,13 @@ class ConfigReadParams(BaseModel):
             description="Optional working directory to resolve project config layers. If specified, return the effective config as seen from that directory (i.e., including any project layers between `cwd` and the project/repo root)."
         ),
     ] = None
+    exclude_origins: Annotated[
+        bool | None,
+        Field(
+            alias="excludeOrigins",
+            description="Return an empty `origins` map when only the configuration values are needed.",
+        ),
+    ] = None
     include_layers: Annotated[bool | None, Field(alias="includeLayers")] = None
 
 
@@ -1350,6 +1357,20 @@ class DesktopOnboardingEntrypoint(RootModel[Literal["life_sciences"]]):
     root: Literal["life_sciences"]
 
 
+class DismissOrganizationMessageParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    message_id: Annotated[str, Field(alias="messageId")]
+    scope_id: Annotated[str, Field(alias="scopeId")]
+
+
+class DismissOrganizationMessageResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+
+
 class InputTextDynamicToolCallOutputContentItem(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1462,6 +1483,15 @@ class EnvironmentConnectionNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class EnvironmentPathUri(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            description="A registered environment and absolute file path, serialized as `env://<registered-id>/<path>`. The host is the full, lowercase ID. A second leading slash in the path introduces a UNC server and share. Chat aliases are not stable enough to store here."
+        ),
+    ]
+
+
 class EnvironmentSkillsParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1497,12 +1527,24 @@ class ExperimentalFeatureListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    compact: Annotated[
+        bool | None,
+        Field(
+            description="Return this page in `states` instead of `data`, keeping any display text."
+        ),
+    ] = None
     cursor: Annotated[
         str | None, Field(description="Opaque pagination cursor returned by a previous call.")
     ] = None
     limit: Annotated[
         int | None,
         Field(description="Optional page size; defaults to a reasonable server-side value.", ge=0),
+    ] = None
+    names: Annotated[
+        list[str] | None,
+        Field(
+            description="Restrict the catalog to these names before pagination. Unknown names are ignored."
+        ),
     ] = None
     thread_id: Annotated[
         str | None,
@@ -1519,6 +1561,17 @@ class ExperimentalFeatureStage(Enum):
     stable = "stable"
     deprecated = "deprecated"
     removed = "removed"
+
+
+class ExperimentalFeatureState1(RootModel[tuple[str, ExperimentalFeatureStage, bool, bool]]):
+    root: Annotated[
+        tuple[str, ExperimentalFeatureStage, bool, bool],
+        Field(
+            description="`[name, stage, enabled, defaultEnabled]` when all display fields are null, otherwise the complete feature record.",
+            max_length=4,
+            min_length=4,
+        ),
+    ]
 
 
 class ExternalAgentConfigDetectParams(BaseModel):
@@ -1969,6 +2022,12 @@ class EncryptedContentFunctionCallOutputContentItem(BaseModel):
     ]
 
 
+class FunctionCallOutputKind(Enum):
+    tool_result = "toolResult"
+    delegation = "delegation"
+    automation = "automation"
+
+
 class FuzzyFileSearchMatchType(Enum):
     file = "file"
     directory = "directory"
@@ -2092,6 +2151,14 @@ class GatewayOAuthTarget(RootModel[ConfigServerGatewayOAuthTarget]):
             description="An explicit service to authorize instead of the selected model provider."
         ),
     ]
+
+
+class GatewayOrganizationMessageState(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    dismissed_message_id: Annotated[str | None, Field(alias="dismissedMessageId")] = None
+    scope_id: Annotated[str, Field(alias="scopeId")]
 
 
 class GcpProviderId(RootModel[Literal["gcp"]]):
@@ -3059,6 +3126,26 @@ class MergeStrategy(Enum):
     upsert = "upsert"
 
 
+class MessageFileEnvironment(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    cwd: Annotated[
+        LegacyAppPathString | None,
+        Field(
+            description="Working directory of the originating step, used to resolve relative links. Earlier messages may contain only workspace roots."
+        ),
+    ] = None
+    environment_id: Annotated[str, Field(alias="environmentId")]
+    workspace_roots: Annotated[
+        list[LegacyAppPathString],
+        Field(
+            alias="workspaceRoots",
+            description="Absolute workspace roots in the originating computer's native path format.",
+        ),
+    ]
+
+
 class MessagePhase(Enum):
     commentary = "commentary"
     partial_answer = "partial_answer"
@@ -3457,6 +3544,7 @@ class UpdatePatchChangeKind(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    move_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="movePathUri")] = None
     move_path: str | None = None
     type: Annotated[Literal["update"], Field(title="UpdatePatchChangeKindType")]
 
@@ -3469,46 +3557,6 @@ class PatchChangeKind(
 
 class PathUri(RootModel[str]):
     root: str
-
-
-class PendingBackgroundTerminal(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    command: str
-    notify_on_exit: Annotated[
-        bool | None,
-        Field(
-            alias="notifyOnExit",
-            description="`notify_on_exit` is on: the terminal is awaited until it exits, not only while its output watch expects news.",
-        ),
-    ] = False
-    output_watch: Annotated[
-        str | None,
-        Field(
-            alias="outputWatch",
-            description="The pattern of the terminal's output watch, if one is on.",
-        ),
-    ] = None
-    output_watch_matched: Annotated[
-        bool | None,
-        Field(
-            alias="outputWatchMatched",
-            description="The output watch matched (or took over from a watch that did), so it is awaited only while matching lines keep coming.",
-        ),
-    ] = False
-    output_watch_wait_ms: Annotated[
-        int | None,
-        Field(
-            alias="outputWatchWaitMs",
-            description="How much longer, in milliseconds, the output watch keeps the terminal awaited without news: until its first matching line or, after one, until it goes quiet. Absent without a watch that is still awaited.",
-            ge=0,
-        ),
-    ] = None
-    process_id: Annotated[
-        str, Field(alias="processId", description="The `session_id` of the terminal.")
-    ]
-    running_for_ms: Annotated[int, Field(alias="runningForMs", ge=0)]
 
 
 class PermissionProfileListParams(BaseModel):
@@ -5713,12 +5761,6 @@ class ThreadActiveFlag(Enum):
     waiting_on_user_input = "waitingOnUserInput"
 
 
-class ThreadAgentWorktreeStatus(Enum):
-    changed = "changed"
-    clean = "clean"
-    removed = "removed"
-
-
 class ThreadApproveGuardianDeniedActionParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -5975,6 +6017,30 @@ class ThreadId(RootModel[str]):
     root: str
 
 
+class ThreadImageRef(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    height: Annotated[int | None, Field(ge=0)] = None
+    index: Annotated[
+        int,
+        Field(
+            description="Position in the full user content array, or zero for a generated image.",
+            ge=0,
+        ),
+    ]
+    item_id: Annotated[str, Field(alias="itemId")]
+    source_key: Annotated[
+        str | None,
+        Field(
+            alias="sourceKey",
+            description="Client message ID and zero-based image attachment position, if available.",
+        ),
+    ] = None
+    turn_id: Annotated[str, Field(alias="turnId")]
+    width: Annotated[int | None, Field(ge=0)] = None
+
+
 class ThreadInjectItemsParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6207,6 +6273,7 @@ class ImageViewThreadItem(BaseModel):
     ] = None
     id: str
     path: LegacyAppPathString
+    path_uri: Annotated[EnvironmentPathUri | None, Field(alias="pathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -6401,26 +6468,6 @@ class ThreadLoadedListResponse(BaseModel):
             description="Opaque cursor to pass to the next call to continue after the last item. if None, there are no more items to return.",
         ),
     ] = None
-
-
-class ThreadLoop(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    ends_at: Annotated[int, Field(alias="endsAt", description="Unix time in seconds.")]
-    id: str
-    interval_seconds: Annotated[
-        int | None,
-        Field(
-            alias="intervalSeconds",
-            description="Null for a self-paced loop, whose next iteration the model schedules.",
-            ge=0,
-        ),
-    ] = None
-    iteration: Annotated[int, Field(description="Iterations started so far.", ge=0)]
-    max_iterations: Annotated[int, Field(alias="maxIterations", ge=0)]
-    prompt: Annotated[str, Field(description="The user's prompt each iteration runs.")]
-    started_at: Annotated[int, Field(alias="startedAt", description="Unix time in seconds.")]
 
 
 class ThreadMemoryMode(Enum):
@@ -7175,8 +7222,8 @@ class TurnStartedThreadTimelineEntry(BaseModel):
         populate_by_name=True,
     )
     position: Annotated[int, Field(ge=0)]
-    started_at: Annotated[int | None, Field(alias="startedAt")] = None
-    turn_id: Annotated[str, Field(alias="turnId")]
+    started_at: int | None = None
+    turn_id: str
     type: Annotated[Literal["turnStarted"], Field(title="TurnStartedThreadTimelineEntryType")]
 
 
@@ -7302,6 +7349,8 @@ class SteerInlineImageThreadTurnMetadataRecord(BaseModel):
         ),
     ] = None
     content_index: Annotated[int, Field(alias="contentIndex", ge=0)]
+    detail: ImageDetail | None = None
+    image_ref: Annotated[ThreadImageRef | None, Field(alias="imageRef")] = None
     type: Annotated[
         Literal["steerInlineImage"], Field(title="SteerInlineImageThreadTurnMetadataRecordType")
     ]
@@ -7321,8 +7370,11 @@ class GeneratedImageThreadTurnMetadataRecord(BaseModel):
     )
     failure: ImageGenerationFailure | None = None
     file_id: Annotated[str | None, Field(alias="fileId")] = None
+    generation_id: Annotated[str | None, Field(alias="generationId")] = None
     has_panorama_prompt: Annotated[bool | None, Field(alias="hasPanoramaPrompt")] = None
+    image_ref: Annotated[ThreadImageRef | None, Field(alias="imageRef")] = None
     saved_path: Annotated[LegacyAppPathString | None, Field(alias="savedPath")] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     status: str
     transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
     type: Annotated[
@@ -7502,46 +7554,6 @@ class ThreadUsageBreakdownGroup(BaseModel):
     reasoning_effort: Annotated[str | None, Field(alias="reasoningEffort")] = None
     speed: str | None = None
     total_tokens: Annotated[int | None, Field(alias="totalTokens")] = None
-
-
-class ThreadWakeupCancelReason(Enum):
-    model = "model"
-    user = "user"
-    interrupt = "interrupt"
-    limit = "limit"
-    failures = "failures"
-    replaced = "replaced"
-    completed = "completed"
-    thread_closed = "threadClosed"
-
-
-class ThreadWakeupChain(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    ends_at: Annotated[
-        int | None,
-        Field(
-            alias="endsAt",
-            description="Unix time in seconds; null before the chain's first wakeup.",
-        ),
-    ] = None
-    fired: Annotated[int, Field(ge=0)]
-    max_wakeups: Annotated[int, Field(alias="maxWakeups", ge=0)]
-
-
-class ThreadWakeupChange(Enum):
-    scheduled = "scheduled"
-    replaced = "replaced"
-    fired = "fired"
-    cancelled = "cancelled"
-    loop_started = "loopStarted"
-    loop_ended = "loopEnded"
-
-
-class ThreadWakeupOrigin(Enum):
-    model = "model"
-    loop = "loop"
 
 
 class TokenUsageBreakdown(BaseModel):
@@ -7928,62 +7940,14 @@ class WindowsWorldWritableWarningNotification(BaseModel):
     sample_paths: Annotated[list[str], Field(alias="samplePaths")]
 
 
-class WorkflowAgentCounts(BaseModel):
+class WorkspaceAnnouncement(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    awaiting_approval: Annotated[int, Field(alias="awaitingApproval", ge=0)]
-    completed: Annotated[int, Field(ge=0)]
-    null: Annotated[int, Field(description="Calls that resolved to null.", ge=0)]
-    queued: Annotated[int, Field(ge=0)]
-    running: Annotated[int, Field(ge=0)]
-
-
-class WorkflowAgentStateValue(Enum):
-    queued = "queued"
-    running = "running"
-    awaiting_approval = "awaitingApproval"
-    completed = "completed"
-
-
-class WorkflowAgentState(RootModel[WorkflowAgentStateValue | Literal["null"]]):
-    root: Annotated[
-        WorkflowAgentStateValue | Literal["null"], Field(description="State of one `agent()` call.")
-    ]
-
-
-class WorkflowPhase(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    finished: Annotated[int, Field(ge=0)]
-    started: Annotated[int, Field(ge=0)]
-    title: str
-
-
-class WorkflowResumeStats(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    from_: Annotated[str, Field(alias="from", description="Id of the run this one resumed.")]
-    served: Annotated[int, Field(description="Calls of this run answered from them.", ge=0)]
-    source_results: Annotated[
-        int,
-        Field(
-            alias="sourceResults",
-            description="Successful agent results in the source journal.",
-            ge=0,
-        ),
-    ]
-    unused: Annotated[int, Field(description="Source results no call of this run used yet.", ge=0)]
-
-
-class WorkflowRunStatus(Enum):
-    running = "running"
-    completed = "completed"
-    failed = "failed"
-    cancelled = "cancelled"
-    interrupted = "interrupted"
+    button_label: Annotated[str | None, Field(alias="buttonLabel")] = None
+    id: str
+    message: str
+    title: str | None = None
 
 
 class WorkspaceMessageType(Enum):
@@ -8254,6 +8218,9 @@ class BrowserUseRequirements(BaseModel):
     ] = None
     allow_history_access: Annotated[bool | None, Field(alias="allowHistoryAccess")] = None
     allow_webmcp: Annotated[bool | None, Field(alias="allowWebmcp")] = None
+    bypass_network_sandbox_policy: Annotated[
+        bool | None, Field(alias="bypassNetworkSandboxPolicy")
+    ] = None
     default_origin_policy: Annotated[
         BrowserUseOriginPolicy | None, Field(alias="defaultOriginPolicy")
     ] = None
@@ -9040,6 +9007,18 @@ class AccountWorkspaceMessagesReadRequest(BaseModel):
     params: Annotated[None, Field(None)] = None
 
 
+class AccountOrganizationMessagesDismissRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/organizationMessages/dismiss"],
+        Field(title="Account/organizationMessages/dismissRequestMethod"),
+    ]
+    params: DismissOrganizationMessageParams
+
+
 class AccountSendAddCreditsNudgeEmailRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9520,18 +9499,13 @@ class ExperimentalFeature(BaseModel):
     ]
 
 
-class ExperimentalFeatureListResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    data: list[ExperimentalFeature]
-    next_cursor: Annotated[
-        str | None,
+class ExperimentalFeatureState(RootModel[ExperimentalFeatureState1 | ExperimentalFeature]):
+    root: Annotated[
+        ExperimentalFeatureState1 | ExperimentalFeature,
         Field(
-            alias="nextCursor",
-            description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
+            description="`[name, stage, enabled, defaultEnabled]` when all display fields are null, otherwise the complete feature record."
         ),
-    ] = None
+    ]
 
 
 class ExternalAgentConfigImportHistoryRecordSuccessParams(BaseModel):
@@ -9687,6 +9661,10 @@ class FileUpdateChange(BaseModel):
     diff: str
     kind: PatchChangeKind
     path: str
+    path_uri: Annotated[
+        EnvironmentPathUri | None,
+        Field(alias="pathUri", description="Older servers omit this field."),
+    ] = None
 
 
 class InputImageFunctionCallOutputContentItem(BaseModel):
@@ -10093,6 +10071,7 @@ class ImageGenerationInputImage(BaseModel):
         populate_by_name=True,
     )
     path: LegacyAppPathString
+    path_uri: Annotated[EnvironmentPathUri | None, Field(alias="pathUri")] = None
     sha256: Annotated[
         str,
         Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
@@ -10520,6 +10499,7 @@ class OtelRequirements(BaseModel):
     log_sse_deltas: bool | None = None
     log_user_prompt: bool | None = None
     metrics_exporter: OtelExporter | None = None
+    resource_attributes: dict[str, Any] | None = None
     span_attributes: dict[str, Any] | None = None
     tool_result: OtelToolResultLogConfig | None = None
     trace_exporter: OtelExporter | None = None
@@ -11566,20 +11546,6 @@ class SubAgentSource(
     root: SubAgentSourceValue | ThreadSpawnSubAgentSource | OtherSubAgentSource
 
 
-class ThreadAgentWorktree(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    branch: Annotated[
-        str | None,
-        Field(
-            description="The agent branch that holds the agent's recorded changes; null until it exists."
-        ),
-    ] = None
-    path: Annotated[AbsolutePathBuf, Field(description="Root of the worktree.")]
-    status: ThreadAgentWorktreeStatus
-
-
 class ThreadForkParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11934,7 +11900,21 @@ class FileIdThreadItem(BaseModel):
         ),
     ] = None
     revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    saved_path: Annotated[
+        AbsolutePathBuf | None,
+        Field(
+            alias="savedPath",
+            description="Absolute spelling on the producing machine, which can run another OS.",
+        ),
+    ] = None
+    saved_path_display: Annotated[
+        str | None,
+        Field(
+            alias="savedPathDisplay",
+            description="Original spelling for display only when the file's machine is unknown and the legacy savedPath field cannot represent the path on this OS.",
+        ),
+    ] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -11983,7 +11963,21 @@ class ResultThreadItem(BaseModel):
         ),
     ] = None
     revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    saved_path: Annotated[
+        AbsolutePathBuf | None,
+        Field(
+            alias="savedPath",
+            description="Absolute spelling on the producing machine, which can run another OS.",
+        ),
+    ] = None
+    saved_path_display: Annotated[
+        str | None,
+        Field(
+            alias="savedPathDisplay",
+            description="Original spelling for display only when the file's machine is unknown and the legacy savedPath field cannot represent the path on this OS.",
+        ),
+    ] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -11998,37 +11992,6 @@ class ResultThreadItem(BaseModel):
 
 
 ImageGenerationThreadItem = ResultThreadItem
-
-
-class WorkflowThreadItem(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    completed_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="completedAtMs",
-            description="Unix timestamp in milliseconds when the item completed, if recorded.",
-        ),
-    ] = None
-    id: str
-    name: str
-    notification: Annotated[
-        str | None,
-        Field(
-            description="Completion notification delivered to the model; set once the run is terminal."
-        ),
-    ] = None
-    run_id: Annotated[str, Field(alias="runId")]
-    started_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="startedAtMs",
-            description="Unix timestamp in milliseconds when the item started, if recorded.",
-        ),
-    ] = None
-    status: WorkflowRunStatus
-    type: Annotated[Literal["workflow"], Field(title="WorkflowThreadItemType")]
 
 
 class ThreadListParams(BaseModel):
@@ -12566,47 +12529,6 @@ class ThreadUsage(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
-class ThreadWakeup(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    delay_seconds: Annotated[
-        int, Field(alias="delaySeconds", description="The effective delay in seconds.", ge=0)
-    ]
-    due: Annotated[bool, Field(description="Due and waiting for the thread to become idle.")]
-    due_at: Annotated[int, Field(alias="dueAt", description="Unix time in seconds.")]
-    id: str
-    origin: ThreadWakeupOrigin
-    prompt: Annotated[str | None, Field(description="The model's note for the wakeup.")] = None
-    reason: Annotated[
-        str | None, Field(description="Model-authored; control characters are replaced.")
-    ] = None
-    requested_delay_seconds: Annotated[int, Field(alias="requestedDelaySeconds", ge=0)]
-    scheduled_in_turn_id: Annotated[str | None, Field(alias="scheduledInTurnId")] = None
-
-
-class ThreadWakeupState(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    chain: ThreadWakeupChain
-    loop: ThreadLoop | None = None
-    wakeup: ThreadWakeup | None = None
-
-
-class ThreadWakeupUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    cancel_reason: Annotated[ThreadWakeupCancelReason | None, Field(alias="cancelReason")] = None
-    change: ThreadWakeupChange
-    state: ThreadWakeupState
-    thread_id: Annotated[str, Field(alias="threadId")]
-    turn_id: Annotated[
-        str | None, Field(alias="turnId", description="The turn a `fired` change started.")
-    ] = None
-
-
 class ToolsV2(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12681,86 +12603,6 @@ class WindowsSandboxSetupCompletedNotification(BaseModel):
     error: str | None = None
     mode: WindowsSandboxSetupMode
     success: bool
-
-
-class WorkflowAgent(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    agent_path: Annotated[
-        str | None,
-        Field(alias="agentPath", description="Agent path of the child thread, once spawned."),
-    ] = None
-    cached: Annotated[
-        bool | None,
-        Field(
-            description="Answered from the journal of the resumed run without starting an agent; sent only when true."
-        ),
-    ] = None
-    cached_tokens: Annotated[int, Field(alias="cachedTokens", ge=0)]
-    charged_tokens: Annotated[int, Field(alias="chargedTokens", ge=0)]
-    label: str | None = None
-    phase: str | None = None
-    reason: Annotated[str | None, Field(description="Why the call resolved to null.")] = None
-    seq: Annotated[int, Field(description="Call number in the script, starting at 1.", ge=0)]
-    state: WorkflowAgentState
-    thread_id: Annotated[str | None, Field(alias="threadId")] = None
-
-
-class WorkflowRun(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    agent_counts: Annotated[
-        WorkflowAgentCounts,
-        Field(alias="agentCounts", description="`agent()` calls of the run by state."),
-    ]
-    agents: Annotated[
-        list[WorkflowAgent] | None,
-        Field(description="Every `agent()` call; returned only by `thread/workflow/read`."),
-    ] = None
-    budget_tokens: Annotated[int | None, Field(alias="budgetTokens", ge=0)] = None
-    cached_tokens: Annotated[int, Field(alias="cachedTokens", ge=0)]
-    charged_tokens: Annotated[
-        int,
-        Field(
-            alias="chargedTokens",
-            description="Non-cached input plus output tokens of the run's agents.",
-            ge=0,
-        ),
-    ]
-    current_phase: Annotated[str | None, Field(alias="currentPhase")] = None
-    description: str
-    error: str | None = None
-    finished_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="finishedAtMs",
-            description="Unix time in milliseconds; null while the run is active.",
-        ),
-    ] = None
-    logs_tail: Annotated[
-        list[str], Field(alias="logsTail", description="The last `log()` lines of the script.")
-    ]
-    name: str
-    null_reasons: Annotated[
-        dict[str, int],
-        Field(alias="nullReasons", description="Calls that resolved to null, by reason."),
-    ]
-    phases: list[WorkflowPhase]
-    result_preview: Annotated[str | None, Field(alias="resultPreview")] = None
-    resume: Annotated[
-        WorkflowResumeStats | None,
-        Field(
-            description="How a run started with `resume_from` used the journal of its source run; absent for other runs."
-        ),
-    ] = None
-    revision: Annotated[int, Field(ge=0)]
-    run_id: Annotated[str, Field(alias="runId")]
-    started_at_ms: Annotated[
-        int, Field(alias="startedAtMs", description="Unix time in milliseconds.")
-    ]
-    status: WorkflowRunStatus
 
 
 class WorkspaceMessage(BaseModel):
@@ -13181,6 +13023,26 @@ class ErrorNotification(BaseModel):
     will_retry: Annotated[bool, Field(alias="willRetry")]
 
 
+class ExperimentalFeatureListResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    data: Annotated[
+        list[ExperimentalFeature], Field(description="Full feature records, empty in compact mode.")
+    ]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            alias="nextCursor",
+            description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
+        ),
+    ] = None
+    states: Annotated[
+        list[ExperimentalFeatureState] | None,
+        Field(description="Compact rows in catalog order. Omitted for a regular or empty page."),
+    ] = None
+
+
 class ExternalAgentConfigImportCompletedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13300,6 +13162,12 @@ class GetWorkspaceMessagesResponse(BaseModel):
             description="Whether the workspace-message backend route is available for this client.",
         ),
     ]
+    gateway: Annotated[
+        GatewayOrganizationMessageState | None,
+        Field(
+            description="Present only for enrolled gateway delivery; dismissal is local to CODEX_HOME."
+        ),
+    ] = None
     messages: Annotated[
         list[WorkspaceMessage],
         Field(description="Active workspace messages returned by the backend."),
@@ -13609,23 +13477,6 @@ class ThreadGoalUpdatedServerNotification(BaseModel):
     params: ThreadGoalUpdatedNotification
 
 
-class ThreadWakeupUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/wakeup/updated"], Field(title="Thread/wakeup/updatedNotificationMethod")
-    ]
-    params: ThreadWakeupUpdatedNotification
-
-
 class ThreadSettingsUpdatedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13842,6 +13693,13 @@ class AgentMessageThreadItem(BaseModel):
         ),
     ] = None
     delivery: AgentMessageDelivery | None = None
+    file_environment: Annotated[
+        MessageFileEnvironment | None,
+        Field(
+            alias="fileEnvironment",
+            description="File location captured with this message. Older history may lack this information.",
+        ),
+    ] = None
     id: str
     memory_citation: Annotated[MemoryCitation | None, Field(alias="memoryCitation")] = None
     moderation: AgentMessageModeration | None = None
@@ -13870,6 +13728,19 @@ class FunctionCallOutputThreadItem(BaseModel):
         ),
     ] = None
     id: str
+    is_steer: Annotated[
+        bool | None,
+        Field(
+            alias="isSteer",
+            description="A delivery to an active turn can be a prompt, but cannot open its summary.",
+        ),
+    ] = None
+    kind: Annotated[
+        FunctionCallOutputKind | None,
+        Field(
+            description="Sender-provided classification. Absent or null for unclassified outputs."
+        ),
+    ] = None
     name: str
     namespace: str | None = None
     output: FunctionCallOutputBody
@@ -13902,7 +13773,6 @@ class ThreadItem(
         | SleepThreadItem
         | FileIdThreadItem
         | ResultThreadItem
-        | WorkflowThreadItem
         | EnteredReviewModeThreadItem
         | ExitedReviewModeThreadItem
         | ContextCompactionThreadItem
@@ -13926,7 +13796,6 @@ class ThreadItem(
         | SleepThreadItem
         | FileIdThreadItem
         | ResultThreadItem
-        | WorkflowThreadItem
         | EnteredReviewModeThreadItem
         | ExitedReviewModeThreadItem
         | ContextCompactionThreadItem,
@@ -14001,13 +13870,13 @@ class TurnCompletedThreadTimelineEntry(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    completed_at: Annotated[int | None, Field(alias="completedAt")] = None
-    duration_ms: Annotated[int | None, Field(alias="durationMs")] = None
+    completed_at: int | None = None
+    duration_ms: int | None = None
     error: TurnError | None = None
     position: Annotated[int, Field(ge=0)]
-    started_at: Annotated[int | None, Field(alias="startedAt")] = None
+    started_at: int | None = None
     status: TurnStatus
-    turn_id: Annotated[str, Field(alias="turnId")]
+    turn_id: str
     type: Annotated[Literal["turnCompleted"], Field(title="TurnCompletedThreadTimelineEntryType")]
 
 
@@ -14080,14 +13949,6 @@ class ThreadTurnsListTurn(BaseModel):
         Field(alias="startedAt", description="Unix timestamp (in seconds) when the turn started."),
     ] = None
     status: TurnStatus
-
-
-class ThreadWorkflowUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    run: Annotated[WorkflowRun, Field(description="The run without `agents`.")]
-    thread_id: Annotated[str, Field(alias="threadId")]
 
 
 class BrowserUseToolSurface(BaseModel):
@@ -14190,6 +14051,12 @@ class TurnToolOutput(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    kind: Annotated[
+        FunctionCallOutputKind | None,
+        Field(
+            description="Delegation and automation prompts require string output. Only an opening prompt can appear in a turn summary. Omit or pass null for legacy detection."
+        ),
+    ] = None
     name: str
     namespace: str | None = None
     output: FunctionCallOutputBody
@@ -14338,6 +14205,13 @@ class ConfigRequirements(BaseModel):
     models: ModelsRequirements | None = None
     otel: OtelRequirements | None = None
     sqlite_home: Annotated[str | None, Field(alias="sqliteHome")] = None
+    workspace_announcements: Annotated[
+        list[WorkspaceAnnouncement] | None,
+        Field(
+            alias="workspaceAnnouncements",
+            description="Managed workspace announcements in display order.",
+        ),
+    ] = None
 
 
 class ConfigRequirementsReadResponse(BaseModel):
@@ -14605,23 +14479,6 @@ class ReviewStartResponse(BaseModel):
         str, Field(alias="reviewThreadId", description="The thread id supplied to `review/start`.")
     ]
     turn: Turn
-
-
-class ThreadWorkflowUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/workflow/updated"], Field(title="Thread/workflow/updatedNotificationMethod")
-    ]
-    params: ThreadWorkflowUpdatedNotification
 
 
 class TurnStartedServerNotification(BaseModel):
@@ -15147,7 +15004,7 @@ class ThreadTurnsListResponse(BaseModel):
         str | None,
         Field(
             alias="itemsRevision",
-            description='Opaque revision of the thread\'s persisted items. Only available with `itemsView: "notLoaded"`.\n\nTo reuse item pages across `thread/resume`, read this revision before fetching the items and again after both the item reads and resume finish. All three revisions, including the one returned by `thread/resume`, must be non-null and equal.\n\nAlways use fresh turn metadata. Only reuse items for the same range and output options.',
+            description="Opaque revision of the thread's persisted items. Available on `notLoaded` pages and eligible local experimental `summary` pages.\n\nTo reuse item pages across `thread/resume`, read this revision before fetching the items and again after both the item reads and resume finish. All three revisions, including the one returned by `thread/resume`, must be non-null and equal.\n\nThe same check permits reusing completed turns' summary items and saved records. Finish metadata continuations before the last read. Use fresh turn headers and cursors, and reuse records only for turns that remain completed. Require the same ordered turn IDs and output options.",
         ),
     ] = None
     next_cursor: Annotated[
@@ -15395,6 +15252,7 @@ class ClientRequest(
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
+        | AccountOrganizationMessagesDismissRequest
         | AccountSendAddCreditsNudgeEmailRequest
         | FeedbackUploadRequest
         | FeedbackSaveRequest
@@ -15508,6 +15366,7 @@ class ClientRequest(
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
+        | AccountOrganizationMessagesDismissRequest
         | AccountSendAddCreditsNudgeEmailRequest
         | FeedbackUploadRequest
         | FeedbackSaveRequest
@@ -15825,8 +15684,6 @@ class ServerNotification(
         | ThreadPredictionUpdatedServerNotification
         | ThreadGoalClearedServerNotification
         | ThreadQueueChangedServerNotification
-        | ThreadWorkflowUpdatedServerNotification
-        | ThreadWakeupUpdatedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
         | ThreadEnvironmentConnectedServerNotification
@@ -15918,8 +15775,6 @@ class ServerNotification(
         | ThreadPredictionUpdatedServerNotification
         | ThreadGoalClearedServerNotification
         | ThreadQueueChangedServerNotification
-        | ThreadWorkflowUpdatedServerNotification
-        | ThreadWakeupUpdatedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
         | ThreadEnvironmentConnectedServerNotification

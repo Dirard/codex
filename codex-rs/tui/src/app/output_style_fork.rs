@@ -52,13 +52,13 @@ impl App {
 
     /// R5.6: the primary thread, or an info message while there is none yet.
     fn output_style_thread_id(&mut self) -> Option<ThreadId> {
-        if self.primary_thread_id.is_none() {
+        if self.task_root.is_none() {
             self.chat_widget.add_info_message(
                 "Output styles are not available yet.".to_string(),
                 Some("Wait for the session to start, then run /output-style again.".to_string()),
             );
         }
-        self.primary_thread_id
+        self.root_thread_id()
     }
 
     fn spawn_output_style_list(&self, app_server: &AppServerSession, thread_id: ThreadId) {

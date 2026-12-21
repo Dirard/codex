@@ -51,10 +51,8 @@ fn experimental_features_keep_following_choice_at_wrap_boundary() {
 #[test]
 fn experimental_features_display_metadata() {
     for feature in [
-        Feature::AnalyticsPlanHistory,
         Feature::LoginShellPackagePath,
         Feature::RespectSystemProxy,
-        Feature::TuiMultiBackend,
         // Fork: Experimental stages of the fork's features (fork-features-experimental R2.1).
         Feature::ExecExitNotifications,
         Feature::Workflows,
@@ -113,6 +111,7 @@ fn experimental_features_discovery_preserves_server_order_and_accepts_new_keys()
         .send(Ok(vec![
             server_feature("network_proxy"),
             server_feature("future_feature"),
+            server_feature("analytics_plan_history"),
             server_feature("worktrees"),
             server_feature("realtime_conversation"),
             server_feature("tui_extensions_statusline"),

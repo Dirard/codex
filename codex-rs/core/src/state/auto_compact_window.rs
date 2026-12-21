@@ -43,7 +43,6 @@ enum AutoCompactWindowPrefill {
 pub(super) struct AutoCompactWindow {
     window_number: u64,
     ids: AutoCompactWindowIds,
-    new_context_window_requested: bool,
     /// Absolute input-token baseline for the current compaction window.
     ///
     /// `body_after_prefix` subtracts this from later active-context usage. It is
@@ -59,7 +58,6 @@ impl AutoCompactWindow {
         Self {
             window_number: 0,
             ids,
-            new_context_window_requested: false,
             prefill_input_tokens: None,
             token_budget_reminder_delivered: false,
             auto_compact_fallback_delivered: false,
@@ -87,7 +85,6 @@ impl AutoCompactWindow {
         self.window_number = self.window_number.saturating_add(1);
         self.ids.previous_window_id = Some(std::mem::replace(&mut self.ids.window_id, window_id));
         self.prefill_input_tokens = None; // Fork: a new window starts with a fresh baseline (F4).
-        self.new_context_window_requested = false;
         self.token_budget_reminder_delivered = false;
         self.auto_compact_fallback_delivered = false;
         (self.window_number, self.ids.clone())
@@ -117,7 +114,6 @@ impl AutoCompactWindow {
         self.window_number = prepared.window_number;
         self.ids = prepared.ids;
         self.prefill_input_tokens = None;
-        self.new_context_window_requested = false;
         self.token_budget_reminder_delivered = false;
         self.auto_compact_fallback_delivered = false;
         true
@@ -129,16 +125,6 @@ impl AutoCompactWindow {
 
     pub(super) fn claim_auto_compact_fallback(&mut self) -> bool {
         !std::mem::replace(&mut self.auto_compact_fallback_delivered, true)
-    }
-
-    pub(super) fn request_new_context_window(&mut self) {
-        self.new_context_window_requested = true;
-    }
-
-    pub(super) fn take_new_context_window_request(&mut self) -> bool {
-        let requested = self.new_context_window_requested;
-        self.new_context_window_requested = false;
-        requested
     }
 
     /// Records the request-input side of the first server usage sample. The
@@ -224,10 +210,6 @@ mod tests {
         assert!(!window.claim_token_budget_reminder());
         assert!(window.claim_auto_compact_fallback());
         assert!(!window.claim_auto_compact_fallback());
-        window.request_new_context_window();
-        assert!(window.take_new_context_window_request());
-        assert!(!window.take_new_context_window_request());
-        window.request_new_context_window();
         let next_window_id = ContextWindowId::new_uuid_v7();
         let (window_number, ids) = window.advance(next_window_id.clone());
         assert_eq!(window_number, 4);
@@ -237,7 +219,6 @@ mod tests {
         assert_eq!(ids.previous_window_id.as_ref(), Some(&restored_window_id));
         assert_eq!(ids.window_id, next_window_id);
         assert_ne!(ids.window_id, restored_window_id);
-        assert!(!window.take_new_context_window_request());
         assert!(window.claim_token_budget_reminder());
         assert!(window.claim_auto_compact_fallback());
 

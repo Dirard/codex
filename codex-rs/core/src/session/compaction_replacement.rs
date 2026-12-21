@@ -6,10 +6,14 @@ use super::session::Session;
 use super::turn_context::TurnContext;
 use crate::compact;
 use crate::compact::CompactedHistoryMetadata;
+use crate::context::ContextualUserFragment;
+use crate::context::DeveloperInstructions;
+use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::state::SessionState;
 use codex_history::ResponseItemEnvelope;
 use codex_login::AuthOwner;
+use codex_prompts::ResolvedModelMessages;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ResponseItem;
@@ -58,7 +62,6 @@ impl<'a> PrefixCompactionInstallation<'a> {
         let current = state.history.annotated_items();
         let suffix = &current[self.prefix.len..];
         let initial_context = self.initial_context;
-        // The unchanged suffix already contains updates through this baseline.
         let previous = state.history.world_state_baseline();
         // A retained suffix may use short paths assigned by the old prefix. If the
         // rebuilt prefix changed their meaning we cannot safely splice the two.
@@ -87,9 +90,27 @@ impl<'a> PrefixCompactionInstallation<'a> {
                 .into_iter()
                 .map(ResponseItemEnvelope::new),
         );
-        items.extend_from_slice(suffix);
-        // Fork: validate the complete prepared replacement, including the live suffix and the
-        // retained active input context, before advancing the compaction window or mutating
+        let mut retained = suffix
+            .iter()
+            .filter(|entry| !matches!(entry.item, ResponseItem::Reasoning { .. }))
+            .peekable();
+        // Frame only the newer conversation, leaving rebuilt context outside the pair.
+        let framing = ResolvedModelMessages::from_model(self.model_info)
+            .async_compaction_framing()
+            .filter(|_| retained.peek().is_some());
+        let instruction = |text: &str| {
+            let item = ContextualUserFragment::into(DeveloperInstructions::new(text));
+            ResponseItemEnvelope::new(item)
+        };
+        if let Some((before, _)) = framing {
+            items.push(instruction(before));
+        }
+        items.extend(retained.cloned());
+        if let Some((_, after)) = framing {
+            items.push(instruction(after));
+        }
+        // Fork: validate the complete prepared replacement, including the framed live suffix and
+        // the retained active input context, before advancing the compaction window or mutating
         // history (docs/fork/02-compaction-context.md F3).
         if super::fork_compaction::prepared_candidate_overflows(
             &items,
@@ -105,6 +126,10 @@ impl<'a> PrefixCompactionInstallation<'a> {
         for section_id in self.reset_world_state_sections {
             world_state_baseline.remove_section(section_id);
         }
+        TopLevelToolsState::prune_withdrawals(
+            &mut world_state_baseline,
+            items.iter().map(|entry| &entry.item),
+        );
         // Prefix replacement already retains all edits in the live suffix.
         let input_goal_ids = Default::default();
         let (window_number, window_ids) = state.advance_auto_compact_window();
@@ -138,18 +163,18 @@ impl Session {
             codex_protocol::protocol::AdditionalContextEntry,
         >,
     ) -> Vec<ResponseItemEnvelope> {
-        let section = crate::context::world_state::AdditionalContextState::new(
+        let mut input = crate::context::world_state::WorldState::default();
+        input.add_section(crate::context::world_state::AdditionalContextState::new(
             &values,
             /*tool_outputs*/ false,
             &turn_context.session_telemetry,
             &self.context_ids,
+        ));
+        let (snapshot, updates, patch) = self.state.lock().await.history.render_input_world_state(
+            &input,
+            self.thread_id(),
+            turn_context,
         );
-        let (snapshot, updates, patch) = self
-            .state
-            .lock()
-            .await
-            .history
-            .render_input_world_state(section);
         self.commit_world_state(snapshot, patch).await;
         crate::context_manager::updates::merge_world_state_updates(updates)
             .into_iter()

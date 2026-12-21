@@ -26,22 +26,23 @@ impl App {
     /// Restore the displayed local conversation, including when its sidebar has focus.
     pub(super) async fn terminal_resume_candidate(
         &self,
-    ) -> Option<tokio::sync::MappedMutexGuard<'_, ThreadSessionState>> {
+    ) -> Option<(tokio::sync::MappedMutexGuard<'_, ThreadSessionState>, bool)> {
         let id = self.sidebar_parent()?;
         if self.app_server_target.uses_remote_workspace()
             || self.is_offline()
             || self.should_attach_live_thread_for_selection(id)
-            || self.threads.agent_navigation.is_parent_owned(id)
+            || self.agents().is_parent_owned(id)
             || self.chat_widget.thread_id() != self.current_displayed_thread_id()
             || (self.chat_widget.thread_id() == Some(id) && self.chat_widget.is_read_only_view())
             || self.threads.overview.removed_threads.contains(&id)
-            || self.threads.overview.pending_archives.contains_key(&id)
+            || self.threads.overview.is_archiving(&id)
         {
             return None;
         }
         // A worker can briefly hold the store. Contention must not withdraw
         // a verified resume record or discard a pending save check.
         let store = self.root_channel()?.store.lock().await;
+        let running = store.active_turn_id().is_some();
         tokio::sync::MutexGuard::try_map(store, |store| {
             store.session.as_mut().filter(|session| {
                 session.thread_id == id
@@ -54,6 +55,7 @@ impl App {
             })
         })
         .ok()
+        .map(|session| (session, running))
     }
 
     pub(super) async fn finish_pending_archives(
@@ -61,9 +63,14 @@ impl App {
         deadline: tokio::time::Instant,
     ) -> Vec<String> {
         let mut warnings = Vec::new();
-        for (thread_id, outcome) in self.threads.overview.pending_archives.drain() {
-            match tokio::time::timeout_at(deadline, outcome).await {
-                Ok(Ok(Ok(()))) => {}
+        for (key, mut archive) in self.threads.overview.pending_archives.drain() {
+            let thread_id = key.thread_id;
+            match tokio::time::timeout_at(deadline, archive.outcome).await {
+                Ok(Ok(Ok(detached))) => {
+                    archive.targets.extend(detached);
+                    let removed = archive.targets.difference(&archive.restored);
+                    self.threads.overview.removed_threads.extend(removed);
+                }
                 Ok(Ok(Err(error))) => {
                     warnings.push(format!("Failed to archive thread {thread_id}: {error}"));
                 }
@@ -78,21 +85,19 @@ impl App {
 
     pub(super) async fn exit_info(&self, exit_reason: ExitReason) -> AppExitInfo {
         let displayed_thread_id = self.chat_widget.thread_id();
-        let displayed = displayed_thread_id.or(self.primary_thread_id);
+        let displayed = displayed_thread_id.or(self.root_thread_id());
         let (thread_id, thread_name, rollout_path) =
             if matches!(self.app_server_target, AppServerTarget::Embedded)
-                && displayed.is_some_and(|id| self.threads.agent_navigation.is_parent_owned(id))
+                && displayed.is_some_and(|id| self.agents().is_parent_owned(id))
             {
-                let root = self.root_session().await.filter(|session| {
-                    !self
-                        .threads
-                        .agent_navigation
-                        .is_parent_owned(session.thread_id)
-                });
+                let root = self
+                    .root_session()
+                    .await
+                    .filter(|session| !self.agents().is_parent_owned(session.thread_id));
                 let (name, path) = root
                     .map(|session| (session.thread_name, session.rollout_path))
                     .unwrap_or_default();
-                (self.primary_thread_id.or(displayed), name, path)
+                (self.root_thread_id().or(displayed), name, path)
             } else {
                 (
                     displayed,
@@ -100,6 +105,7 @@ impl App {
                     self.chat_widget.rollout_path(),
                 )
             };
+        let thread_id = thread_id.filter(|id| !self.threads.overview.removed_threads.contains(id));
         let disconnect_info = thread_id.and_then(|thread_id| {
             let command = match &self.app_server_target {
                 AppServerTarget::Embedded | AppServerTarget::Cloud => return None,

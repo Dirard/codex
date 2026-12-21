@@ -76,7 +76,7 @@ impl Session {
     /// as mail that asks for a turn (review 2026-10-27, P3-4). A session that is shutting
     /// down does not wake (R2.5).
     async fn wake_for_background_notification(self: &Arc<Self>) {
-        if self.state.lock().await.shutting_down
+        if self.shutting_down.is_cancelled()
             || !self.should_wake_on_background_notifications().await
         {
             return;
@@ -150,7 +150,7 @@ impl Session {
     /// Like a terminal notification it does not start a turn after the user's interrupt or in
     /// Plan mode, not even through other pending work (review 2026-10-27, P3-4).
     pub(crate) async fn deliver_workflow_notification(self: &Arc<Self>, body: String) {
-        if self.state.lock().await.shutting_down {
+        if self.shutting_down.is_cancelled() {
             return;
         }
         self.input_queue
@@ -163,7 +163,7 @@ impl Session {
         }
     }
 
-    /// Fork hook of `on_task_finished` and `handle_task_abort`, before the turn's terminal
+    /// Fork hook of `on_task_finished` and `finish_abort`, before the turn's terminal
     /// event: an output watch that still waits for its first matching line waits from the end
     /// of the turn that started it, completed or interrupted, so the time the model kept
     /// working does not use up the wait, and a later turn does not extend it (R6.14, tails
@@ -315,9 +315,9 @@ impl CodexThread {
             .collect();
         let notification_queued = self.session.should_wake_on_background_notifications().await;
         let (active_turn_id, turn_starting) = match self.session.active_turn.lock().await.as_ref() {
-            Some(turn) => match &turn.task {
+            Some(turn) => match turn.task() {
                 Some(task) => (Some(task.turn_context.sub_id.clone()), false),
-                None => (None, turn.finishing.is_none()),
+                None => (None, !turn.is_finishing()),
             },
             None => (None, false),
         };

@@ -45,8 +45,29 @@ const BWRAP_DEV_SYMLINKS: [&str; 5] = [
 
 const DENY_DEV_SYMLINK_ARG: &str = "--deny-dev-symlink";
 
+/// The bubblewrap `/dev` symlink that `path` names or goes through.
+fn bwrap_symlink(path: &Path) -> Option<&'static Path> {
+    BWRAP_DEV_SYMLINKS
+        .into_iter()
+        .map(Path::new)
+        .find(|symlink| path.starts_with(symlink))
+}
+
+/// Whether the filesystem plan may resolve a deny path to the host object behind it.
+///
+/// The target of a `/dev` symlink is a procfs entry of the process that resolves it, here the
+/// launcher: its own descriptors, or whatever its stdin is redirected to. Denying that target
+/// would mask an unrelated object, and the plan rejects any `/proc` denial under a fresh procfs.
+pub(super) fn has_physical_target(path: &Path) -> bool {
+    bwrap_symlink(path).is_none()
+}
+
 /// Leaves a deny path through one of bubblewrap's `/dev` symlinks to the inner stage, when the
 /// sandbox `/dev` there is bubblewrap's own tmpfs.
+///
+/// The denial waits in `BwrapArgs::args`, which a filesystem plan otherwise leaves empty, until
+/// `add_inner_stage_args` moves it to the command. A plan rendered without that step hands
+/// bubblewrap an unknown option, so the denial fails closed instead of disappearing.
 ///
 /// A path below such a symlink denies the whole symlink: its procfs target cannot be masked
 /// more narrowly. A writable root at the symlink or above it, other than `/`, puts the host
@@ -58,11 +79,7 @@ pub(super) fn defer_denial(
     unreadable_root: &Path,
     allowed_write_paths: &[PathBuf],
 ) -> bool {
-    let Some(symlink) = BWRAP_DEV_SYMLINKS
-        .into_iter()
-        .map(Path::new)
-        .find(|symlink| unreadable_root.starts_with(symlink))
-    else {
+    let Some(symlink) = bwrap_symlink(unreadable_root) else {
         return false;
     };
     if allowed_write_paths
@@ -71,22 +88,22 @@ pub(super) fn defer_denial(
     {
         return false;
     }
-    if !bwrap_args
-        .dev_symlink_denials
-        .iter()
-        .any(|denied| denied == symlink)
-    {
-        bwrap_args.dev_symlink_denials.push(symlink.to_path_buf());
+    let symlink = path_to_string(symlink);
+    if !bwrap_args.args.contains(&symlink) {
+        bwrap_args
+            .args
+            .extend([DENY_DEV_SYMLINK_ARG.to_string(), symlink]);
     }
     true
 }
 
-/// Hands deferred denials to the inner stage, the only code that can enforce them.
+/// Hands the denials that `defer_denial` left in the plan's arguments to the inner stage, the
+/// only code that can enforce them.
 pub(super) fn add_inner_stage_args(
     mut command: Vec<String>,
-    denials: &[PathBuf],
+    denial_args: &[String],
 ) -> Result<Vec<String>> {
-    let Some(denied) = denials.first() else {
+    let [_, denied, ..] = denial_args else {
         return Ok(command);
     };
     if !command
@@ -96,14 +113,10 @@ pub(super) fn add_inner_stage_args(
         .any(|arg| arg == "--apply-seccomp-then-exec")
     {
         return Err(CodexErr::Fatal(format!(
-            "cannot enforce sandbox deny-read path {} without the inner sandbox stage",
-            denied.display()
+            "cannot enforce sandbox deny-read path {denied} without the inner sandbox stage"
         )));
     }
-    let args = denials
-        .iter()
-        .flat_map(|denied| [DENY_DEV_SYMLINK_ARG.to_string(), path_to_string(denied)]);
-    command.splice(1..1, args);
+    command.splice(1..1, denial_args.iter().cloned());
     Ok(command)
 }
 

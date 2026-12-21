@@ -9,7 +9,6 @@
 
 use crate::config::Config;
 use crate::environment_selection::TurnEnvironmentSnapshot;
-use crate::environment_selection::TurnEnvironmentState;
 use crate::session::turn_context::TurnEnvironment;
 use codex_features::AgentIsolation;
 use codex_features::AgentWorktreeBase;
@@ -713,53 +712,44 @@ impl TurnEnvironmentSnapshot {
         worktree_root: &AbsolutePathBuf,
         cwd: &AbsolutePathBuf,
     ) -> Result<Self, String> {
+        if self
+            .starting()
+            .any(|starting| starting.selection.environment_id == environment_id)
+        {
+            return Err(format!(
+                "environment {environment_id} is still starting; retry once it is ready"
+            ));
+        }
         let mut found = false;
-        let environments = self
-            .environments
-            .iter()
-            .map(|environment| match environment {
-                TurnEnvironmentState::Ready(ready)
-                    if ready.selection.environment_id == environment_id =>
-                {
-                    found = true;
-                    let mut ready = ready.clone();
-                    let selection = &mut ready.selection;
-                    selection.cwd = PathUri::from_abs_path(cwd);
-                    selection.workspace_roots = rebase_workspace_root_uris(
-                        &selection.workspace_roots,
-                        source_root,
-                        worktree_root,
-                    )?;
-                    if let EnvironmentConfigState::Ready(config) = &mut selection.config {
-                        config.workspace_roots = rebase_workspace_root_uris(
-                            &config.workspace_roots,
-                            source_root,
-                            worktree_root,
-                        )?;
-                        config.permission_profile = rebase_permission_snapshot(
-                            &config.permission_profile,
-                            source_root,
-                            worktree_root,
-                        )?;
-                    }
-                    Ok(TurnEnvironmentState::Ready(ready))
-                }
-                TurnEnvironmentState::Starting(starting)
-                    if starting.selection.environment_id == environment_id =>
-                {
-                    Err(format!(
-                        "environment {environment_id} is still starting; retry once it is ready"
-                    ))
-                }
-                other => Ok(other.clone()),
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let rebased = self.fork_try_update_ready(|environment| {
+            let selection = &mut environment.selection;
+            if selection.environment_id != environment_id {
+                return Ok(());
+            }
+            found = true;
+            selection.cwd = PathUri::from_abs_path(cwd);
+            selection.workspace_roots =
+                rebase_workspace_root_uris(&selection.workspace_roots, source_root, worktree_root)?;
+            if let EnvironmentConfigState::Ready(config) = &mut selection.config {
+                config.workspace_roots = rebase_workspace_root_uris(
+                    &config.workspace_roots,
+                    source_root,
+                    worktree_root,
+                )?;
+                config.permission_profile = rebase_permission_snapshot(
+                    &config.permission_profile,
+                    source_root,
+                    worktree_root,
+                )?;
+            }
+            Ok::<(), String>(())
+        })?;
         if !found {
             return Err(format!(
                 "environment {environment_id} is not available for the agent worktree"
             ));
         }
-        Ok(Self { environments })
+        Ok(rebased)
     }
 }
 

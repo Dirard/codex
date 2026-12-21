@@ -7,7 +7,6 @@
 use crate::config::Config;
 use crate::config::ExplorerProfileConfig;
 use crate::environment_selection::TurnEnvironmentSnapshot;
-use crate::environment_selection::TurnEnvironmentState;
 use codex_config::Constrained;
 use codex_config::ConstraintError;
 use codex_config::RequirementSource;
@@ -262,27 +261,6 @@ pub(crate) fn cap_outgoing_message(
 /// MCP servers run outside the Codex sandbox, and a tool that needs no approval (an
 /// auto-approved server, a non-destructive hint, a remembered approval) would otherwise run
 /// with the server's own access. A tool without the annotation counts as writing.
-/// Why an MCP call is skipped: the app configuration blocks it first; otherwise a read-only
-/// explorer calls only MCP tools annotated `readOnlyHint: true` (R2.8).
-pub(crate) fn mcp_call_blocked_message(
-    app_blocked: bool,
-    turn_context: &crate::session::turn_context::TurnContext,
-    server: &str,
-    tool: &str,
-    annotations: Option<&rmcp::model::ToolAnnotations>,
-) -> Option<String> {
-    if app_blocked {
-        return Some("MCP tool call blocked by app configuration".to_string());
-    }
-    mcp_tool_denial(
-        &turn_context.config,
-        &turn_context.session_source,
-        server,
-        tool,
-        annotations,
-    )
-}
-
 pub(crate) fn mcp_tool_denial(
     config: &Config,
     source: &SessionSource,
@@ -405,21 +383,17 @@ impl TurnEnvironmentSnapshot {
     ///
     /// Used by `explorer_profile` to judge a worktree by the explorer's read-only access.
     pub(crate) fn with_environment_configs(&self, update: impl Fn(&mut EnvironmentConfig)) -> Self {
-        let environments = self
-            .environments
-            .iter()
-            .map(|environment| match environment {
-                TurnEnvironmentState::Ready(ready) => {
-                    let mut ready = ready.clone();
-                    if let EnvironmentConfigState::Ready(config) = &mut ready.selection.config {
-                        update(config);
-                    }
-                    TurnEnvironmentState::Ready(ready)
+        let updated: Result<Self, std::convert::Infallible> =
+            self.fork_try_update_ready(|environment| {
+                if let EnvironmentConfigState::Ready(config) = &mut environment.selection.config {
+                    update(config);
                 }
-                other => other.clone(),
-            })
-            .collect();
-        Self { environments }
+                Ok(())
+            });
+        match updated {
+            Ok(snapshot) => snapshot,
+            Err(never) => match never {},
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::bwrap::BwrapOptions;
-use crate::bwrap::create_bwrap_command_args;
+// Renders the mounts into `args`, so the tests see every mount destination.
+use crate::bwrap::tests::create_bwrap_command_args;
 use codex_protocol::protocol::FileSystemAccessMode;
 use codex_protocol::protocol::FileSystemPath;
 use codex_protocol::protocol::FileSystemSandboxEntry;
@@ -38,10 +39,12 @@ fn denied_dev_symlinks_reach_inner_stage_instead_of_mounts() {
 
     let separator = args.iter().position(|arg| arg == "--").expect("separator");
     assert!(
-        !args[..separator]
-            .iter()
-            .any(|arg| arg.starts_with("/dev/fd") || arg.starts_with("/dev/stderr")),
-        "bubblewrap cannot mount over its own /dev symlinks: {args:#?}"
+        !args[..separator].iter().any(|arg| {
+            ["/dev/fd", "/dev/stderr", "/proc/"]
+                .iter()
+                .any(|denied| arg.starts_with(denied))
+        }),
+        "bubblewrap cannot mount over its own /dev symlinks or their targets: {args:#?}"
     );
     assert_eq!(
         args[separator + 1..],

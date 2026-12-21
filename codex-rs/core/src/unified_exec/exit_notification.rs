@@ -789,7 +789,7 @@ impl ExitNotifier {
     ) -> Option<Arc<Self>> {
         (process_stored && request.notify.enabled).then(|| {
             Self::with_request(
-                request.process_id,
+                request.reservation.id(),
                 request.prepared.hook_command.clone(),
                 started_at,
                 request.notify.requested(),
@@ -1448,7 +1448,7 @@ impl super::UnifiedExecProcessManager {
             if !releasable {
                 return;
             }
-            store.remove(process_id)
+            store.processes.remove(&process_id)
         };
         if let Some(entry) = removed {
             entry.process.cancellation_token().cancel();

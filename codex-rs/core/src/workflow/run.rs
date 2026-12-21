@@ -843,6 +843,7 @@ pub(crate) async fn check_script_syntax(session: &Session, body: &str) -> Result
     let request = ExecuteRequest {
         tool_call_id: "workflow-syntax-check".to_string(),
         enabled_tools: Vec::new(),
+        namespace_instructions: Default::default(),
         source: format!("const body = {body};\n{SYNTAX_CHECK_SOURCE}"),
         yield_time_ms: Some(SYNTAX_CHECK_YIELD_MS),
         max_output_tokens: Some(1_000),
@@ -884,6 +885,7 @@ async fn drive_cell(
     let request = ExecuteRequest {
         tool_call_id: format!("workflow-{}", run.id),
         enabled_tools: host_tool_definitions(),
+        namespace_instructions: Default::default(),
         source,
         yield_time_ms: Some(CELL_YIELD_TIME_MS),
         max_output_tokens: Some(1_000),

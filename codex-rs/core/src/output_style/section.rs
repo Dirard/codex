@@ -63,14 +63,22 @@ impl OutputStyleOverride {
 }
 
 /// The style the model should follow in `session` now: the thread's selection, else the
-/// selection of `config`, the thread's config (R4.2). Callers apply R3.5 themselves.
+/// selection of `config`, the thread's config (R4.2). An explicitly isolated thread takes no
+/// configured prompts (upstream #67973), so only its own selection counts there. Callers
+/// apply R3.5 themselves.
 pub(crate) fn selection_for_session(session: &Session, config: &Config) -> OutputStyleSelection {
     session
         .services
         .thread_extension_data
         .get::<OutputStyleOverride>()
         .and_then(|selection| selection.get())
-        .unwrap_or_else(|| config.output_style.selection.clone())
+        .unwrap_or_else(|| {
+            if session.isolation == codex_extension_api::SessionIsolation::Explicit {
+                OutputStyleSelection::Default
+            } else {
+                config.output_style.selection.clone()
+            }
+        })
 }
 
 /// Use case 3 "Стиль в контексте модели: раздел world-state `output_style`"

@@ -342,7 +342,14 @@ impl LocalAgentRuntime {
             return Ok(());
         };
         let membership = self.admit_start().map_err(|err| err.to_string())?;
-        match state.try_evict_v2_thread(thread, &membership).await {
+        match state
+            .try_evict_v2_thread(
+                thread,
+                &membership,
+                crate::ThreadEvictionPolicy::Standard,
+            )
+            .await
+        {
             Ok(super::ThreadEvictionOutcome::Evicted | super::ThreadEvictionOutcome::NotCurrent) => {
                 Ok(())
             }

@@ -15,24 +15,19 @@ impl Session {
     /// leave them in the thread queue, with their wake: they would record a waking
     /// notification without a model step, and an abort would drop it (background-exec R3.8,
     /// dynamic workflow R7.7). Returns the pending items and the task input.
-    pub(crate) async fn fork_drain_task_input(
+    pub(crate) fn fork_drain_task_input(
         &self,
         task_kind: TaskKind,
         mut input: Vec<TurnInput>,
     ) -> (Vec<TurnInput>, Vec<TurnInput>) {
-        let take_background_notifications = task_kind == TaskKind::Regular;
-        let (mut pending_items, _) = self
-            .input_queue
-            .drain_mailbox_input_items_for_task(take_background_notifications)
-            .await;
-        if take_background_notifications && !input.is_empty() {
-            let (notifications, rest): (Vec<_>, Vec<_>) =
-                pending_items.into_iter().partition(|item| {
-                    matches!(item, TurnInput::ResponseItem(envelope)
-                    if crate::context::is_background_notification_item(&envelope.item))
-                });
-            pending_items = rest;
-            input.splice(0..0, notifications);
+        let mut pending_items = self.input_queue.drain_mailbox_input_items();
+        if task_kind == TaskKind::Regular {
+            let notifications = self.input_queue.fork_take_background_notifications();
+            if input.is_empty() {
+                pending_items.extend(notifications);
+            } else {
+                input.splice(0..0, notifications);
+            }
         }
         (pending_items, input)
     }

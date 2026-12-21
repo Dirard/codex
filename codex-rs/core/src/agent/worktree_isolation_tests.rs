@@ -847,7 +847,7 @@ async fn concurrent_reloads_restore_a_worktree_once() {
 // ---------------------------------------------------------------------------------------------
 
 /// A ready environment with `id`, local or behind a remote executor.
-fn ready_environment(id: &str, remote: bool) -> crate::environment_selection::TurnEnvironmentState {
+fn ready_environment(id: &str, remote: bool) -> TurnEnvironment {
     use codex_protocol::models::PermissionProfile;
     use codex_protocol::protocol::EnvironmentConfig;
     use codex_protocol::protocol::TurnEnvironmentSelection;
@@ -869,7 +869,7 @@ fn ready_environment(id: &str, remote: bool) -> crate::environment_selection::Tu
         network_policy: None,
         selected_capability_roots: Vec::new(),
     };
-    crate::environment_selection::TurnEnvironmentState::Ready(TurnEnvironment::new(
+    TurnEnvironment::new(
         TurnEnvironmentSelection {
             selected_capability_roots: Default::default(),
             environment_id: id.to_string(),
@@ -880,14 +880,14 @@ fn ready_environment(id: &str, remote: bool) -> crate::environment_selection::Tu
         crate::environment_selection::EnvironmentConfigOrigin::Thread,
         environment,
         /*shell*/ None,
-    ))
+    )
 }
 
 /// R2.5, R2.6: each unsupported environment is named, a remote executor as such, and every
 /// refusal says how to spawn instead.
 #[tokio::test]
 async fn unavailable_environments_name_the_remote_executor() {
-    let snapshot = |environments| TurnEnvironmentSnapshot { environments };
+    let snapshot = TurnEnvironmentSnapshot::fork_ready_for_test;
     let remote = isolation_environment_unavailable(&snapshot(vec![ready_environment(
         "devbox", /*remote*/ true,
     )]));

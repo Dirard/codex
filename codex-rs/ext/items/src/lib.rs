@@ -33,6 +33,10 @@ pub mod workflow;
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
 #[serde(tag = "kind")]
 #[ts(tag = "kind")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The optional boxed file URI adds one pointer to the existing image item; boxing the variant would change the Rust API."
+)]
 pub enum ExtensionItem {
     #[serde(rename = "image_gen.generation")]
     #[ts(rename = "image_gen.generation")]

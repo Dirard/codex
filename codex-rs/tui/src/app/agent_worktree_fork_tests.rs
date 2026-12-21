@@ -33,22 +33,21 @@ async fn subagents_show_agent_worktrees() {
     ))
     .await
     .expect("embedded app server");
-    app.primary_thread_id = Some(thread(ROOT));
-    app.threads.agent_navigation = AgentNavigationState::default();
+    app.bind_task_root(thread(ROOT));
+    *app.agents_mut() = AgentNavigationState::default();
     for (id, path) in [
         ("00000000-0000-0000-0000-000000000201", "/root/top"),
         ("00000000-0000-0000-0000-000000000202", "/root/bottom"),
         ("00000000-0000-0000-0000-000000000203", "/root/shared"),
     ] {
-        app.threads
-            .agent_navigation
+        app.agents_mut()
             .record_sub_agent_activity(SubAgentActivityDisplay {
                 thread_id: thread(id),
                 agent_path: path.to_string(),
                 is_running_hint: true,
             });
     }
-    app.threads.agent_navigation.fork_worktrees.insert(
+    app.agents_mut().fork_worktrees.insert(
         thread("00000000-0000-0000-0000-000000000201"),
         worktree(
             "/home/u/.codex/worktrees/6d88/demo",
@@ -56,7 +55,7 @@ async fn subagents_show_agent_worktrees() {
             ThreadAgentWorktreeStatus::Changed,
         ),
     );
-    app.threads.agent_navigation.fork_worktrees.insert(
+    app.agents_mut().fork_worktrees.insert(
         thread("00000000-0000-0000-0000-000000000202"),
         worktree(
             "/home/u/.codex/worktrees/1f2e/demo",

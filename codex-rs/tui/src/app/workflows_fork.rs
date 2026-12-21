@@ -55,7 +55,7 @@ impl App {
             WorkflowsEvent::OpenList => {
                 // Q35: runs live on the session's root thread, not on the agent being watched.
                 let Some(thread_id) = self
-                    .primary_thread_id
+                    .root_thread_id()
                     .or_else(|| self.current_displayed_thread_id())
                 else {
                     self.chat_widget.add_info_message(
@@ -206,18 +206,11 @@ impl App {
         if !self.config.features.enabled(Feature::Workflows) {
             return None;
         }
-        PickerLayout::build(
-            self.threads
-                .agent_navigation
-                .picker_row_ids
-                .iter()
-                .map(|thread_id| {
-                    self.threads
-                        .agent_navigation
-                        .get(thread_id)
-                        .and_then(|entry| entry.agent_path.as_deref())
-                }),
-        )
+        PickerLayout::build(self.agents().picker_row_ids.iter().map(|thread_id| {
+            self.agents()
+                .get(thread_id)
+                .and_then(|entry| entry.agent_path.as_deref())
+        }))
     }
 
     /// Hook of `agent_picker_selection_view_params`, after it recorded `picker_row_ids`: reorder
@@ -232,29 +225,29 @@ impl App {
         initial: Option<usize>,
     ) -> (Vec<SelectionItem>, Option<usize>) {
         let Some(layout) = self.fork_workflow_picker_layout() else {
-            self.threads.agent_navigation.fork_picker_layout = None;
+            self.agents_mut().fork_picker_layout = None;
             return (items, initial);
         };
         let labels = self.workflow_run_labels();
-        let primary_thread_id = self.primary_thread_id;
-        let row_ids = &self.threads.agent_navigation.picker_row_ids;
-        let pending = &self.threads.agent_navigation.pending_approvals;
+        let root_thread_id = self.root_thread_id();
+        let row_ids = &self.agents().picker_row_ids;
+        let pending = &self.agents().pending_approvals;
         let items = layout.group_items(
             items,
             |row| row_ids.get(row).is_some_and(|id| pending.contains(id)),
             |run_id, children| {
-                workflow_run_row(primary_thread_id, run_id, children, labels.get(run_id))
+                workflow_run_row(root_thread_id, run_id, children, labels.get(run_id))
             },
         );
         let initial = initial.and_then(|row| layout.display_index(row));
-        self.threads.agent_navigation.fork_picker_layout = Some(layout);
+        self.agents_mut().fork_picker_layout = Some(layout);
         (items, initial)
     }
 
     /// Hook of `refresh_agent_picker`: the `picker_row_ids` index shown at row `display` of the
     /// rendered picker; `None` for a run row.
     pub(super) fn fork_picker_visible_index(&self, display: usize) -> Option<usize> {
-        match &self.threads.agent_navigation.fork_picker_layout {
+        match &self.agents().fork_picker_layout {
             Some(layout) => layout.visible_index(display),
             None => Some(display),
         }
@@ -267,8 +260,7 @@ impl App {
         let display = self
             .chat_widget
             .selected_index_for_present_view(AGENT_PICKER_VIEW_ID)?;
-        self.threads
-            .agent_navigation
+        self.agents()
             .fork_picker_layout
             .as_ref()?
             .run_at(display)
@@ -282,19 +274,15 @@ impl App {
         mut params: SelectionViewParams,
         run_id: Option<String>,
     ) -> SelectionViewParams {
-        if let Some(row) = run_id.and_then(|run_id| {
-            self.threads
-                .agent_navigation
-                .fork_picker_layout
-                .as_ref()?
-                .run_row(&run_id)
-        }) {
+        if let Some(row) =
+            run_id.and_then(|run_id| self.agents().fork_picker_layout.as_ref()?.run_row(&run_id))
+        {
             params.initial_selected_idx = Some(row);
         }
         params
     }
 
-    /// Q38: run names and statuses from the primary thread's stored events, then from the
+    /// Q38: run names and statuses from the root thread's stored events, then from the
     /// chat widget's live runs; later sources win.
     fn workflow_run_labels(&self) -> BTreeMap<String, RunLabel> {
         let mut labels = BTreeMap::new();
@@ -308,7 +296,7 @@ impl App {
             );
         };
         if let Some(store) = self
-            .primary_thread_id
+            .root_thread_id()
             .and_then(|thread_id| self.threads.thread_event_channels.get(&thread_id))
             .and_then(|channel| channel.store.try_lock().ok())
         {
@@ -339,7 +327,7 @@ impl App {
                 }
             }
         }
-        if self.chat_widget.thread_id() == self.primary_thread_id {
+        if self.chat_widget.thread_id() == self.root_thread_id() {
             for (run_id, name, status) in self.chat_widget.known_workflow_runs() {
                 note(&run_id, &name, status);
             }
@@ -350,7 +338,7 @@ impl App {
 
 /// The `/subagents` row of a run: opens its run view (R8.6.7).
 fn workflow_run_row(
-    primary_thread_id: Option<ThreadId>,
+    root_thread_id: Option<ThreadId>,
     run_id: &str,
     children: usize,
     label: Option<&RunLabel>,
@@ -371,7 +359,7 @@ fn workflow_run_row(
         Some(status) => vec![run_mark(status), " ".into()],
         None => vec!["•".into(), " ".into()],
     };
-    let actions: Vec<crate::bottom_pane::SelectionAction> = match primary_thread_id {
+    let actions: Vec<crate::bottom_pane::SelectionAction> = match root_thread_id {
         Some(thread_id) => {
             let run_id = run_id.to_string();
             vec![Box::new(move |tx| {

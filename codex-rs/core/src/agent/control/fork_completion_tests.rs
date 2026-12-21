@@ -262,8 +262,7 @@ impl LostWake {
                 )
                 .into(),
                 TurnStartOptions::default(),
-            )
-            .await;
+            );
         let session = Arc::clone(&child_thread.session);
         let wake = tokio::spawn(async move {
             session
@@ -363,8 +362,7 @@ async fn wake_that_loses_its_reservation_returns_its_mail() {
             .child_thread
             .session
             .input_queue
-            .has_trigger_turn_mailbox_items()
-            .await,
+            .has_trigger_turn_mailbox_items(),
         "the lost wake's mail should be back in the mailbox"
     );
     let request = serde_json::to_string(&lost_wake.next_followup_reaches_parent().await.input())
@@ -448,25 +446,23 @@ fn local_environment(cwd: &std::path::Path) -> TurnEnvironmentSnapshot {
         network_policy: None,
         selected_capability_roots: Vec::new(),
     };
-    TurnEnvironmentSnapshot {
-        environments: vec![crate::environment_selection::TurnEnvironmentState::Ready(
-            crate::session::turn_context::TurnEnvironment::new(
-                TurnEnvironmentSelection {
-                    selected_capability_roots: Default::default(),
-                    environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-                    cwd: codex_utils_path_uri::PathUri::from_abs_path(&cwd),
-                    workspace_roots: Vec::new(),
-                    config: EnvironmentConfigState::Ready(config),
-                },
-                crate::environment_selection::EnvironmentConfigOrigin::Thread,
-                Arc::new(
-                    codex_exec_server::Environment::create_for_tests(/*exec_server_url*/ None)
-                        .expect("local environment"),
-                ),
-                /*shell*/ None,
+    TurnEnvironmentSnapshot::fork_ready_for_test(vec![
+        crate::session::turn_context::TurnEnvironment::new(
+            TurnEnvironmentSelection {
+                selected_capability_roots: Default::default(),
+                environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                cwd: codex_utils_path_uri::PathUri::from_abs_path(&cwd),
+                workspace_roots: Vec::new(),
+                config: EnvironmentConfigState::Ready(config),
+            },
+            crate::environment_selection::EnvironmentConfigOrigin::Thread,
+            Arc::new(
+                codex_exec_server::Environment::create_for_tests(/*exec_server_url*/ None)
+                    .expect("local environment"),
             ),
-        )],
-    }
+            /*shell*/ None,
+        ),
+    ])
 }
 
 /// UC4, R6.1 on V3 (#65076): a V3 worker reports its result itself, so its completed turn
@@ -492,6 +488,7 @@ async fn v3_completed_worker_turn_sends_only_the_worktree_checkpoint() {
         .notify_parent_of_terminal_turn(
             completed_worker_turn(ThreadId::new(), parent_thread_id, &worker_path),
             MultiAgentVersion::V3,
+            /*completed_response_id*/ None,
             &trace,
         )
         .await;
@@ -499,8 +496,7 @@ async fn v3_completed_worker_turn_sends_only_the_worktree_checkpoint() {
         !parent_thread
             .session
             .input_queue
-            .has_pending_mailbox_items()
-            .await,
+            .has_pending_mailbox_items(),
         "a worker without a worktree or a wakeup sends no mail"
     );
 
@@ -547,6 +543,7 @@ async fn v3_completed_worker_turn_sends_only_the_worktree_checkpoint() {
         .notify_parent_of_terminal_turn(
             completed_worker_turn(worker_thread_id, parent_thread_id, &worker_path),
             MultiAgentVersion::V3,
+            /*completed_response_id*/ None,
             &trace,
         )
         .await;
@@ -558,11 +555,10 @@ async fn v3_completed_worker_turn_sends_only_the_worktree_checkpoint() {
         "worker"
     );
     // R4.4: the mail carries the block and none of the worker's answer.
-    let (mailbox_items, _) = parent_thread
+    let mailbox_items = parent_thread
         .session
         .input_queue
-        .drain_mailbox_input_items()
-        .await;
+        .drain_mailbox_input_items();
     let mailbox_items = super::fork_completion::without_result_mail_ids(mailbox_items);
     let content = match mailbox_items.as_slice() {
         [TurnInput::InterAgentCommunication(mail)] => mail.content.clone(),

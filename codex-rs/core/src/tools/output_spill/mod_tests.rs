@@ -68,6 +68,7 @@ fn mcp_output(text: &str, truncation: OutputTruncation) -> McpToolOutput {
             meta: Some(serde_json::json!({ "trace": "kept" })),
         },
         tool_input: serde_json::json!({ "query": "all" }),
+        output_mode: Default::default(),
         result_metadata_capture_allowed: true,
         result_capture: None,
         wall_time: std::time::Duration::from_millis(250),
@@ -167,7 +168,7 @@ fn the_notice_follows_the_template() {
     );
     let image = FunctionCallOutputContentItem::InputImage {
         image: ImageReference::Inline {
-            image_url: "data:image/png;base64,AAAA".to_string(),
+            image_url: "data:image/png;base64,AAAA".into(),
         },
         detail: None,
     };
@@ -283,7 +284,7 @@ async fn recording_leaves_the_spilled_item_unchanged() {
     let long = numbered_lines(3000);
     let image = FunctionCallOutputContentItem::InputImage {
         image: ImageReference::Inline {
-            image_url: "data:image/png;base64,AAAA".to_string(),
+            image_url: "data:image/png;base64,AAAA".into(),
         },
         detail: None,
     };
@@ -379,7 +380,7 @@ fn dynamic_tool_output_is_eligible_and_unchanged() {
             },
             FunctionCallOutputContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "data:image/png;base64,AAAA".to_string(),
+                    image_url: "data:image/png;base64,AAAA".into(),
                 },
                 detail: None,
             },
@@ -473,13 +474,11 @@ fn step_with_exec_command(turn: &Arc<TurnContext>, direct: bool, nested: bool) -
 
 fn invocation(
     session: &Arc<Session>,
-    turn: &Arc<TurnContext>,
     step: &Arc<StepContext>,
     source: ToolCallSource,
 ) -> ToolInvocation {
     ToolInvocation {
         session: Arc::clone(session),
-        turn: Arc::clone(turn),
         step_context: Arc::clone(step),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
@@ -512,11 +511,11 @@ fn spill_files(codex_home: &Path) -> Vec<PathBuf> {
 #[tokio::test]
 async fn truncated_output_is_spilled_and_the_preview_is_unchanged() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let full = numbered_lines(5000);
     let mut spilled = result(Box::new(exec_output(&full)));
     spill_truncated_output(
-        &invocation(&session, &turn, &step, ToolCallSource::Direct),
+        &invocation(&session, &step, ToolCallSource::Direct),
         &mut spilled,
     )
     .await;
@@ -555,11 +554,11 @@ async fn truncated_output_is_spilled_and_the_preview_is_unchanged() -> anyhow::R
 #[tokio::test]
 async fn output_that_fits_is_not_wrapped() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let short = numbered_lines(20);
     let mut fits = result(Box::new(exec_output(&short)));
     spill_truncated_output(
-        &invocation(&session, &turn, &step, ToolCallSource::Direct),
+        &invocation(&session, &step, ToolCallSource::Direct),
         &mut fits,
     )
     .await;
@@ -570,11 +569,11 @@ async fn output_that_fits_is_not_wrapped() -> anyhow::Result<()> {
     assert_eq!(fits.result.history_truncation_override(), None);
 
     let off_home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&off_home, /*enabled*/ false).await;
+    let (session, _turn, step) = spill_session(&off_home, /*enabled*/ false).await;
     let long = numbered_lines(5000);
     let mut off = result(Box::new(exec_output(&long)));
     spill_truncated_output(
-        &invocation(&session, &turn, &step, ToolCallSource::Direct),
+        &invocation(&session, &step, ToolCallSource::Direct),
         &mut off,
     )
     .await;
@@ -605,15 +604,11 @@ fn exec_output_with_budget(text: &str, max_output_tokens: Option<usize>) -> Exec
 #[tokio::test]
 async fn a_cut_nested_exec_result_is_spilled_for_the_script() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let full = numbered_lines(5000);
     let original = || exec_output_with_budget(&full, Some(100));
     let mut nested = result(Box::new(original()));
-    spill_truncated_output(
-        &invocation(&session, &turn, &step, nested_source()),
-        &mut nested,
-    )
-    .await;
+    spill_truncated_output(&invocation(&session, &step, nested_source()), &mut nested).await;
 
     let files = spill_files(home.path());
     let [file] = files.as_slice() else {
@@ -668,7 +663,7 @@ type OutputOf = fn(&str) -> Box<dyn ToolOutput>;
 #[tokio::test]
 async fn nested_results_the_script_gets_whole_are_not_spilled() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let long = numbered_lines(5000);
     let payload = function_payload();
     let outputs: [(&str, OutputOf); 4] = [
@@ -693,11 +688,7 @@ async fn nested_results_the_script_gets_whole_are_not_spilled() -> anyhow::Resul
     for (name, output) in outputs {
         assert!(output(&long).spill_text().is_some(), "{name} is eligible");
         let mut nested = result(output(&long));
-        spill_truncated_output(
-            &invocation(&session, &turn, &step, nested_source()),
-            &mut nested,
-        )
-        .await;
+        spill_truncated_output(&invocation(&session, &step, nested_source()), &mut nested).await;
         assert_eq!(
             nested.result.code_mode_result(&payload),
             output(&long).code_mode_result(&payload),
@@ -707,13 +698,9 @@ async fn nested_results_the_script_gets_whole_are_not_spilled() -> anyhow::Resul
     assert!(!home.path().join("tool_outputs").exists());
 
     let off_home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&off_home, /*enabled*/ false).await;
+    let (session, _turn, step) = spill_session(&off_home, /*enabled*/ false).await;
     let mut off = result(Box::new(exec_output_with_budget(&long, Some(100))));
-    spill_truncated_output(
-        &invocation(&session, &turn, &step, nested_source()),
-        &mut off,
-    )
-    .await;
+    spill_truncated_output(&invocation(&session, &step, nested_source()), &mut off).await;
     assert_eq!(
         off.result.code_mode_result(&payload),
         exec_output_with_budget(&long, Some(100)).code_mode_result(&payload)
@@ -754,11 +741,11 @@ async fn a_failed_save_keeps_the_output() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
     // A file where the spill directory should be.
     std::fs::write(home.path().join("tool_outputs"), "not a directory")?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let long = numbered_lines(5000);
     let mut kept = result(Box::new(exec_output(&long)));
     spill_truncated_output(
-        &invocation(&session, &turn, &step, ToolCallSource::Direct),
+        &invocation(&session, &step, ToolCallSource::Direct),
         &mut kept,
     )
     .await;
@@ -774,14 +761,14 @@ async fn a_failed_save_keeps_the_output() -> anyhow::Result<()> {
 #[tokio::test]
 async fn ineligible_outputs_are_not_wrapped() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let long = numbered_lines(5000);
     let mut patch = result(Box::new(FunctionToolOutput::from_text(
         long.clone(),
         Some(true),
     )));
     spill_truncated_output(
-        &invocation(&session, &turn, &step, ToolCallSource::Direct),
+        &invocation(&session, &step, ToolCallSource::Direct),
         &mut patch,
     )
     .await;
@@ -831,11 +818,11 @@ impl CoreToolRuntime for LongOutputTool {}
 async fn failure_responses_are_not_spilled() -> anyhow::Result<()> {
     for fail in [true, false] {
         let home = tempfile::tempdir()?;
-        let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+        let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
         let registry = ToolRegistry::from_tools([
             Arc::new(LongOutputTool { fail }) as Arc<dyn CoreToolRuntime>
         ]);
-        let mut call = invocation(&session, &turn, &step, ToolCallSource::Direct);
+        let mut call = invocation(&session, &step, ToolCallSource::Direct);
         call.tool_name = ToolName::plain("long_output");
         let dispatched = registry
             .dispatch_any_with_state(call, /*call_state*/ None)
@@ -868,13 +855,13 @@ async fn failure_responses_are_not_spilled() -> anyhow::Result<()> {
 #[tokio::test]
 async fn a_repeated_call_id_gets_its_own_file() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let (session, turn, step) = spill_session(&home, /*enabled*/ true).await;
+    let (session, _turn, step) = spill_session(&home, /*enabled*/ true).await;
     let mut notices = Vec::new();
     for marker in ["first", "second"] {
         let full = format!("{marker}\n{}", numbered_lines(5000));
         let mut spilled = result(Box::new(exec_output(&full)));
         spill_truncated_output(
-            &invocation(&session, &turn, &step, ToolCallSource::Direct),
+            &invocation(&session, &step, ToolCallSource::Direct),
             &mut spilled,
         )
         .await;

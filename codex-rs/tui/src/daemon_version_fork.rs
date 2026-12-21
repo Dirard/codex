@@ -232,6 +232,20 @@ pub(crate) async fn check(
     Ok(warning)
 }
 
+/// The target `codex fork <id> --worktree` may look its source thread up through. That
+/// connection comes before the daemon is started and checked, so it needs a check of its
+/// own; the session's target and its startup warning stay with the later [`check`].
+pub(crate) async fn worktree_lookup_target(
+    startup: &mut StartupDraft,
+    target: &AppServerTarget,
+    implicit_connection: bool,
+) -> io::Result<AppServerTarget> {
+    let mut lookup = target.clone();
+    // Boxed to keep the startup future small in debug builds.
+    Box::pin(check(startup, &mut lookup, implicit_connection)).await?;
+    Ok(lookup)
+}
+
 fn daemon_socket(target: &AppServerTarget) -> Option<PathBuf> {
     match target {
         AppServerTarget::LocalDaemon {

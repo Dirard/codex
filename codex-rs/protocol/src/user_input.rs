@@ -10,6 +10,10 @@ use crate::models::ImageReference;
 /// Protocol safety cap for one user message; model context limits are configured separately.
 pub const MAX_USER_INPUT_TEXT_CHARS: usize = 2 << 20;
 
+/// Marks quoted question context in an editable reply. Its contents are literal
+/// even when they include skill or plugin names. Ordinary user quotes stay as-is.
+pub const QUESTION_QUOTE_PREFIX: &str = "> Re: ";
+
 /// User input
 #[non_exhaustive]
 #[derive(derive_more::Debug, Clone, Deserialize, Serialize, PartialEq, TS, JsonSchema)]
