@@ -102,6 +102,7 @@ fork_clippy_packages=(
   codex-guardian-v2
   codex-guardian-v3
   codex-history
+  codex-history-notes-extension
   codex-linux-sandbox
   codex-mcp
   codex-model-provider
@@ -156,6 +157,7 @@ default_test_packages=(
   codex-guardian-v2
   codex-guardian-v3
   codex-history
+  codex-history-notes-extension
   codex-mcp
   codex-model-provider
   codex-model-provider-info
