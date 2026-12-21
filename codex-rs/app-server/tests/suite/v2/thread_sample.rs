@@ -642,6 +642,8 @@ async fn sample_in_progress_turn_uses_captured_history(
     let home = TempDir::new()?;
     MockResponsesConfig::new(server.uri())
         .with_root_config("model_auto_compact_token_limit = 200000")
+        // Fork: upstream feature defaults; the writer pins this one only beside other features.
+        .disable_feature(Feature::CompactionContinuation)
         .write(home.path())?;
     let mut client = TestAppServer::builder()
         .with_codex_home(home.path())

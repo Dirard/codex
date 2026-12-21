@@ -216,6 +216,8 @@ pub enum Feature {
     ScheduledWakeups,
     /// Fork: let the user choose how Codex communicates (`output_style`, `/output-style`).
     OutputStyles,
+    /// Fork: keep the latest steps and a note to go on with the work after a compaction.
+    CompactionContinuation,
     /// Removed compatibility flag for the retired patched zsh backend.
     ShellZshFork,
     /// Removed compatibility flag for the retired patched zsh backend.
@@ -1507,6 +1509,18 @@ pub const FEATURES: &[FeatureSpec] = &[
             announcement: "",
         },
         default_enabled: false,
+    },
+    // Fork: work goes on after a compaction (specs/compaction-continuation-2026-12-21.md).
+    FeatureSpec {
+        id: Feature::CompactionContinuation,
+        audience: Audience::General,
+        key: "compaction_continuation",
+        stage: Stage::Experimental {
+            name: "Continue after compaction",
+            menu_description: "After the context is compacted, Codex keeps its latest steps and a note to go on with the work, so it does not answer your last message again.",
+            announcement: "",
+        },
+        default_enabled: true,
     },
     // Fork end
     FeatureSpec {

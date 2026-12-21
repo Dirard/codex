@@ -28,20 +28,25 @@ fn resolved(text: &str) -> Vec<(&'static str, bool)> {
 
 /// Fork-features-default-on R6.1, R6.2: the app-server writer turns off every default-on fork
 /// feature the document does not set; a value the document sets is kept, and a settings table
-/// without `enabled` gets `enabled = false` and keeps its settings. The boolean-only `workflows`
-/// is pinned only inside a `[features]` table the document defines.
+/// without `enabled` gets `enabled = false` and keeps its settings. Boolean-only features are
+/// pinned only inside a `[features]` table the document defines.
 #[test]
 fn pins_only_the_default_on_fork_features_a_document_does_not_set() {
     let keys = default_on_keys();
     assert!(keys.contains(&"workflows"), "{keys:?}");
     assert!(keys.contains(&"exec_exit_notifications"), "{keys:?}");
 
-    // Boolean-only features (`workflows`, `wake_on_agent_messages`) keep their default without a
-    // `[features]` table in the document.
+    // They keep their default without that table.
+    let boolean_only = |key: &str| {
+        matches!(
+            key,
+            "workflows" | "wake_on_agent_messages" | "compaction_continuation"
+        )
+    };
     assert_eq!(
         resolved(""),
         keys.iter()
-            .map(|key| (*key, matches!(*key, "workflows" | "wake_on_agent_messages")))
+            .map(|key| (*key, boolean_only(key)))
             .collect::<Vec<_>>()
     );
 
@@ -76,13 +81,7 @@ fn pins_only_the_default_on_fork_features_a_document_does_not_set() {
     assert_eq!(
         resolved(enabled),
         keys.iter()
-            .map(|key| (
-                *key,
-                matches!(
-                    *key,
-                    "workflows" | "exec_exit_notifications" | "wake_on_agent_messages"
-                )
-            ))
+            .map(|key| (*key, boolean_only(key) || *key == "exec_exit_notifications"))
             .collect::<Vec<_>>()
     );
 }
@@ -126,6 +125,22 @@ fn pins_keep_the_document_and_the_packaged_defaults() {
             "{key}"
         );
     }
+}
+
+/// The `codex exec` harness pins the keys `-c` does not know in the test's `config.toml`: only
+/// those, not over what the test sets, with the rest of the document kept.
+#[test]
+fn named_features_are_pinned_off_unless_the_document_sets_them() {
+    let keys = ["workflows", "compaction_continuation"];
+    assert_eq!(
+        pin_features_off("model = \"m\" # kept\n", keys).expect("valid TOML"),
+        "model = \"m\" # kept\n\n[features]\nworkflows = false\ncompaction_continuation = false\n"
+    );
+    assert_eq!(
+        pin_features_off("[features]\nworkflows = true\n", keys).expect("valid TOML"),
+        "[features]\nworkflows = true\ncompaction_continuation = false\n"
+    );
+    assert!(pin_features_off("[features", keys).is_err());
 }
 
 /// The keys a `-c` harness turns off: every default-on fork feature the document does not set,

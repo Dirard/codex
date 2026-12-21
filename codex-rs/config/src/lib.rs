@@ -41,6 +41,7 @@ pub use feature_toggle_fork::fork_feature_clear_keeps_table;
 mod test_defaults_fork;
 pub use test_defaults_fork::default_on_fork_features_unset_in;
 pub use test_defaults_fork::pin_default_on_fork_features_off;
+pub use test_defaults_fork::pin_features_off;
 pub use test_defaults_fork::upstream_test_feature_overrides;
 pub use test_defaults_fork::upstream_test_packaged_defaults_toml;
 mod model_provider_defaults;

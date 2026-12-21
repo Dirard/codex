@@ -61,6 +61,7 @@ fn experimental_features_display_metadata() {
         Feature::ExplorerProfile, // Fork: on by default (fork-features-default-on R2.1)
         Feature::OutputStyles,    // Fork: output styles R5.1
         Feature::ScheduledWakeups, // Fork: scheduled wakeups R1.1
+        Feature::CompactionContinuation, // Fork: compaction continuation R1.9
     ] {
         let stage = feature.stage();
         let (app_tx, _app_rx) = tokio::sync::mpsc::unbounded_channel();
