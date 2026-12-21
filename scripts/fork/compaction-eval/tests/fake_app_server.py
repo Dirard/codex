@@ -2,8 +2,9 @@
 """A small `codex app-server` with a scripted model, for the tests of the harness.
 
 It speaks the part of the protocol that the runner uses, runs the commands of the
-model for real and compacts like the remote path: user messages stay, everything else
-becomes one checkpoint. `FAKE_BEHAVIOUR` selects the model (see `fake_model.py`) and:
+model for real and compacts like the path of the variant: user messages stay, everything
+else becomes one checkpoint, and with the feature a note follows it. `FAKE_BEHAVIOUR`
+selects the model (see `fake_model.py`) and:
 
     refuses          the provider rejects the first request after a compaction
     auto_starts      a manual compaction is followed by a turn that nobody asked for
@@ -24,7 +25,8 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 
-from fake_model import ScriptedModel, text_of  # noqa: E402
+from fake_model import LOCAL_SUMMARY, ScriptedModel, text_of  # noqa: E402
+from rollout import MID_TURN_NOTE, NOTE_TAG  # noqa: E402
 
 BASE_TOKENS = 1000
 COMPACTION_SECONDS = 0.6
@@ -221,8 +223,18 @@ class Thread:
         size = min(tokens_of(self.items), self.server.window)
         self.report_usage(turn, size, 300)
         kept = [entry for entry in self.items if entry.get("role") == "user"]
-        checkpoint = {"type": "compaction", "encrypted_content": str(uuid.uuid4())}
+        name = str(uuid.uuid4())
+        checkpoint = {"type": "compaction", "encrypted_content": name}
+        if not self.server.remote_compaction:
+            checkpoint = user_message(f"{LOCAL_SUMMARY} #{name}")
+            kept = [entry for entry in kept if LOCAL_SUMMARY not in text_of(entry)]
         self.items = [*kept, checkpoint]
+        if self.server.continuation:
+            note = f"{NOTE_TAG}\nThis happened {MID_TURN_NOTE}."
+            content = [{"type": "input_text", "text": note}]
+            self.items.append(
+                {"type": "message", "role": "developer", "content": content}
+            )
         entry = {"type": "compacted", "payload": {"replacement_history": self.items}}
         with self.rollout.open("a", encoding="utf-8") as rollout:
             rollout.write(json.dumps(entry) + "\n")
@@ -241,6 +253,10 @@ class Server:
         config = tomllib.loads((self.home / "config.toml").read_text("utf-8"))
         self.window = int(os.environ.get("FAKE_WINDOW", "1000000"))
         self.limit = min(config["model_auto_compact_token_limit"], self.window)
+        provider = config["model_providers"][config["model_provider"]]
+        remote = provider.get("capabilities", {}).get("remote_compaction")
+        self.remote_compaction = remote != "unsupported"
+        self.continuation = config["features"].get("compaction_continuation", False)
         self.threads = {}
         if BEHAVIOUR == "leaks":
             print((self.home / "auth.json").read_text("utf-8"), file=sys.stderr)

@@ -265,8 +265,11 @@ class Series:
             counts = self.run_all(wanted)
         finally:
             if self.home is not None:
-                changed = self.home.auth_changed()
-                self.home.remove()
+                changed = False
+                try:
+                    changed = self.home.auth_changed()
+                finally:
+                    self.home.remove()
                 if changed:
                     print(
                         "warning: codex refreshed the copied credentials; the file given "

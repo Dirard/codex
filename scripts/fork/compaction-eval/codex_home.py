@@ -204,7 +204,7 @@ class CodexHome:
 
     def __init__(self, pointer):
         self.pointer = Path(pointer)
-        self.auth_path = None
+        self.auth_digest = None
         self.path = Path(tempfile.mkdtemp(prefix=HOME_PREFIX))
         self.pointer.write_text(str(self.path), encoding="utf-8")
 
@@ -213,8 +213,8 @@ class CodexHome:
         # Skills and other host state are looked up below HOME.
         (self.path / "user").mkdir(mode=0o700)
         if auth_path:
-            self.auth_path = Path(auth_path)
-            self._write("auth.json", self.auth_path.read_bytes())
+            self._write("auth.json", Path(auth_path).read_bytes())
+            self.auth_digest = file_digest(self.path / "auth.json")
 
     def _write(self, name, data):
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -222,11 +222,12 @@ class CodexHome:
             target.write(data)
 
     def auth_changed(self):
-        """Whether a run refreshed the copied credentials."""
+        """Whether a run refreshed the copied credentials. The original may have changed or
+        gone meanwhile, which says nothing about the copy."""
         copy = self.path / "auth.json"
-        if self.auth_path is None or not copy.exists():
+        if self.auth_digest is None or not copy.exists():
             return False
-        return file_digest(copy) != file_digest(self.auth_path)
+        return file_digest(copy) != self.auth_digest
 
     def remove(self):
         shutil.rmtree(self.path, ignore_errors=True)

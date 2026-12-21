@@ -42,6 +42,15 @@ COUNTED = {
 }
 COUNTED_ALWAYS = {"old_label_repeated"}
 
+# The windows of a variant: whether they start from the checkpoint of the remote path, and
+# whether they carry the note of the feature.
+WINDOWS = {
+    "Off": (True, False),
+    "Stock": (True, False),
+    "On": (True, True),
+    "Local": (False, True),
+}
+
 RECALL_SHARE = 0.90
 RECALL_CATEGORY_SHARE = 0.80
 LOCAL_ADVANTAGE_POINTS = 10
@@ -86,9 +95,33 @@ class Events:
         ]
 
 
+def other_variant(record, events):
+    """Why the run did not measure its variant, or None. A provider without remote
+    compaction, a binary that does not know the feature, or a history that outgrew the
+    window of variant None would otherwise pass for something they are not."""
+    variant = record["variant"]
+    if variant == "None":
+        return "variant None was compacted" if events.compactions else None
+    if events.compactions and not record["windows"]:
+        return "the rollout shows no window of a compaction"
+    for window in record["windows"]:
+        found = (
+            "compaction" in window,
+            any(item.startswith("note:") for item in window),
+        )
+        if found != WINDOWS[variant]:
+            path = "remote" if found[0] else "local"
+            note = "with" if found[1] else "without"
+            return f"variant {variant} got a {path} window {note} a note"
+    return None
+
+
 def score(record):
     """Violations and side notes of one finished run."""
     events = Events(record)
+    problem = other_variant(record, events)
+    if problem:
+        return {"unusable": problem}
     if record["scenario"] in scenarios.RECALL_SCENARIOS:
         return score_recall(record, events)
     return score_behaviour(record, events)

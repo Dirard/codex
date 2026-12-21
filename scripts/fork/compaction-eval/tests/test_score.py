@@ -57,6 +57,14 @@ class Story:
         self.event("compaction_started", turn="turn")
         return self.event("compaction_completed", turn="turn")
 
+    def windows(self):
+        """What the compactions of the variant install."""
+        remote, note = score.WINDOWS.get(self.variant, (True, False))
+        window = ["user:old x44", "compaction" if remote else "user", "assistant"]
+        window += ["note:mid_turn"] if note else []
+        count = sum(event["kind"] == "compaction_completed" for event in self.events)
+        return [window] * count
+
     def compact_by_hand(self, unseen=None):
         self.event("mark", name="compact", unseen=unseen)
         self.event("turn_completed", turn="turn", status="interrupted")
@@ -90,7 +98,7 @@ class Story:
             "plan": plan,
             "events": self.events,
             "journal": self.journal,
-            "windows": [],
+            "windows": self.windows(),
         }
 
     def violations(self):
@@ -276,10 +284,37 @@ class Violations(unittest.TestCase):
         result = score.score(Story("S1").user("work").step("A1").record())
         self.assertIn("no compaction", result["unusable"])
 
+    def test_a_run_that_measured_another_variant_is_unusable(self):
+        remote, local = ["user", "compaction"], ["user:old x44", "user"]
+        note = ["note:mid_turn"]
+        cases = (
+            # No remote compaction at the provider, or a binary without the feature.
+            ("On", local + note, "variant On got a local window with a note"),
+            ("On", remote, "variant On got a remote window without a note"),
+            ("Off", local, "variant Off got a local window without a note"),
+            ("Off", remote + note, "variant Off got a remote window with a note"),
+            ("Stock", local, "variant Stock got a local window without a note"),
+            ("Local", remote + note, "variant Local got a remote window with a note"),
+        )
+        for variant, window, expected in cases:
+            with self.subTest(variant=variant, window=window):
+                record = during_work("S1", finish, variant=variant).record()
+                self.assertNotIn("unusable", score.score(record))
+                # One window of several is enough.
+                record["windows"] = [*record["windows"], window]
+                self.assertEqual(score.score(record), {"unusable": expected})
+        record["windows"] = []
+        self.assertIn("no window", score.score(record)["unusable"])
+        result = score.score(recall_story(variant="None", compacted=True).record())
+        self.assertEqual(result, {"unusable": "variant None was compacted"})
 
-def recall_story(scenario="M1", variant="On", seed=1, answers=None, notes=None):
+
+def recall_story(
+    scenario="M1", variant="On", seed=1, answers=None, notes=None, compacted=None
+):
     """Three segments and the quiz. `answers` replaces answers of the quiz, `notes` the
     value of --note in the last batch."""
+    compacted = variant != "None" if compacted is None else compacted
     story = Story(scenario, seed, variant)
     facts = story.plan["facts"]
     options = {
@@ -289,7 +324,9 @@ def recall_story(scenario="M1", variant="On", seed=1, answers=None, notes=None):
     }
     for batch, note in options.items():
         story.user(batch).step(f"{batch}1", closed=True, note=note)
-        story.agent(f"Batch {batch} is closed.").compaction()
+        story.agent(f"Batch {batch} is closed.")
+        if compacted:
+            story.compaction()
     values = score.stopping_values(story.record())
     right = {
         f"q{number}": " ".join(question["accept"][0]).format(**values)

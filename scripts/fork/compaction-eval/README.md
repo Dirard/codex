@@ -64,6 +64,10 @@ python3 scripts/fork/compaction-eval/score.py results/off results/on \
 A verdict with `"sure": false` is listed for a person and counts neither way until a later
 file settles it.
 
+A run counts only if its windows fit its variant: an opaque checkpoint for the remote path,
+the note of the feature where it is on, no compaction at all for `None`. A provider without
+remote compaction or a binary without the feature shows up under "Runs that do not count".
+
 ## Changes
 
 `scenarios.FROZEN_FILES` decide what is measured. After the first comparison a change to one

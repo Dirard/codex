@@ -164,7 +164,24 @@ class ScenarioRuns(Lab):
             self.assertLess(stats[0]["tokens_after"], stats[0]["tokens_before"])
             window = record["windows"][0]
             self.assertIn(f"user:old x{scenarios.OLD_MESSAGES}", window)
-            self.assertEqual(window[-1], "compaction")
+            self.assertEqual(window[-2:], ["compaction", "note:mid_turn"])
+
+    def test_a_run_counts_only_for_the_variant_it_measured(self):
+        def result(variant, name):
+            out = self.root / f"out-{name}"
+            code, output = self.run_series("S4", "1", variant=variant, out=out)
+            self.assertEqual(code, 0, output)
+            return score.score(self.records(out)["S4-001"])
+
+        for variant in ("Off", "On", "Local"):
+            self.assertEqual(result(variant, variant)["violations"], {})
+        # The template names a provider that has no remote compaction.
+        local = (
+            '[model_providers.lab.capabilities]\nremote_compaction = "unsupported"\n'
+        )
+        text = TEMPLATE.replace("[mcp_servers.other]", local + "[mcp_servers.other]")
+        self.template.write_text(text, encoding="utf-8")
+        self.assertIn("got a local window", result("On", "local-on")["unusable"])
 
     def check_gap(self, record):
         """The work goes on for the planned number of steps after the answer."""
@@ -268,6 +285,27 @@ class Bookkeeping(Lab):
         with failure, self.assertRaises(KeyError):
             self.run_series("S4", "1")
         self.assertEqual(self.leftovers(), [])
+
+    def test_credentials_that_change_meanwhile_leave_no_copy(self):
+        for name, change in (
+            ("removed", lambda: self.auth.unlink()),
+            ("replaced", lambda: self.auth.write_text('{"token": "new"}', "utf-8")),
+        ):
+            with self.subTest(name):
+                real = run.Series.execute
+
+                def execute(series, *item, change=change, real=real):
+                    change()
+                    return real(series, *item)
+
+                out = self.root / f"out-{name}"
+                with mock.patch.object(run.Series, "execute", execute):
+                    code, output = self.run_series("S4", "1", out=out)
+                self.assertEqual(self.leftovers(), [])
+                self.assertEqual(code, 0, output)
+                # The copy is what a run can refresh, not the original.
+                self.assertNotIn("refreshed", output)
+                self.auth.write_text(json.dumps({"tokens": {}}), "utf-8")
 
     def test_a_broken_process_is_repeated_and_reported(self):
         code, output = self.run_series("S1", "2", "breaks")
