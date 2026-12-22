@@ -98,8 +98,13 @@ fn check_agent_child(child: &Value, path: &str, depth: usize) -> Result<(), Stri
 
 /// UC3: check before spawning that `schema` is an object schema accepted by strict
 /// structured output: every object lists all properties in `required` and sets
-/// `additionalProperties: false`, every array has `items`, every node has a type.
+/// `additionalProperties: false`, every array has `items`, every node has a type. Providers
+/// also refuse `anyOf` at the root and a `const` without `type` (measured 2026-12-22 with
+/// native structured output; an `enum` without `type` is taken).
 pub fn check_strict_compatible(schema: &Value) -> Result<(), String> {
+    if schema.get("anyOf").is_some() {
+        return Err("$: strict schemas have no `anyOf` at the root".to_string());
+    }
     check_schema(schema, /*strict*/ true)
 }
 
@@ -159,14 +164,9 @@ fn check_node(
         ));
     }
     let types = node_types(node, path)?;
-    if strict
-        && types.is_empty()
-        && !node.contains_key("anyOf")
-        && !node.contains_key("enum")
-        && !node.contains_key("const")
-    {
+    if strict && types.is_empty() && !node.contains_key("anyOf") && !node.contains_key("enum") {
         return Err(format!(
-            "{path}: every schema needs `type`, `anyOf`, `enum` or `const`"
+            "{path}: every schema needs `type`, `anyOf` or `enum`"
         ));
     }
     if !strict
@@ -518,9 +518,9 @@ const FORMAT_PARAMS: [&str; 2] = ["text.format", "response_format"];
 /// not another client error such as an invalid tool schema.
 ///
 /// The turn must have failed with a client error: HTTP 400 or 422, a bad request, or a
-/// message that carries the provider's `invalid_request_error` body or a 400/422 status
-/// (Codex reports a plain HTTP 400 as an invalid request whose text is the provider's error
-/// body). When that body names the rejected parameter (`param`), the parameter decides: the
+/// message that carries the provider's `invalid_request_error` body or a 400/422 status, in
+/// words or as the `status` of the body (Codex reports a plain HTTP 400 as an invalid request
+/// whose text is the provider's error body, and a WebSocket error as its whole event). When that body names the rejected parameter (`param`), the parameter decides: the
 /// answer format (`text.format…`, `response_format…`) or nothing. Otherwise the text must
 /// name the answer format (`text.format`, `response_format`, `json_schema` or "structured
 /// output") and must not name a function or a tool (`function`, `tools[`), whose schemas
@@ -531,15 +531,20 @@ pub fn is_schema_format_rejection(
     message: &str,
 ) -> bool {
     let lower = message.to_ascii_lowercase();
+    let body = provider_error_body(message);
     let client_error = bad_request
         || matches!(http_status, Some(400 | 422))
         || ["invalid_request_error", "status 400", "status 422"]
             .iter()
-            .any(|marker| lower.contains(marker));
+            .any(|marker| lower.contains(marker))
+        || matches!(
+            body.as_ref().and_then(|body| body.get("status")?.as_u64()),
+            Some(400 | 422)
+        );
     if !client_error {
         return false;
     }
-    if let Some(param) = provider_error_param(message) {
+    if let Some(param) = body.as_ref().and_then(provider_error_param) {
         let param = param.to_ascii_lowercase();
         return FORMAT_PARAMS
             .iter()
@@ -559,19 +564,23 @@ pub fn is_schema_format_rejection(
     names_format && !names_tool
 }
 
-/// The `param` of the provider's JSON error body in `message`, when it names one. The body
-/// is the whole message or follows a prefix such as `unexpected status 400 Bad Request: `;
-/// both `{"error": {...}}` and a bare error object are accepted.
-fn provider_error_param(message: &str) -> Option<String> {
+/// The provider's JSON error body in `message`: the whole message, or what follows a prefix
+/// such as `unexpected status 400 Bad Request: `.
+fn provider_error_body(message: &str) -> Option<Value> {
     let start = message.find('{')?;
-    let body = serde_json::Deserializer::from_str(&message[start..])
+    serde_json::Deserializer::from_str(&message[start..])
         .into_iter::<Value>()
         .next()?
-        .ok()?;
+        .ok()
+}
+
+/// The rejected parameter that an error body names; both `{"error": {...}}` and a bare error
+/// object are accepted.
+fn provider_error_param(body: &Value) -> Option<String> {
     let error = body
         .get("error")
         .filter(|error| error.is_object())
-        .unwrap_or(&body);
+        .unwrap_or(body);
     error
         .get("param")
         .and_then(Value::as_str)

@@ -75,6 +75,15 @@ fn plain_schemas_get_a_strict_copy() {
             object_with(json!({ "type": "string", "format": "date" }), json!(["a"])),
             closed(json!({ "type": "string", "format": "date" })),
         ),
+        // Providers refuse a `const` without its type.
+        (
+            object_with(json!({ "const": "x" }), json!(["a"])),
+            closed(json!({ "const": "x", "type": "string" })),
+        ),
+        (
+            object_with(json!({ "const": 3 }), json!([])),
+            closed(nullable(json!({ "const": 3, "type": "integer" }))),
+        ),
         // Objects under `items`, `anyOf` and a nullable type are closed too.
         (
             object_with(
@@ -151,6 +160,15 @@ fn other_schemas_go_in_the_task() {
             vec![],
         ),
         (object_with(json!({}), json!(["a"])), vec![]),
+        // Providers refuse `anyOf` at the root, and a list has no scalar type to add.
+        (
+            json!({
+                "type": "object", "properties": { "a": string }, "required": ["a"],
+                "additionalProperties": false, "anyOf": [object_with(string.clone(), json!(["a"]))],
+            }),
+            vec![],
+        ),
+        (object_with(json!({ "const": ["x"] }), json!(["a"])), vec![]),
         // The provider would enforce `format`; the task only asks for it.
         (
             json!({

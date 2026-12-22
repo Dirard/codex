@@ -39,8 +39,9 @@ pub struct PreparedSchema {
 }
 
 /// R2.5, R2.6: check the author's schema and derive the strict one. A strict schema stays as
-/// it is. Otherwise a copy closes its objects, asks for optional properties as nullable ones
-/// and loses its annotations; a schema that is still not strict goes in the task.
+/// it is. Otherwise a copy closes its objects, asks for optional properties as nullable ones,
+/// gives a bare `const` its type and loses its annotations; a schema that is still not strict
+/// goes in the task.
 pub fn prepare(schema: &Value) -> Result<PreparedSchema, String> {
     check_agent_schema(schema)?;
     if check_strict_compatible(schema).is_ok() {
@@ -134,6 +135,11 @@ fn strict_copy(schema: &Value) -> Value {
         };
         copy.insert(keyword.clone(), value);
     }
+    if !node.contains_key("type")
+        && let Some(kind) = node.get("const").and_then(scalar_type)
+    {
+        copy.insert("type".to_string(), Value::from(kind));
+    }
     if let Some(Value::Object(properties)) = node.get("properties") {
         let required = names(node.get("required"));
         let strict: Map<String, Value> = properties
@@ -157,6 +163,18 @@ fn strict_copy(schema: &Value) -> Value {
         copy.insert("properties".to_string(), Value::Object(strict));
     }
     Value::Object(copy)
+}
+
+/// The JSON Schema type of a scalar.
+fn scalar_type(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Null => Some("null"),
+        Value::Bool(_) => Some("boolean"),
+        Value::Number(number) if number.is_f64() => Some("number"),
+        Value::Number(_) => Some("integer"),
+        Value::String(_) => Some("string"),
+        Value::Array(_) | Value::Object(_) => None,
+    }
 }
 
 fn collect_unchecked(schema: &Value, unchecked: &mut BTreeSet<String>) {

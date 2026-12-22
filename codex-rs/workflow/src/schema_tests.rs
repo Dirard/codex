@@ -152,6 +152,13 @@ fn schema_format_rejections_are_recognized() {
             false,
             r#"unexpected status 400 Bad Request: {"error":{"message":"Unsupported value","type":"invalid_request_error","param":"response_format","code":"unsupported_value"}}"#,
         ),
+        // The error event of a WebSocket turn: the status is a field, and a proxy may hide the
+        // provider's words.
+        (
+            None,
+            false,
+            r#"{"error":{"code":"invalid_json_schema","message":"Upstream request failed"},"status":400,"type":"error"}"#,
+        ),
     ];
     for (status, bad_request, message) in rejected {
         assert!(
@@ -164,6 +171,16 @@ fn schema_format_rejections_are_recognized() {
             Some(400),
             false,
             "unexpected status 400 Bad Request: context length exceeded",
+        ),
+        (
+            None,
+            false,
+            r#"{"error":{"code":"context_length_exceeded","message":"Upstream request failed"},"status":400,"type":"error"}"#,
+        ),
+        (
+            None,
+            false,
+            r#"{"error":{"code":"server_error","message":"json_schema worker failed"},"status":500,"type":"error"}"#,
         ),
         (Some(500), false, "internal error while validating schema"),
         (Some(429), false, "rate limit: too many schema requests"),
