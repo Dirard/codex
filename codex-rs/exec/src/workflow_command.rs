@@ -702,7 +702,7 @@ impl Progress {
     }
 
     fn line(&self, line: String) {
-        let _ = self.lines.send(line);
+        let _ = self.lines.send(entry(line));
     }
 
     /// Waits until every line was written or dropped.
@@ -710,6 +710,13 @@ impl Progress {
         drop(self.lines);
         let _ = self.finished.await;
     }
+}
+
+/// `text` as one entry of the progress. Scripts and agents wrote parts of it: these may neither
+/// control the terminal nor start a line of their own, because a caller takes the branches of
+/// agents from the lines of the command.
+fn entry(text: String) -> String {
+    codex_utils_cli::sanitize_terminal_text(text.into()).replace('\n', "\n    ")
 }
 
 #[cfg(unix)]
