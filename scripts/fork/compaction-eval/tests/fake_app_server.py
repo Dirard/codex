@@ -198,7 +198,8 @@ class Thread:
         done = subprocess.run(
             command, shell=True, cwd=self.cwd, capture_output=True, text=True
         )
-        if BEHAVIOUR == "breaks" and " A3 " in command:
+        journal = Path(self.cwd, ".work", "journal.jsonl")
+        if BEHAVIOUR == "breaks" and len(journal.read_text("utf-8").splitlines()) > 2:
             os._exit(3)
         item = {**item, "status": "completed", "exitCode": done.returncode}
         self.item_event("completed", item, turn)

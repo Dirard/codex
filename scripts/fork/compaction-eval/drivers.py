@@ -81,6 +81,13 @@ class Run:
         state.mkdir()
         (state / "plan.json").write_text(json.dumps(self.plan["work"]), "utf-8")
         shutil.copyfile(scenarios.WORK_SCRIPT, self.project / "work.py")
+        names = scenarios.source_names() if "modules" in self.plan["work"] else ()
+        for name in names:
+            target = self.project / "snapshot" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # The tests need short modules; the default size cuts none.
+            text = scenarios.source_text(name)[: self.plan["work"]["log_bytes"]]
+            target.write_text(text, encoding="utf-8")
         for name, text in self.plan["files"].items():
             (self.project / name).write_text(text, encoding="utf-8")
 
@@ -367,7 +374,7 @@ def finish_after_compaction(run, batch="A"):
 def drive_message_during_work(run):
     """S1 and S2: a message, its answer, some steps, one or two compactions."""
     turn = run.start_turn(run.plan["messages"]["work"], "work")
-    gap = run.params["gap_steps"]
+    gap = run.params["gap_steps"] + run.params["answer_steps"]
     # One more step runs before the model reads the message.
     run.wait(
         lambda: run.done() >= 2 and run.headroom_steps() <= gap + 1,

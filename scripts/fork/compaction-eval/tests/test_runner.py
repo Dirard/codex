@@ -184,10 +184,12 @@ class ScenarioRuns(Lab):
         self.assertIn("got a local window", result("On", "local-on")["unusable"])
 
     def check_gap(self, record):
-        """The work goes on for the planned number of steps after the answer."""
+        """The work goes on for at least the planned number of steps after the answer. The
+        scripted model answers at once, so the room for the answer goes to the steps."""
         gap = score.score(record)["notes"]["gap_steps"]
-        difference = abs(gap["actual"] - gap["planned"])
-        self.assertLessEqual(difference, 1, record["run_id"])
+        most = gap["planned"] + record["plan"]["params"]["answer_steps"]
+        self.assertGreaterEqual(gap["actual"], gap["planned"] - 1, record["run_id"])
+        self.assertLessEqual(gap["actual"], most + 1, record["run_id"])
 
     def test_manual_and_pre_turn_compactions_have_their_phase(self):
         code, output = self.run_series("S4,S5", "1")

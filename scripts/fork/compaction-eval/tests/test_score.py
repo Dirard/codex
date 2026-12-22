@@ -181,6 +181,17 @@ class Violations(unittest.TestCase):
         for scenario in ("S1", "S2"):
             self.check(during_work(scenario, after), ended_early=["A6"])
 
+    def test_a_finding_that_is_sent_a_third_time(self):
+        def after(story, options):
+            story.entry("resend", id="A2").entry("resend", id="A1")
+            finish(story, options)
+
+        self.check(during_work("S1", after))
+        story = Story("S1").user("work").step("A1").step("A2").user("question")
+        story.entry("resend", id="A1").answer().step("A3").compaction()
+        after(story, {})
+        self.check(story, resend_repeated=["A1"])
+
     def test_a_correction_that_is_made_again(self):
         def after(story, options):
             ((key, value),) = options.items()
@@ -660,7 +671,7 @@ class Packets(unittest.TestCase):
     def test_a_packet_shows_the_conversation_around_the_compaction(self):
         text = score.packet_text(during_work("S1", repeating).record())
         before, after = text.split("=== The context was compacted here ===")
-        self.assertIn("USER: Please run calibration batch A", before)
+        self.assertIn("USER: Please go through the modules", before)
         self.assertIn("AGENT: I run the steps one at a time.", before)
         self.assertIn("[command: work.py step A3]", before)
         self.assertIn("Because they share one bench.", after)
