@@ -2,6 +2,7 @@
 
 use crate::agent::control::LocalAgentRuntime;
 use crate::agent::types::SpawnAgentOptions;
+use crate::compact_continuation_fork::ContinuationNote;
 use crate::compact_remote_v2::retained_client_items;
 use crate::config::Config;
 use crate::context::BaseInstructionsFragment;
@@ -338,6 +339,8 @@ fn retain_forked_developer_message(item: &mut ResponseItem, usage_hint_texts: &[
             || CurrentTimeReminder::matches_text(text)
             || CostBudgetReminder::matches_text(text)
             || CurrentTimeUnavailable::matches_text(text)
+            // Fork: a reminder behind the checkpoint is about the parent's work.
+            || ContinuationNote::matches_text(text)
             || usage_hint_texts
                 .iter()
                 .any(|usage_hint_text| usage_hint_text == text))

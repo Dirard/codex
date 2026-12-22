@@ -27,6 +27,7 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::turn_input::TurnInput;
 use codex_protocol::user_input::UserInput;
+use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -66,6 +67,7 @@ use wiremock::ResponseTemplate;
 
 const MID_TURN: &str = "note mid_turn";
 const BETWEEN_TURNS: &str = "note between_turns";
+const OPEN_WORK: &str = "note open_work";
 const CHECKPOINT: &str = "checkpoint";
 const SUMMARY: &str = "SUMMARY_TEXT";
 /// Over the auto-compaction limit of every test that compacts by reported usage.
@@ -186,6 +188,8 @@ fn message_line(item: &Value) -> String {
         assert_eq!(role, "developer");
         if text.contains("in the middle of your turn") {
             MID_TURN.to_string()
+        } else if text.contains("arrived while Codex was compacting") {
+            OPEN_WORK.to_string()
         } else {
             BETWEEN_TURNS.to_string()
         }
@@ -1372,7 +1376,8 @@ async fn the_note_does_not_close_a_question_without_an_answer() -> Result<()> {
 }
 
 /// R2.2: a message sent during a mid-turn compaction follows the note, once. With
-/// `InstantInterrupt` the next request carries it; otherwise the model takes its step first.
+/// `InstantInterrupt` the next request carries it, and a reminder of the open work follows it;
+/// otherwise the model takes its step first and needs none.
 #[test_case(/*instant_interrupt*/ true)]
 #[test_case(/*instant_interrupt*/ false)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1435,19 +1440,152 @@ async fn a_message_sent_during_compaction_follows_the_note(instant_interrupt: bo
         "result plan",
         MID_TURN,
     ];
-    let step: &[&str] = if instant_interrupt {
-        &[]
+    let (step, reminder): (&[&str], &[&str]) = if instant_interrupt {
+        (&[], &[OPEN_WORK])
     } else {
         assert_eq!(outline(&inputs[2]), window);
-        &["call step", "result step"]
+        (&["call step", "result step"], &[])
     };
     let expected = window
         .iter()
         .chain(step)
         .chain(&["user Add logs."])
+        .chain(reminder)
         .copied()
         .collect::<Vec<_>>();
     assert_eq!(outline(inputs.last().expect("a request")), expected);
+    Ok(())
+}
+
+/// A turn that runs a tool, compacts and then gets `answers`, one response each. The compaction
+/// waits for the returned sender.
+async fn turn_in_compaction(
+    answers: Vec<Vec<Value>>,
+    builder: TestCodexBuilder,
+) -> Result<(
+    StreamingSseServer,
+    wiremock::MockServer,
+    TestCodex,
+    oneshot::Sender<()>,
+)> {
+    let (release, gate) = oneshot::channel();
+    let step = vec![
+        plan_call("plan"),
+        ev_completed_with_tokens("first", OVER_LIMIT),
+    ];
+    let compaction = StreamingSseChunk {
+        gate: Some(gate),
+        body: Compactor::Remote.response(),
+    };
+    let mut responses = vec![vec![chunk(None, step)], vec![compaction]];
+    responses.extend(answers.into_iter().map(|answer| vec![chunk(None, answer)]));
+    let (server, _completions) = start_streaming_sse_server(responses).await;
+    let (config_server, test) = streaming_codex(&server, builder).await?;
+    test.codex
+        .start_or_steer_turn(text_input("Build it."))
+        .await?;
+    server.wait_for_request_count(/*count*/ 2).await;
+    Ok((server, config_server, test, release))
+}
+
+fn done(id: &str) -> Vec<Value> {
+    vec![
+        ev_assistant_message(id, id),
+        ev_completed_with_tokens(id, /*total_tokens*/ 100),
+    ]
+}
+
+/// R2.2: the hook blocks the message, and a tool output beside it goes through. The model never
+/// sees the message, so nothing reminds it of one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocked_message_brings_no_reminder() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let builder = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_pre_build_hook(|home| {
+            super::hooks::write_user_prompt_submit_hook(home, "Add logs.", "Not now.")
+                .expect("write the hook");
+        })
+        .with_config(|config| {
+            trust_discovered_hooks(config);
+            set_feature(config, Feature::InstantInterrupt, true);
+        });
+    let (server, _config_server, test, release) =
+        turn_in_compaction(vec![done("done")], builder).await?;
+    let report = serde_json::from_value(json!({
+        "type": "function_call_output",
+        "name": "browser_info",
+        "namespace": "agent",
+        "output": "The page is ready.",
+    }))?;
+    let report = TurnInputRequest::new(TurnInput::ResponseItem(report));
+    for input in [text_input("Add logs."), report] {
+        test.codex.start_or_steer_turn(input).await?;
+    }
+    release.send(()).expect("release compaction");
+    wait_for_turn_end(&test).await;
+
+    let inputs = streamed_inputs(&server).await;
+    assert_eq!(
+        without_context(inputs.last().expect("a request")),
+        [
+            "user Build it.",
+            CHECKPOINT,
+            "call plan",
+            "result plan",
+            MID_TURN,
+            "result ",
+        ]
+    );
+    Ok(())
+}
+
+/// R1.8: the reminder stands behind the checkpoint as an ordinary item. A child that inherits
+/// the history gets the message, but not the reminder of the parent's work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forked_child_does_not_inherit_the_reminder() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    const CHILD_TASK: &str = "Check the changelog.";
+    let spawn = vec![
+        ev_function_call_with_namespace(
+            "spawn",
+            "multi_agent_v1",
+            "spawn_agent",
+            &json!({"message": CHILD_TASK, "fork_context": true}).to_string(),
+        ),
+        ev_completed_with_tokens("spawn", /*total_tokens*/ 100),
+    ];
+    let builder = codex_with(Compactor::Remote, /*enabled*/ true).with_config(|config| {
+        set_feature(config, Feature::Collab, true);
+        set_feature(config, Feature::InstantInterrupt, true);
+    });
+    let (server, _config_server, test, release) =
+        turn_in_compaction(vec![spawn, done("one"), done("two")], builder).await?;
+    test.codex
+        .start_or_steer_turn(text_input("Add logs."))
+        .await?;
+    release.send(()).expect("release compaction");
+    // The parent and the child answer in any order.
+    server.wait_for_request_count(/*count*/ 5).await;
+
+    let inputs = streamed_inputs(&server).await;
+    assert_eq!(
+        outline(&inputs[2]).last().map(String::as_str),
+        Some(OPEN_WORK)
+    );
+    let child = inputs
+        .iter()
+        .map(|input| without_context(input))
+        .find(|lines| lines.iter().any(|line| line == "user Check the changelog."))
+        .expect("the child's request");
+    assert_eq!(
+        child,
+        [
+            "user Build it.",
+            CHECKPOINT,
+            "user Add logs.",
+            "user Check the changelog.",
+        ]
+    );
     Ok(())
 }
 

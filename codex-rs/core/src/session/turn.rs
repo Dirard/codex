@@ -703,7 +703,7 @@ pub(crate) async fn run_turn(
         // Fork: accepted input is already in history. A fully blocked batch ends the turn only
         // when the model owes no step; with instant interrupts, ending here could leave an
         // earlier accepted prompt unanswered.
-        if run_hooks_and_record_input_entries(
+        let recorded = run_hooks_and_record_input_entries(
             &sess,
             &turn_context,
             &input_model,
@@ -715,12 +715,18 @@ pub(crate) async fn run_turn(
             },
             Recording::Live(PersistContext::SteeredUserInput),
         )
-        .await?
-        .blocked
-            && !fork_loop.model_follow_up_pending
-        {
+        .await?;
+        if recorded.blocked && !fork_loop.model_follow_up_pending {
             break;
         }
+        fork_loop
+            .remind_of_open_work(
+                &sess,
+                &turn_context,
+                &input_model,
+                recorded.accepted_request,
+            )
+            .await;
 
         // Record drained mail before returning an error so its waiters receive the turn failure.
         let input_step = input_step.transpose()?;

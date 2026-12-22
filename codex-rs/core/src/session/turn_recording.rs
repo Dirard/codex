@@ -33,6 +33,8 @@ use uuid::Uuid;
 #[derive(Debug)]
 pub(crate) struct RecordedInputs {
     pub(super) blocked: bool,
+    /// Fork: the hooks let at least one request through (`fork_turn::is_request`).
+    pub(super) accepted_request: bool,
     pub(crate) deferred_mail_sequence: Option<u64>,
 }
 
@@ -185,6 +187,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
     let mut deferred_mail_sequence = None;
     let mut blocked_input = false;
     let mut accepted_user_input = false;
+    let mut accepted_request = false;
     let mut input_error = None;
     for input_item in recordable_inputs(
         sess,
@@ -207,6 +210,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             blocked_input = true;
             record_additional_contexts(sess, turn_context, hook_outcome.additional_contexts).await;
         } else {
+            accepted_request |= super::fork_turn::is_request(turn_context, input_item.as_ref());
             if let Some(context) = additional_context {
                 record_delivered_additional_context(sess, turn_context, model_info, context).await;
             } else if !interrupted {
@@ -278,6 +282,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
     }
     Ok(RecordedInputs {
         blocked: blocked_input && !accepted_user_input,
+        accepted_request,
         deferred_mail_sequence,
     })
 }

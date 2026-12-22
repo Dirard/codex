@@ -74,8 +74,14 @@ const OMITTED_ENCRYPTED_OUTPUT: &str = "[encrypted output omitted after compacti
 pub(crate) enum ContinuationNote {
     /// The turn is still open and the model owes its next step.
     MidTurn,
+    /// The same in a child thread: whoever started it gets only the final answer.
+    AgentMidTurn,
     /// Nothing is owed until a message or a notification arrives.
     BetweenTurns,
+    /// Behind a message that waited for a mid-turn compaction ([`open_work_reminder`]).
+    OpenWork,
+    /// The same in a child thread.
+    AgentOpenWork,
 }
 
 impl ContinuationNote {
@@ -93,10 +99,12 @@ impl ContinuationNote {
             CompactionPhase::PreTurn => owes_step.unwrap_or(false),
             CompactionPhase::PostTurn | CompactionPhase::StandaloneTurn => false,
         };
-        if owes_step {
-            Self::MidTurn
-        } else {
+        if !owes_step {
             Self::BetweenTurns
+        } else if turn_context.session_source.is_non_root_agent() {
+            Self::AgentMidTurn
+        } else {
+            Self::MidTurn
         }
     }
 
@@ -126,31 +134,66 @@ impl ContextualUserFragment for ContinuationNote {
     fn body(&self) -> ContentItem {
         input_text(match self {
             Self::MidTurn => MID_TURN_NOTE,
+            Self::AgentMidTurn => AGENT_MID_TURN_NOTE,
             Self::BetweenTurns => BETWEEN_TURNS_NOTE,
+            Self::OpenWork => OPEN_WORK_NOTE,
+            Self::AgentOpenWork => AGENT_OPEN_WORK_NOTE,
         })
     }
 }
 
-const MID_TURN_NOTE: &str = "\n\
-    Codex compacted the context in the middle of your turn. When this note was written, that \
-    turn was still open and you had already received every message above. You were working on \
-    the task that the compacted history and your latest steps show, which may differ from the \
-    latest user message.\n\n\
-    While that turn lasts, go on from your last step: the next tool call, the next part of the \
-    result, or the final answer if everything is done. Do not acknowledge an earlier message \
-    again, repeat an answer or a plan you already gave, or mention the compaction. A message \
-    that comes after this note during the same turn is new: handle it, then go on with this \
-    work unless it changes the plan.\n\n\
-    Most of your earlier replies and tool results were removed to save space, so a missing \
-    reply alone does not make a message above an open request: the compacted history and your \
-    latest steps show what is still open. Treat a finished step as finished: if you doubt it, \
-    inspect the file, commit, or process instead of doing it again. If a terminal, agent, or \
-    workflow run is still listed as active, use it instead of starting the same one again.\n\n\
-    This note covers that one turn. It stops applying once you have given the final answer, \
-    once the turn was interrupted, and in any thread or agent forked from this one. From then \
-    on, follow the newest message, and go back to the old work only if that message asks for \
-    it or brings a result you were waiting for. Work that the user interrupted stays stopped \
-    until the user asks for it.\n";
+/// The mid-turn note around `go_on` and `reply`: how to go on and how to answer a new message
+/// depend on who reads what the model writes during the turn.
+macro_rules! mid_turn_note {
+    ($go_on:literal, $reply:literal) => {
+        concat!(
+            "\n\
+            Codex compacted the context in the middle of your turn. When this note was written, \
+            that turn was still open and you had already received every message above. You were \
+            working on the task that the compacted history and your latest steps show, which may \
+            differ from the latest user message.\n\n",
+            $go_on,
+            " Do not mention the compaction.\n\n\
+            A message that comes after this note during the same turn is new. It does not end \
+            this work unless it says so: ",
+            $reply,
+            ", and then take the next step in the same turn. The final answer closes the turn, so \
+            keep it until the work is done or a new message stops or replaces it.\n\n\
+            Most of your earlier replies and tool results were removed to save space, so a \
+            missing reply alone does not make a message above an open request: the compacted \
+            history and your latest steps show what is still open. Treat a finished step as \
+            finished: if you doubt it, inspect the file, commit, or process instead of doing it \
+            again. If a terminal, agent, or workflow run is still listed as active, use it \
+            instead of starting the same one again.\n\n\
+            This note covers that one turn. It stops applying once you have given the final \
+            answer, once the turn was interrupted, and in any thread or agent forked from this \
+            one. From then on, follow the newest message, and go back to the old work only if \
+            that message asks for it or brings a result you were waiting for. Work that the user \
+            interrupted stays stopped until the user asks for it.\n"
+        )
+    };
+}
+
+const MID_TURN_NOTE: &str = mid_turn_note!(
+    "While that turn lasts, go on from your last step. The user followed the turn up to here and \
+    knows what you found, did, and promised, so begin with the step itself: the next tool call, \
+    the next part of the result, or the final answer if everything is done. Do not put a message \
+    before it that sums up the work so far, confirms a request or its result again, or says how \
+    you will go on. Later progress messages, too, say only what the user has not heard yet. Make \
+    the final answer as complete as the task asks, even where you wrote parts of it before, but \
+    leave out side questions that you already answered.",
+    "answer it in a progress message"
+);
+
+const AGENT_MID_TURN_NOTE: &str = mid_turn_note!(
+    "While that turn lasts, go on from your last step, and begin with the step itself: the next \
+    tool call, or the final answer if everything is done. Do not put a message before it that \
+    sums up the work so far or says how you will go on. Of all you write in this turn, only the \
+    final answer reaches the agent or script that gave you the task, so put the complete result \
+    into it, in the form that the task asks for, including the parts you wrote before.",
+    "handle it; if it needs a reply before you finish, answer a user in a progress message, and \
+    an agent with a message to it if you have a tool for that"
+);
 
 const BETWEEN_TURNS_NOTE: &str = "\n\
     Codex compacted the context between turns. When this note was written, your last answer or \
@@ -165,6 +208,56 @@ const BETWEEN_TURNS_NOTE: &str = "\n\
     without a recap and without repeating finished steps. If it is about something else, do \
     only that. Unfinished work waits for a message that asks for it or brings a result you \
     were waiting for. Work that the user interrupted waits for the user.\n";
+
+/// The reminder around `reply`, which depends on who reads what the model writes.
+macro_rules! open_work_note {
+    ($reply:literal) => {
+        concat!(
+            "\n\
+            The new message above arrived while Codex was compacting the context. Your turn is \
+            still open, and the work that the compacted history and your latest steps show is \
+            not finished. Unless the message stops or replaces that work, it comes on top of it: ",
+            $reply,
+            ", and then take the next step of the work in this same turn. Do not answer it with a \
+            final answer: that closes the turn and drops the rest of the work. This reminder \
+            covers only that message, and it does not apply in a thread or agent forked from \
+            this one.\n"
+        )
+    };
+}
+
+const OPEN_WORK_NOTE: &str = open_work_note!("answer it in a progress message");
+
+const AGENT_OPEN_WORK_NOTE: &str = open_work_note!(
+    "handle it; if it needs a reply before you finish, answer a user in a progress message, and \
+    an agent with a message to it if you have a tool for that"
+);
+
+/// UC2, R2.2: the item to record behind a message that waited for a mid-turn compaction while
+/// the model owed a step. In the new window the message is the newest request, and the model
+/// closed the turn with its answer although the note before it says not to. A token-budget reset
+/// leaves neither a checkpoint nor steps, so there is no work to point to.
+pub(crate) fn open_work_reminder(
+    sess: &Session,
+    turn_context: &TurnContext,
+) -> Option<ResponseItem> {
+    if !applies_to(sess, turn_context) || turn_context.config.features.enabled(Feature::TokenBudget)
+    {
+        return None;
+    }
+    let note = if turn_context.session_source.is_non_root_agent() {
+        ContinuationNote::AgentOpenWork
+    } else {
+        ContinuationNote::OpenWork
+    };
+    Some(ContextualUserFragment::into(note))
+}
+
+/// Guardian reviewers keep upstream's window whatever the feature says.
+fn applies_to(sess: &Session, turn_context: &TurnContext) -> bool {
+    sess.enabled(Feature::CompactionContinuation)
+        && !crate::guardian::is_basic_session_source(&turn_context.session_source)
+}
 
 /// Whether the model must take the next step by itself, kept on the turn like
 /// `StandaloneCompaction`, so a compaction by the previous model of a model switch sees it too.
@@ -277,9 +370,7 @@ impl<'a> Continuation<'a> {
         history: &'a [ResponseItemEnvelope],
         steps_end: usize,
     ) -> Option<Self> {
-        if !sess.enabled(Feature::CompactionContinuation)
-            || crate::guardian::is_basic_session_source(&turn_context.session_source)
-        {
+        if !applies_to(sess, turn_context) {
             return None;
         }
         let mut note: ResponseItem =

@@ -449,3 +449,38 @@ fn the_replaced_history_leaves_out_instructions_and_tools() {
         expected
     );
 }
+
+/// R2.2 of specs/compaction-continuation-2026-12-21.md: a request needs the reminder of the open
+/// work only while the model owes that work a step and made none in the new window.
+#[test]
+fn compacted_work_is_owed_until_the_model_goes_on() {
+    let sampled = |made_progress, answered| SamplingOutcome {
+        made_progress,
+        answered,
+    };
+    let mut turn_loop = TurnLoop::default();
+    let step = sampled(/*made_progress*/ true, /*answered*/ false);
+    turn_loop.on_sampled(/*model_needs_follow_up*/ true, step);
+    assert!(!turn_loop.owes_compacted_work());
+
+    turn_loop.on_compacted(FORCED);
+    assert!(turn_loop.owes_compacted_work());
+
+    // A second message preempted the response before it brought anything.
+    turn_loop.on_sampled(
+        /*model_needs_follow_up*/ true,
+        SamplingOutcome::default(),
+    );
+    assert!(turn_loop.owes_compacted_work());
+
+    // A finished plan is an answer without visible text.
+    let plan = sampled(/*made_progress*/ false, /*answered*/ true);
+    turn_loop.on_sampled(/*model_needs_follow_up*/ false, plan);
+    assert!(!turn_loop.owes_compacted_work());
+
+    turn_loop.on_sampled(/*model_needs_follow_up*/ true, step);
+    turn_loop.on_compacted(OPTIONAL);
+    assert!(turn_loop.owes_compacted_work());
+    turn_loop.on_sampled(/*model_needs_follow_up*/ true, step);
+    assert!(!turn_loop.owes_compacted_work());
+}

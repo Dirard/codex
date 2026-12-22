@@ -1,10 +1,14 @@
 use super::*;
 use codex_history::CodexHarnessMetadata;
+use codex_login::CodexAuth;
 use codex_protocol::models::MessagePhase;
+use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::SubAgentSource;
 use codex_utils_output_truncation::approx_token_count;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+use std::sync::Arc;
 
 const TURN: &str = "turn-current";
 
@@ -857,11 +861,17 @@ fn fair_shares_prefer_the_newest_needs() {
     assert!(fair_shares(&[], 20, 100, 8).is_empty());
 }
 
-/// R1.6, R1.7: both notes are developer messages of their own kind and carry nothing that
+/// R1.6, R1.7: the notes are developer messages of their own kind and carry nothing that
 /// changes between compactions.
 #[test]
 fn notes_are_annotated_developer_messages() {
-    for note in [ContinuationNote::MidTurn, ContinuationNote::BetweenTurns] {
+    for note in [
+        ContinuationNote::MidTurn,
+        ContinuationNote::AgentMidTurn,
+        ContinuationNote::BetweenTurns,
+        ContinuationNote::OpenWork,
+        ContinuationNote::AgentOpenWork,
+    ] {
         let item: ResponseItem = ContextualUserFragment::into(note);
         assert!(ContinuationNote::is_note(&item));
         assert!(!is_task_input(&ResponseItemEnvelope::new(item.clone())));
@@ -874,7 +884,7 @@ fn notes_are_annotated_developer_messages() {
         );
         let text = item["content"][0]["text"].as_str().expect("text");
         assert!(!text.contains(|ch: char| ch.is_ascii_digit()), "{text}");
-        assert!(approx_token_count(text) < 500);
+        assert!(approx_token_count(text) < 600);
     }
 }
 
@@ -915,10 +925,19 @@ fn a_child_does_not_inherit_the_steps() {
 }
 
 /// R2.3: the phase chooses the note, and the turn corrects it where the phase does not tell
-/// what comes next.
+/// what comes next. In a child thread the open turn has a note of its own.
 #[tokio::test]
 async fn the_phase_and_the_turn_choose_the_note() {
-    let (_session, turn) = crate::session::tests::make_session_and_context().await;
+    let (_session, mut turn) = crate::session::tests::make_session_and_context().await;
+    turn.session_source = SessionSource::SubAgent(SubAgentSource::Other("child".to_string()));
+    for (phase, expected) in [
+        (CompactionPhase::MidTurn, ContinuationNote::AgentMidTurn),
+        (CompactionPhase::PreTurn, ContinuationNote::BetweenTurns),
+    ] {
+        assert_eq!(ContinuationNote::for_phase(&turn, phase), expected);
+    }
+
+    turn.session_source = SessionSource::Cli;
     let note = |phase| ContinuationNote::for_phase(&turn, phase);
     use ContinuationNote::BetweenTurns;
     use ContinuationNote::MidTurn;
@@ -934,4 +953,48 @@ async fn the_phase_and_the_turn_choose_the_note() {
     assert_eq!(note(CompactionPhase::PreTurn), MidTurn);
     assert_eq!(note(CompactionPhase::PostTurn), BetweenTurns);
     assert_eq!(note(CompactionPhase::StandaloneTurn), BetweenTurns);
+}
+
+/// R2.2: the reminder speaks to the reader of the thread, and there is none where the window
+/// has neither a checkpoint nor steps: without the feature and after a token-budget reset.
+#[tokio::test]
+async fn the_reminder_needs_a_compacted_window() {
+    let reminder = async |continuation, token_budget, source| {
+        let (session, turn, _events) =
+            crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+                CodexAuth::from_api_key("test"),
+                Vec::new(),
+                |config| {
+                    for (feature, enabled) in [
+                        (Feature::CompactionContinuation, continuation),
+                        (Feature::TokenBudget, token_budget),
+                    ] {
+                        config
+                            .features
+                            .set_enabled(feature, enabled)
+                            .expect("set feature");
+                    }
+                },
+            )
+            .await;
+        let mut turn = Arc::into_inner(turn).expect("the only owner of the turn");
+        turn.session_source = source;
+        open_work_reminder(&session, &turn)
+    };
+    let child = SessionSource::SubAgent(SubAgentSource::Other("child".to_string()));
+    let note = |note| Some(ContextualUserFragment::into(note));
+    for (continuation, token_budget, source, expected) in [
+        (
+            true,
+            false,
+            SessionSource::Cli,
+            note(ContinuationNote::OpenWork),
+        ),
+        (true, false, child, note(ContinuationNote::AgentOpenWork)),
+        (true, true, SessionSource::Cli, None),
+        (false, false, SessionSource::Cli, None),
+    ] {
+        let actual = reminder(continuation, token_budget, source).await;
+        assert_eq!(actual, expected);
+    }
 }

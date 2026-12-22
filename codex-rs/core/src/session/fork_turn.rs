@@ -8,6 +8,7 @@ use codex_analytics::CompactionPhase;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::openai_models::ModelInfo;
 use codex_thread_store::PersistContext;
 use tokio_util::sync::CancellationToken;
 
@@ -129,6 +130,9 @@ pub(super) struct TurnLoop {
     pub(super) accepted_pending_input: Option<Vec<InputQueueEntry>>,
     answered: bool,
     made_progress: bool,
+    /// A compaction replaced the window while the model owed a step, and the model has made
+    /// no progress in the new window yet.
+    open_work_compacted: bool,
     consecutive_compactions_without_progress: usize,
     consecutive_optional_compactions_without_progress: usize,
     /// Compactions this turn installed, forced and optional.
@@ -154,6 +158,7 @@ impl TurnLoop {
         self.answered = outcome.answered;
         self.made_progress = outcome.made_progress;
         if outcome.made_progress {
+            self.open_work_compacted = false;
             self.consecutive_compactions_without_progress = 0;
             self.consecutive_optional_compactions_without_progress = 0;
         }
@@ -224,6 +229,7 @@ impl TurnLoop {
     }
 
     pub(super) fn on_compacted(&mut self, token_limit_reached: bool) {
+        self.open_work_compacted = self.model_follow_up_pending;
         self.compactions += 1;
         self.compacted_tokens = self
             .compacted_tokens
@@ -249,6 +255,32 @@ impl TurnLoop {
         self.consecutive_optional_compactions_without_progress
             < OPTIONAL_COMPACTIONS_WITHOUT_PROGRESS
             && !limit.is_reached(self.compacted_tokens)
+    }
+
+    /// Whether a request recorded now would hide work that a compaction interrupted: the model
+    /// still owes that work a step and made none in the new window.
+    pub(super) fn owes_compacted_work(&self) -> bool {
+        self.open_work_compacted && self.model_follow_up_pending
+    }
+
+    /// Fork hook of `run_turn` after it recorded the waiting input: a request that waited for a
+    /// mid-turn compaction must not end the work that the compaction interrupted
+    /// (`compact_continuation_fork::open_work_reminder`).
+    pub(super) async fn remind_of_open_work(
+        &self,
+        sess: &Session,
+        turn_context: &TurnContext,
+        model_info: &ModelInfo,
+        accepted_request: bool,
+    ) {
+        if accepted_request
+            && self.owes_compacted_work()
+            && let Some(reminder) =
+                crate::compact_continuation_fork::open_work_reminder(sess, turn_context)
+        {
+            sess.record_conversation_items(turn_context, model_info, &[reminder])
+                .await;
+        }
     }
 
     /// Only the hooks can tell whether input queued behind a finished answer continues the
@@ -293,6 +325,17 @@ impl TurnLoop {
             sess.defer_mailbox_delivery_to_next_turn(turn_context).await;
         }
         Ok(!blocked)
+    }
+}
+
+/// Input that asks the model for something, so that it could take it for its whole task. Agent
+/// mail counts only in a child thread, whose tasks come as mail; the root agent gets reports
+/// there, not requests.
+pub(super) fn is_request(turn_context: &TurnContext, input: &TurnInput) -> bool {
+    match input {
+        TurnInput::UserInput { .. } => true,
+        TurnInput::InterAgentCommunication(_) => turn_context.session_source.is_non_root_agent(),
+        TurnInput::FunctionCallOutput { .. } | TurnInput::ResponseItem(_) => false,
     }
 }
 
