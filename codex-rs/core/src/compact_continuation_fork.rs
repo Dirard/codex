@@ -159,7 +159,7 @@ const BETWEEN_TURNS_NOTE: &str = "\n\
     is not an open request.\n\n\
     This note asks for nothing: do not start or resume work because of it. Act on the messages \
     and notifications that come after it. The compacted history and the steps after it are \
-    background: what was done and decided, which rules applied, and what was running or \
+    background: what was done and decided, which rules apply, and what was running or \
     unfinished at that moment. Anything later outranks them.\n\n\
     If a later message continues the earlier work, go on from where that work stands by then, \
     without a recap and without repeating finished steps. If it is about something else, do \
