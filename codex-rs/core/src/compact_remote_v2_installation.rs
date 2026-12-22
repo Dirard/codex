@@ -274,11 +274,7 @@ async fn build_and_install_compaction(
     {
         analytics_details.active_context_tokens_before = Some(usage.input_tokens);
     }
-    let retained_image_budget = if sess.enabled(Feature::CompactionImageBudget) {
-        RetainedImageBudget::Enabled
-    } else {
-        RetainedImageBudget::Disabled
-    };
+    let retained_image_budget = RetainedImageBudget::of_session(sess);
     let audio_durations = crate::session::file_audio::snapshot(sess).await;
     // Fork: the headroom loop (docs/fork/02 F1) rebuilds the candidate with the same active
     // input context (#65128), so the live history it borrows outlives the loop.

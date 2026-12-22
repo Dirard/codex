@@ -40,7 +40,7 @@ fn pins_only_the_default_on_fork_features_a_document_does_not_set() {
     let boolean_only = |key: &str| {
         matches!(
             key,
-            "workflows" | "wake_on_agent_messages" | "compaction_continuation"
+            "workflows" | "wake_on_agent_messages" | "compaction_continuation" | "local_compaction"
         )
     };
     assert_eq!(

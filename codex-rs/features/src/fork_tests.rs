@@ -144,17 +144,36 @@ fn compaction_continuation_is_experimental_and_on_by_default() {
     assert!(crate::fork_owns_stage(feature));
 }
 
+/// Compaction-continuation R5.1: `local_compaction` is offered in `/experimental` with what it
+/// gives and what it costs, is on by default and keeps its key out of `x-codex-beta-features`.
+#[test]
+fn local_compaction_is_experimental_and_on_by_default() {
+    let feature = Feature::LocalCompaction;
+    assert_eq!(feature.key(), "local_compaction");
+    let stage = feature.stage();
+    assert_eq!(stage.experimental_menu_name(), Some("Local compaction"));
+    let description = stage
+        .experimental_menu_description()
+        .expect("local_compaction has a /experimental description");
+    assert!(description.contains("remembers more"), "{description}");
+    assert!(description.contains("takes longer"), "{description}");
+    assert_eq!(stage.experimental_announcement(), None);
+    assert!(feature.default_enabled());
+    assert!(crate::fork_owns_stage(feature));
+}
+
 /// Fork-features-default-on R1.1, R1.2, R5.1: the default of every feature whose stage the fork
 /// owns. Background notifications, explorers and workflows are on everywhere, subagent worktrees
 /// everywhere but Windows (each isolated spawn fails there); questions outside Plan mode stay off
 /// by the owner's decision of 2026-11-07. Of the features that landed later only
-/// `compaction_continuation` is on.
+/// `compaction_continuation` and `local_compaction` are on.
 fn expected_default_enabled(feature: Feature) -> bool {
     match feature {
         Feature::ExecExitNotifications
         | Feature::ExplorerProfile
         | Feature::Workflows
         | Feature::CompactionContinuation
+        | Feature::LocalCompaction
         | Feature::WakeOnAgentMessages => true,
         Feature::AgentWorktreeIsolation => !cfg!(windows),
         _ => false,
@@ -214,6 +233,7 @@ fn fork_default_on_features_matches_registry() {
         Feature::ExecExitNotifications,
         Feature::Workflows,
         Feature::CompactionContinuation,
+        Feature::LocalCompaction,
     ];
     expected.push(Feature::ExplorerProfile);
     if !cfg!(windows) {

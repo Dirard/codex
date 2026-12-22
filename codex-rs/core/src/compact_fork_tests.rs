@@ -89,6 +89,86 @@ fn bundled_compaction_prompt_forbids_tool_calls() {
     );
 }
 
+/// Compaction-continuation R5.2, R5.3: with `local_compaction` the model writes the summary
+/// although the provider could, in a child thread too. A review session keeps the provider's
+/// way, and so does everyone without the feature.
+#[tokio::test]
+async fn local_compaction_overrides_the_provider_outside_of_reviews() {
+    use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+
+    let agent = |name: &str| SessionSource::SubAgent(SubAgentSource::Other(name.to_string()));
+    let reviewer = agent(crate::guardian::GUARDIAN_REVIEWER_NAME);
+    for (enabled, source, expected) in [
+        (
+            true,
+            SessionSource::Cli,
+            RemoteCompactionSupport::Unsupported,
+        ),
+        (true, agent("child"), RemoteCompactionSupport::Unsupported),
+        (true, reviewer, RemoteCompactionSupport::V2),
+        (false, SessionSource::Cli, RemoteCompactionSupport::V2),
+    ] {
+        let (_session, turn, _events) =
+            crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+                codex_login::CodexAuth::from_api_key("test"),
+                Vec::new(),
+                |config| {
+                    config
+                        .features
+                        .set_enabled(Feature::LocalCompaction, enabled)
+                        .expect("set feature");
+                },
+            )
+            .await;
+        let mut turn = Arc::into_inner(turn).expect("the only owner of the turn");
+        turn.session_source = source;
+        assert_eq!(remote_compaction(&turn), expected);
+    }
+}
+
+/// Compaction-continuation R3.6: a request that is too long for the model loses its oldest items
+/// first, but the earlier summary only when nothing but the request is left beside it.
+#[test]
+fn the_earlier_summary_is_removed_last() {
+    let user = |text: &str| {
+        output_item(json!({
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}],
+        }))
+    };
+    let summary = user(&format!("{}\nPort 4000.", crate::compact::SUMMARY_PREFIX));
+    let call = output_item(json!({
+        "type": "function_call", "name": "read", "arguments": "{}", "call_id": "call-1",
+    }));
+    let result = output_item(json!({
+        "type": "function_call_output", "call_id": "call-1", "output": "a long file",
+    }));
+    let request = user("Summarize.");
+    let reminder = user("Reply with the summary.");
+
+    for requests in [vec![request.clone()], vec![request, reminder]] {
+        let window = |kept: &[&ResponseItem]| -> Vec<ResponseItem> {
+            kept.iter()
+                .map(|item| (*item).clone())
+                .chain(requests.clone())
+                .collect()
+        };
+        let mut history = ContextManager::default();
+        history.replace(window(&[&user("Old."), &summary, &call, &result]));
+        for expected in [
+            window(&[&summary, &call, &result]),
+            // A call and its result go together.
+            window(&[&summary]),
+            window(&[]),
+        ] {
+            remove_oldest_item(&mut history, requests.len());
+            assert_eq!(history.raw_items().cloned().collect::<Vec<_>>(), expected);
+        }
+    }
+}
+
 /// Compaction-continuation R3.4: with the feature a response without visible text is no summary
 /// either; without it the response is installed as upstream does.
 #[test]

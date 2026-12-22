@@ -314,7 +314,8 @@ async fn compaction_error_window_reaches_analytics(
     if let CompactionRoute::Remote = route {
         config = config
             .with_provider_name("OpenAI")
-            .with_provider_config("requires_openai_auth = true");
+            .with_provider_config("requires_openai_auth = true")
+            .disable_feature(Feature::LocalCompaction);
     }
     config.write(codex_home.path())?;
     mount_analytics_capture(&server, codex_home.path()).await?;
@@ -405,7 +406,8 @@ async fn auto_compaction_emits_started_and_completed_items(route: CompactionRout
     if let CompactionRoute::Remote = route {
         config = config
             .with_provider_name("OpenAI")
-            .with_provider_config("requires_openai_auth = true");
+            .with_provider_config("requires_openai_auth = true")
+            .disable_feature(Feature::LocalCompaction);
         write_chatgpt_auth(
             codex_home.path(),
             ChatGptAuthFixture::new("access-chatgpt").plan_type("pro"),

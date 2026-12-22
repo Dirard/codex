@@ -18,17 +18,23 @@ use codex_features::Feature;
 use codex_history::InitialHistory;
 use codex_history::RolloutItem;
 use codex_login::CodexAuth;
+use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
+use codex_models_manager::bundled_models_response;
 use codex_prompts::LEGACY_SUMMARY_PREFIX;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::items::TurnItem;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::turn_input::TurnInput;
 use codex_protocol::user_input::UserInput;
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ResponsesRequest;
+use core_test_support::responses::WebSocketRequest;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
@@ -36,6 +42,7 @@ use core_test_support::responses::ev_exec_command_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_reasoning_item;
+use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_response_handler;
 use core_test_support::responses::mount_response_sequence;
 use core_test_support::responses::mount_sse_sequence;
@@ -43,6 +50,7 @@ use core_test_support::responses::sse;
 use core_test_support::responses::sse_failed;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
+use core_test_support::responses::start_websocket_server;
 use core_test_support::responses::strip_metadata_from_json;
 use core_test_support::skip_if_no_network;
 use core_test_support::streaming_sse::StreamingSseChunk;
@@ -1937,6 +1945,370 @@ async fn a_local_summary_does_not_survive_a_remote_compaction(enabled: bool) -> 
         .filter(|line| line == CHECKPOINT)
         .count();
     assert_eq!(checkpoints, 1);
+    Ok(())
+}
+
+/// R5.2: with `local_compaction` a provider that could compact is asked for a summary like any
+/// other request, by an automatic compaction and by `/compact`. Without it the provider compacts.
+#[test_case(/*enabled*/ true, Compactor::Local)]
+#[test_case(/*enabled*/ false, Compactor::Remote)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_compaction_decides_who_writes_the_summary(
+    enabled: bool,
+    expected: Compactor,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let answer = |id: &str| {
+        sse(vec![
+            ev_assistant_message(id, id),
+            ev_completed_with_tokens(id, /*total_tokens*/ 100),
+        ])
+    };
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                plan_call("plan"),
+                ev_completed_with_tokens("first", OVER_LIMIT),
+            ]),
+            expected.response(),
+            answer("built"),
+            expected.response(),
+            answer("tested"),
+        ],
+    )
+    .await;
+    let test = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_config(move |config| set_feature(config, Feature::LocalCompaction, enabled))
+        .build(&server)
+        .await?;
+    test.submit_turn("Build it.").await?;
+    compact(&test).await?;
+    test.submit_turn("Test it.").await?;
+
+    let compactors = mock
+        .requests()
+        .iter()
+        .map(|request| {
+            let input = request.input();
+            [Compactor::Remote, Compactor::Local]
+                .into_iter()
+                .find(|compactor| compactor.is_request(&input))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        compactors,
+        [None, Some(expected), None, Some(expected), None]
+    );
+    Ok(())
+}
+
+/// R5.2: Bedrock declares the tools in history without Responses Lite. The request for the
+/// summary then sends the same top-level tools as an ordinary request, not all of them again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_summary_request_repeats_no_tools_on_bedrock() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_assistant_message("one", "one"),
+                ev_completed_with_tokens("one", /*total_tokens*/ 100),
+            ]),
+            Compactor::Local.response(),
+        ],
+    )
+    .await;
+    let test = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_model_info_override("gpt-5.4", |model| model.use_responses_lite = false)
+        .with_config(|config| {
+            config.model = Some("gpt-5.4".to_string());
+            config.model_provider_id = AMAZON_BEDROCK_PROVIDER_ID.to_string();
+            set_feature(config, Feature::LocalCompaction, /*enabled*/ true);
+        })
+        .build(&server)
+        .await?;
+    test.submit_turn("Build it.").await?;
+    compact(&test).await?;
+
+    let requests = mock.requests();
+    assert!(Compactor::Local.is_request(&requests[1].input()));
+    let declarations = requests[0].inputs_of_type("additional_tools");
+    assert_eq!(declarations.len(), 1);
+    assert_eq!(requests[1].inputs_of_type("additional_tools"), declarations);
+    assert_eq!(
+        requests[1].body_json()["tools"],
+        requests[0].body_json()["tools"]
+    );
+    Ok(())
+}
+
+/// R5.5: a session that the provider compacted before goes on: the model reads the opaque
+/// checkpoint when it writes its summary, and only the summary is left in the new window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_summary_replaces_a_remote_checkpoint() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let answer = |id: &str| {
+        sse(vec![
+            ev_assistant_message(id, id),
+            ev_completed_with_tokens(id, /*total_tokens*/ 100),
+        ])
+    };
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            answer("one"),
+            Compactor::Remote.response(),
+            answer("two"),
+            Compactor::Local.response(),
+            answer("three"),
+        ],
+    )
+    .await;
+    let test = codex_with(Compactor::Remote, /*enabled*/ true)
+        .build(&server)
+        .await?;
+    test.submit_turn("Build it.").await?;
+    compact(&test).await?;
+    test.submit_turn("Test it.").await?;
+    test.codex.shutdown_and_wait().await?;
+    let rollout_path = test
+        .session_configured
+        .rollout_path
+        .clone()
+        .expect("rollout path");
+    let resumed = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_config(|config| set_feature(config, Feature::LocalCompaction, /*enabled*/ true))
+        .resume(&server, Arc::clone(&test.home), rollout_path)
+        .await?;
+    compact(&resumed).await?;
+    resumed.submit_turn("Go on.").await?;
+
+    let requests = mock.requests();
+    let opaque = |request: &ResponsesRequest| request.inputs_of_type("compaction").len();
+    assert!(Compactor::Local.is_request(&requests[3].input()));
+    assert_eq!(opaque(&requests[3]), 1);
+    assert_eq!(opaque(&requests[4]), 0);
+    let checkpoints = outline(&requests[4].input())
+        .into_iter()
+        .filter(|line| line == CHECKPOINT)
+        .count();
+    assert_eq!(checkpoints, 1);
+    Ok(())
+}
+
+/// R5.7: a local summary keeps the messages that a remote one keeps: more than upstream's local
+/// budget of 20,000 tokens, and the images with the label that names their file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn both_ways_keep_the_same_messages_and_images() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let mut windows = Vec::new();
+    for compactor in [Compactor::Remote, Compactor::Local] {
+        let server = start_mock_server().await;
+        let answer = |id: &str| {
+            sse(vec![
+                ev_assistant_message(id, id),
+                ev_completed_with_tokens(id, /*total_tokens*/ 100),
+            ])
+        };
+        let mock = mount_sse_sequence(
+            &server,
+            vec![
+                answer("one"),
+                answer("two"),
+                compactor.response(),
+                answer("three"),
+            ],
+        )
+        .await;
+        let test = codex_with(compactor, /*enabled*/ true)
+            .with_config(|config| {
+                config.model_context_window = Some(800_000);
+                config.model_auto_compact_token_limit = Some(700_000);
+            })
+            .build(&server)
+            .await?;
+        let screenshot = test.home.path().join("screenshot.png");
+        image::ImageBuffer::from_pixel(/*width*/ 8, /*height*/ 8, image::Luma([7u8]))
+            .save(&screenshot)?;
+        test.submit_turn(&format!("First rule. {}", "word ".repeat(24_000)))
+            .await?;
+        test.codex
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![
+                UserInput::LocalImage {
+                    path: screenshot.clone(),
+                    detail: None,
+                },
+                UserInput::Text {
+                    text: "Match this picture.".to_string(),
+                    text_elements: Vec::new(),
+                },
+            ]))
+            .await?;
+        wait_for_turn_end(&test).await;
+        compact(&test).await?;
+        test.submit_turn("Go on.").await?;
+
+        let window = mock.requests()[3].clone();
+        assert_eq!(window.message_input_image_urls("user").len(), 1);
+        assert!(window.body_contains_text("screenshot.png"));
+        assert!(window.body_contains_text("First rule."));
+        assert!(!window.body_contains_text("tokens truncated"));
+        windows.push(outline(&window.input()));
+    }
+    assert_eq!(windows[0], windows[1]);
+    Ok(())
+}
+
+/// R5.8: a session whose previous model is gone compacts with the current one, in one
+/// compaction as the client sees it. The failed switch would otherwise repeat on every turn.
+#[test_case(Compactor::Remote)]
+#[test_case(Compactor::Local)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_falls_back_to_the_current_model(compactor: Compactor) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let answer = |id: &str| {
+        sse_response(sse(vec![
+            ev_assistant_message(id, id),
+            ev_completed_with_tokens(id, /*total_tokens*/ 100),
+        ]))
+    };
+    let gone = ResponseTemplate::new(404).set_body_json(json!({"error": {
+        "message": "Model not found", "type": "invalid_request_error", "param": "model"
+    }}));
+    let mock = mount_response_sequence(
+        &server,
+        vec![
+            answer("one"),
+            gone,
+            sse_response(compactor.response()),
+            answer("two"),
+        ],
+    )
+    .await;
+    let (previous, current) = ("gpt-5.5", "gpt-5.6");
+    let test = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_model(previous)
+        .with_config(move |config| {
+            let mut previous_info = bundled_models_response()
+                .expect("bundled models")
+                .models
+                .into_iter()
+                .find(|model| model.slug == previous)
+                .expect("bundled model");
+            previous_info.comp_hash = Some("hash-a".to_string());
+            let mut current_info = previous_info.clone();
+            current_info.slug = current.to_string();
+            current_info.comp_hash = Some("hash-b".to_string());
+            config.model_catalog = Some(ModelsResponse {
+                models: vec![previous_info, current_info],
+            });
+            config.model_provider.stream_max_retries = Some(0);
+            set_feature(
+                config,
+                Feature::LocalCompaction,
+                compactor == Compactor::Local,
+            );
+        })
+        .build(&server)
+        .await?;
+    test.submit_turn("Build it.").await?;
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "Test it.".to_string(),
+                text_elements: Vec::new(),
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                model: Some(current.to_string()),
+                ..Default::default()
+            }),
+        )
+        .await?;
+    let mut compactions = (0, 0);
+    loop {
+        match wait_for_event(&test.codex, |_| true).await {
+            EventMsg::ItemStarted(event) => {
+                compactions.0 += usize::from(matches!(event.item, TurnItem::ContextCompaction(_)));
+            }
+            EventMsg::ItemCompleted(event) => {
+                compactions.1 += usize::from(matches!(event.item, TurnItem::ContextCompaction(_)));
+            }
+            EventMsg::Error(error) => anyhow::bail!("turn failed: {error:?}"),
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+
+    assert_eq!(compactions, (1, 1));
+    let requests = mock.requests();
+    let models = requests
+        .iter()
+        .map(|request| request.body_json()["model"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(models, [previous, previous, current, current]);
+    assert!(compactor.is_request(&requests[1].input()));
+    assert!(compactor.is_request(&requests[2].input()));
+    assert!(requests[3].body_contains_text("Test it."));
+    Ok(())
+}
+
+/// R5.9: an automatic compaction asks for the summary on the connection of its turn, which
+/// already holds the history, so only the request for the summary is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_automatic_local_compaction_continues_on_the_connection_of_its_turn() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_websocket_server(vec![vec![
+        vec![ev_response_created("warm"), ev_completed("warm")],
+        vec![
+            ev_response_created("first"),
+            plan_call("plan"),
+            ev_completed_with_tokens("first", OVER_LIMIT),
+        ],
+        vec![
+            ev_response_created("compact"),
+            ev_assistant_message("summary", SUMMARY),
+            ev_completed_with_tokens("compact", /*total_tokens*/ 100),
+        ],
+        vec![
+            ev_response_created("done"),
+            ev_assistant_message("done", "done"),
+            ev_completed_with_tokens("done", /*total_tokens*/ 100),
+        ],
+    ]])
+    .await;
+    let test = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_config(|config| set_feature(config, Feature::LocalCompaction, /*enabled*/ true))
+        .build_with_websocket_server(&server)
+        .await?;
+    // A turn that starts before the warm-up request leaves it out.
+    server
+        .wait_for_request(/*connection_index*/ 0, /*request_index*/ 0)
+        .await;
+    test.submit_turn("Build it.").await?;
+
+    let requests = server
+        .single_connection()
+        .iter()
+        .map(WebSocketRequest::body_json)
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 4);
+    let summary_request = &requests[2];
+    assert_eq!(summary_request["previous_response_id"], "first");
+    assert_eq!(
+        outline(summary_request["input"].as_array().expect("input"))
+            .iter()
+            .filter(|line| line.starts_with("user Build it."))
+            .count(),
+        0
+    );
+    assert!(Compactor::Local.is_request(summary_request["input"].as_array().expect("input")));
+    test.codex.shutdown_and_wait().await?;
+    server.shutdown().await;
     Ok(())
 }
 

@@ -53,7 +53,7 @@ pub(super) fn enabled(sess: &Session, turn_context: &TurnContext) -> bool {
             && turn_context.session_source.is_non_root_agent())
         && !features.enabled(Feature::TokenBudget)
         && matches!(
-            turn_context.provider.capabilities().remote_compaction,
+            crate::compact::remote_compaction(turn_context),
             RemoteCompactionSupport::V2
         )
 }

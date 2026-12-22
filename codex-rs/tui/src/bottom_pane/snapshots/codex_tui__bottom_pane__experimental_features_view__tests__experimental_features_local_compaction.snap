@@ -1,0 +1,17 @@
+---
+source: tui/src/bottom_pane/experimental_features_view_tests.rs
+expression: buffer_text(&buffer)
+---
+
+  Experimental features
+  Checked features are configured on. Some experimental features take effect
+  only in new tasks or after restarting the Codex server.
+
+
+› [x] Local compaction  When the context is full, the model writes a readable
+                        summary itself instead of the provider's encrypted one.
+                        Codex remembers more of its earlier work, but each
+                        compaction takes longer.
+
+
+  space toggle · enter save · esc cancel

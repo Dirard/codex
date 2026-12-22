@@ -54,7 +54,6 @@ use codex_protocol::ResponseItemId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::items::ContextCompactionItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::BaseInstructions;
@@ -77,6 +76,7 @@ const COMPACT_USER_MESSAGE_MAX_TOKENS: usize = 20_000;
 #[path = "compact_fork.rs"]
 mod fork;
 pub(crate) use fork::build_compaction_context_for_window;
+pub(crate) use fork::remote_compaction;
 
 /// Thread-local policy that preserves inherited context without changing model or skill budgets.
 /// Insert into `StartThreadOptions::thread_extension_init` to disable automatic compaction.
@@ -137,6 +137,8 @@ pub(crate) async fn run_inline_auto_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    // Fork: the connection of the turn already holds the history (docs/fork/02 F7).
+    client_session: &mut ModelClientSession,
     world_state: Arc<WorldState>,
     reason: CompactionReason,
     phase: CompactionPhase,
@@ -145,6 +147,7 @@ pub(crate) async fn run_inline_auto_compact_task(
         sess,
         step_context,
         replacement_step_context,
+        client_session,
         world_state,
         CompactionTurnMetadata::new(
             CompactionTrigger::Auto,
@@ -161,10 +164,12 @@ pub(crate) async fn run_compact_task(
     step_context: Arc<StepContext>,
     world_state: Arc<WorldState>,
 ) -> CodexResult<()> {
+    let mut client_session = sess.services.model_client.new_session();
     run_compact_task_inner(
         sess.clone(),
         Arc::clone(&step_context),
         step_context,
+        &mut client_session,
         world_state,
         CompactionTurnMetadata::new(
             CompactionTrigger::Manual,
@@ -181,6 +186,7 @@ async fn run_compact_task_inner(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    client_session: &mut ModelClientSession,
     world_state: Arc<WorldState>,
     compaction_metadata: CompactionTurnMetadata,
 ) -> CodexResult<bool> {
@@ -213,10 +219,12 @@ async fn run_compact_task_inner(
             return Err(error);
         }
     }
-    let result = run_compact_task_inner_impl(
-        Arc::clone(&sess),
+    // Fork: retries with the current model when the previous one cannot summarize.
+    let result = fork::run_with_model_fallback(
+        &sess,
         step_context,
         replacement_step_context,
+        client_session,
         world_state,
         compaction_metadata,
     )
@@ -269,16 +277,20 @@ async fn run_compact_task_inner_impl(
     replacement_step_context: Arc<StepContext>,
     world_state: Arc<WorldState>,
     compaction_metadata: CompactionTurnMetadata,
+    // Fork: both models of a fallback share the item, the hooks and the connection.
+    fork::SharedAttempt {
+        request,
+        client_session,
+        item: compaction_item,
+        started,
+    }: &mut fork::SharedAttempt<'_>,
 ) -> CodexResult<String> {
     let turn_context = Arc::clone(&step_context.turn);
-    let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
-        codex_hooks::SamplingKind::ForegroundCompaction,
-    );
-    let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());
     let defer_start = sess.defer_compaction_start(&turn_context, compaction_metadata.phase());
-    if !defer_start {
-        sess.emit_turn_item_started(&turn_context, &compaction_item)
+    if !defer_start && !*started {
+        sess.emit_turn_item_started(&turn_context, compaction_item)
             .await;
+        *started = true;
     }
     let prompt = RenderedFragment::new(
         "user",
@@ -313,9 +325,6 @@ async fn run_compact_task_inner_impl(
         crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
     // Fork: a response without a summary is reminded once (docs/fork/02 F7).
     let mut summary_reminder_sent = false;
-    // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
-    // request tracking) survives retries within this compact turn.
-    let mut client_session = sess.services.model_client.new_session();
     let compaction_response = loop {
         // Clone is required because of the loop
         let mut turn_input = history
@@ -366,10 +375,10 @@ async fn run_compact_task_inner_impl(
         let mut prompt = Arc::new(prompt);
         let attempt_result = loop {
             let result = drain_to_completed(
-                &mut request,
+                request,
                 &sess,
                 &step_context,
-                &mut client_session,
+                client_session,
                 &responses_metadata,
                 &prompt,
                 compaction_metadata.phase(),
@@ -411,7 +420,11 @@ async fn run_compact_task_inner_impl(
                     error!(
                         "Context window exceeded while compacting; removing oldest history item. Error: {e}"
                     );
-                    history.remove_first_item();
+                    // Fork: an earlier summary goes last.
+                    fork::remove_oldest_item(
+                        &mut history,
+                        /*requests*/ 1 + usize::from(summary_reminder_sent),
+                    );
                     retry_state = ResponsesStreamRetryState::default();
                     continue;
                 }
@@ -422,7 +435,7 @@ async fn run_compact_task_inner_impl(
                 handle_response_stream_error(
                     &mut retry_state,
                     e,
-                    &mut client_session,
+                    client_session,
                     &sess,
                     &step_context,
                     ResponsesStreamRequest::LocalCompaction(compaction_metadata.phase()),
@@ -466,7 +479,7 @@ async fn run_compact_task_inner_impl(
     )
     .await?;
     if defer_start {
-        sess.emit_turn_item_started(&turn_context, &compaction_item)
+        sess.emit_turn_item_started(&turn_context, compaction_item)
             .await;
     }
     sess.replace_compacted_history(
@@ -488,7 +501,7 @@ async fn run_compact_task_inner_impl(
     sess.recompute_token_usage(&replacement_step_context.turn)
         .await;
 
-    sess.emit_turn_item_completed(&turn_context, compaction_item)
+    sess.emit_turn_item_completed(&turn_context, compaction_item.clone())
         .await;
     Ok(summary_suffix)
 }
@@ -922,7 +935,9 @@ async fn drain_to_completed(
                         )
                         .await,
                     reasoning_summary: turn_context.reasoning_summary(),
-                    service_tier: turn_context.config.service_tier.clone(),
+                    // Fork: as the ordinary requests of the step, so that the request continues
+                    // them on their connection.
+                    service_tier: step_context.settings.service_tier.clone(),
                 },
                 responses_metadata,
                 // Rollout tracing currently models remote compaction only; local compaction streams

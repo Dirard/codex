@@ -101,9 +101,19 @@ pub(crate) use headroom::*;
 mod fork_tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RetainedImageBudget {
+pub(crate) enum RetainedImageBudget {
     Disabled,
     Enabled,
+}
+
+impl RetainedImageBudget {
+    pub(crate) fn of_session(sess: &Session) -> Self {
+        if sess.enabled(Feature::CompactionImageBudget) {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
 }
 
 pub(crate) const RETAINED_MESSAGE_TOKEN_BUDGET: usize = 64_000;
@@ -632,19 +642,17 @@ fn build_v2_compacted_history(
             &prompt_input,
         );
     let pending_sequence = crate::compact_pending_input::pending_mail_sequence(&prompt_input);
-    let mut selected = select_retained_items(
+    let retained = select_kept_messages(
+        active,
         &prompt_input,
         |item| {
             is_retained_for_remote_compaction_v2(item, features, quote_guardian_replies)
                 || pending_sequence.is_some_and(|first| is_retained_pending_mail(item, first))
         },
-        ResponseItemEnvelope::is_always_retained,
         retained_message_token_budget,
         image_budget,
         audio_durations,
     );
-    active.retain(&prompt_input, &mut selected);
-    let retained = selected.into_values().collect::<Vec<_>>();
     let retained_image_count = retained
         .iter()
         .map(|envelope| retained_input_image_count(&envelope.item))
@@ -659,6 +667,28 @@ fn build_v2_compacted_history(
     let retained =
         crate::compact_pending_input::insert_summary(retained, checkpoint, pending_sequence);
     (retained, retained_image_count)
+}
+
+/// Fork: the messages that stay beside a checkpoint, newest first within the budget and in
+/// their order. A local summary with `compaction_continuation` keeps the same ones.
+pub(crate) fn select_kept_messages(
+    active: &ActiveInputContext<'_>,
+    items: &[ResponseItemEnvelope],
+    is_kept: impl Fn(&ResponseItemEnvelope) -> bool,
+    token_budget: usize,
+    image_budget: RetainedImageBudget,
+    audio_durations: &FileAudioDurations,
+) -> Vec<ResponseItemEnvelope> {
+    let mut selected = select_retained_items(
+        items,
+        is_kept,
+        ResponseItemEnvelope::is_always_retained,
+        token_budget,
+        image_budget,
+        audio_durations,
+    );
+    active.retain(items, &mut selected);
+    selected.into_values().collect()
 }
 
 /// Select pins for the destination, plus configured client items on a window reset.
@@ -697,7 +727,7 @@ pub(crate) fn should_retain_client_item(item: &ResponseItemEnvelope, features: &
         || (features.enabled(Feature::RetainClientToolOutputs) && is_retained_tool_output(item))
 }
 
-fn is_retained_for_remote_compaction_v2(
+pub(crate) fn is_retained_for_remote_compaction_v2(
     envelope: &ResponseItemEnvelope,
     features: &Features,
     quote_guardian_replies: bool,

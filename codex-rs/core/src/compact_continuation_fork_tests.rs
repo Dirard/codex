@@ -829,10 +829,11 @@ fn carryover_budgets() {
 
     for (limit, total) in [
         (Some(57_600), 14_400),
-        (Some(200_000), 44_000),
-        (None, 44_000),
+        (Some(100_000), 25_000),
+        (Some(244_800), 88_000),
+        (None, 88_000),
     ] {
-        assert_eq!(CarryoverBudget::local(20_000, limit).total, total);
+        assert_eq!(CarryoverBudget::local(limit).total, total);
     }
 
     let mut budget = remote;

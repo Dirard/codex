@@ -87,6 +87,7 @@ mod tests {
             Feature::ScheduledWakeups,
             Feature::OutputStyles,
             Feature::CompactionContinuation,
+            Feature::LocalCompaction,
             Feature::ExplorerProfile,
             Feature::AgentWorktreeIsolation,
             // The fork's Experimental stage of `wake_on_agent_messages` (fork tool guidance).

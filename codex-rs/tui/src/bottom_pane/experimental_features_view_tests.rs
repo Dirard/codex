@@ -62,6 +62,7 @@ fn experimental_features_display_metadata() {
         Feature::OutputStyles,    // Fork: output styles R5.1
         Feature::ScheduledWakeups, // Fork: scheduled wakeups R1.1
         Feature::CompactionContinuation, // Fork: compaction continuation R1.9
+        Feature::LocalCompaction, // Fork: compaction continuation R5.1
     ] {
         let stage = feature.stage();
         let (app_tx, _app_rx) = tokio::sync::mpsc::unbounded_channel();

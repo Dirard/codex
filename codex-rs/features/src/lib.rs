@@ -218,6 +218,8 @@ pub enum Feature {
     OutputStyles,
     /// Fork: keep the latest steps and a note to go on with the work after a compaction.
     CompactionContinuation,
+    /// Fork: the model writes the summary of a compaction, whatever the provider offers.
+    LocalCompaction,
     /// Removed compatibility flag for the retired patched zsh backend.
     ShellZshFork,
     /// Removed compatibility flag for the retired patched zsh backend.
@@ -1518,6 +1520,18 @@ pub const FEATURES: &[FeatureSpec] = &[
         stage: Stage::Experimental {
             name: "Continue after compaction",
             menu_description: "After the context is compacted, Codex keeps its latest steps and a note to go on with the work, so it does not answer your last message again.",
+            announcement: "",
+        },
+        default_enabled: true,
+    },
+    // Fork: the same spec, UC5.
+    FeatureSpec {
+        id: Feature::LocalCompaction,
+        audience: Audience::General,
+        key: "local_compaction",
+        stage: Stage::Experimental {
+            name: "Local compaction",
+            menu_description: "When the context is full, the model writes a readable summary itself instead of the provider's encrypted one. Codex remembers more of its earlier work, but each compaction takes longer.",
             announcement: "",
         },
         default_enabled: true,

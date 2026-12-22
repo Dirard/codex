@@ -299,16 +299,16 @@ impl CarryoverBudget {
         }
     }
 
-    /// `messages` is the local message budget, `limit` the smallest limit the headroom counts
-    /// against. A quarter of it keeps a small window from starting out full.
-    pub(crate) fn local(messages: usize, limit: Option<i64>) -> Self {
-        let quarter = limit.map_or(usize::MAX, |limit| {
-            usize::try_from(limit.max(0) / 4).unwrap_or(usize::MAX)
-        });
-        Self {
-            total: (messages + STEPS_TOKEN_BUDGET).min(quarter),
-            messages,
+    /// The remote budget, but `limit`, the smallest limit the headroom counts against, may be
+    /// small: a window that the budget would fill by half starts with a quarter of it.
+    pub(crate) fn local(limit: Option<i64>) -> Self {
+        let mut budget = Self::remote(/*with_steps*/ true);
+        if let Some(limit) = limit.and_then(|limit| usize::try_from(limit.max(0)).ok())
+            && limit < 2 * budget.total
+        {
+            budget.total = budget.total.min(limit / 4);
         }
+        budget
     }
 
     /// Only messages, as upstream keeps them.

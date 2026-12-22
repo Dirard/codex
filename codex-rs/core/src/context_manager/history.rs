@@ -1125,12 +1125,16 @@ impl ContextManager {
         base_tokens.saturating_add(items_tokens)
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_first_item(&mut self) {
-        if !self.items.is_empty() {
-            // Remove the oldest item (front of the list). Items are ordered from
-            // oldest → newest, so index 0 is the first entry recorded.
+        self.remove_item_at(/*position*/ 0);
+    }
+
+    /// Items are ordered from oldest to newest.
+    pub(crate) fn remove_item_at(&mut self, position: usize) {
+        if position < self.items.len() {
             let items = Arc::make_mut(&mut self.items);
-            let removed = items.remove(0);
+            let removed = items.remove(position);
             // If the removed item participates in a call/output pair, also remove
             // its corresponding counterpart to keep the invariants intact without
             // running a full normalization pass.
