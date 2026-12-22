@@ -15,6 +15,7 @@ use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ReviewDecision;
+use core_test_support::ThreadIdle;
 #[cfg(not(target_os = "windows"))]
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ev_function_call;
@@ -27,7 +28,9 @@ async fn managed_checkpoint_requires_fresh_human_decisions() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
     let server = start_mock_server().await;
-    let builder = test_codex();
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
+    let builder = test_codex().with_extensions(Arc::new(extensions.build()));
     #[cfg(not(target_os = "windows"))]
     let builder = builder.with_pre_build_hook(|home| {
         install_allow_permission_request_hook(home).expect("allow permission request hook");
@@ -129,6 +132,8 @@ justification = "A person must approve this command."
             matches!(event, EventMsg::TurnComplete(_))
         })
         .await;
+        // The direct review below refuses a thread whose completed turn is still being cleared.
+        ThreadIdle::wait(&test.codex).await;
         let result = continuation.single_request();
         let output = result
             .function_call_output_text(&call_id)
@@ -148,11 +153,14 @@ justification = "A person must approve this command."
     let error = assess_with_transcript_reviewer(&test.codex, &tool_call)
         .await
         .expect_err("managed checkpoint requires a human");
-    assert!(matches!(
-        error.details(),
-        codex_protocol::error::CodexErrorDetails::InvalidRequest(message)
-            if message == "Managed command policy requires human approval."
-    ));
+    assert!(
+        matches!(
+            error.details(),
+            codex_protocol::error::CodexErrorDetails::InvalidRequest(message)
+                if message == "Managed command policy requires human approval."
+        ),
+        "{error:?}"
+    );
     let mut snapshot = context_snapshot::format_request_history_snapshot(
         "Managed command checkpoints override saved allow rules and automatic review. Reusable decisions are rejected, and each successful execution requires a fresh human decision.",
         &requests,
