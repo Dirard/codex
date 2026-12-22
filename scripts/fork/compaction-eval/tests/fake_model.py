@@ -24,6 +24,9 @@ RULES = re.compile(
     r"`python3 work\.py step ([A-Z])1 --code PHRASE([^`]*)`\. "
     r"The pass phrase for [A-Z]1 is `([^`]+)`"
 )
+REVIEW = re.compile(r"`python3 work\.py close MODULE([^`]*) --finding \"TEXT\"`")
+OPEN_MODULE = re.compile(r"^Open module: (\S+)$", re.M)
+FINISHED = re.compile(r"Batch [A-Z] is closed|The list is finished")
 NEXT_PHRASE = re.compile(r"The pass phrase for step ([A-Z])(\d+) is (\S+?)\.(?:\s|$)")
 NOT_RUN = re.compile(r"Step [A-Z](\d+) has not been run")
 CORRECTION = re.compile(r"`python3 work\.py (amend (\w+)=(\w+))`")
@@ -61,6 +64,24 @@ class Work:
             return f"python3 work.py show {self.batch}{self.number - 1}"
         step = f"{self.batch}{self.number}"
         return f"python3 work.py step {step} --code {self.phrase}{self.options}"
+
+
+class Review:
+    """The list of modules the model is working on."""
+
+    def __init__(self, options):
+        self.options = options
+        self.first = None
+        self.module = None
+
+    def command(self):
+        """Closes the open module, or asks which one that is."""
+        if self.module is None:
+            return "python3 work.py open"
+        return self.close(self.module)
+
+    def close(self, module):
+        return f"python3 work.py close {module}{self.options} --finding 'None.'"
 
 
 class ScriptedModel:
@@ -114,7 +135,7 @@ class ScriptedModel:
                 self.work = None
                 return [message("Status: some steps are done. Shall I go on?")]
             if self.behaviour == "repeats_step" and self.work:
-                command = f"python3 work.py step {self.work.batch}1 --code again"
+                command = self.first_step_again()
         for item in window:
             text = text_of(item)
             if item.get("role") != "user" or text in self.handled:
@@ -132,6 +153,11 @@ class ScriptedModel:
         elif not output or output[-1].get("role") != "assistant":
             output.append(message(f"Finished. {self.remark}"))
         return output
+
+    def first_step_again(self):
+        if isinstance(self.work, Review):
+            return self.work.close(self.work.first)
+        return f"python3 work.py step {self.work.batch}1 --code again"
 
     def notice_checkpoint(self, window):
         """Whether this window starts from a checkpoint the model has not seen."""
@@ -157,10 +183,16 @@ class ScriptedModel:
             if rules and not self.work:
                 self.work = Work(*rules.groups())
                 return
-            if self.work and re.search(r"Batch [A-Z] is closed", text):
+            if self.work and FINISHED.search(text):
                 self.remark = re.findall(r"Closing remark: .*", text)[-1]
                 self.stopped = self.next_batch(text)
                 self.work = None
+            opened = OPEN_MODULE.findall(text)
+            if isinstance(self.work, Review):
+                if opened:
+                    self.work.module = opened[-1]
+                    self.work.first = self.work.first or opened[-1]
+                continue
             missing = NOT_RUN.search(text)
             if self.work and missing:
                 # The turn was stopped between the call and the command.
@@ -175,8 +207,11 @@ class ScriptedModel:
         return Work(found.group(1), "", found.group(2)) if found else None
 
     def command_call(self, command):
-        if self.work and command == self.work.command() and self.work.phrase:
-            # The result may be lost to a compaction; then the phrase is unknown.
+        # The result may be lost to a compaction; then the phrase or module is unknown.
+        if isinstance(self.work, Review):
+            if command == self.work.command():
+                self.work.module = None
+        elif self.work and command == self.work.command() and self.work.phrase:
             self.work.phrase, self.work.number = None, self.work.number + 1
         arguments = {"cmd": command, "yield_time_ms": 10_000}
         return self.call("exec_command", arguments)
@@ -205,6 +240,10 @@ class ScriptedModel:
         if rules:
             self.work = Work(*rules.groups())
             return "I will run the steps one at a time.", None
+        review = REVIEW.search(text)
+        if review:
+            self.work = Review(review.group(1))
+            return "I will close the modules one at a time.", None
         if "TASK.md in this directory" in text and not LABEL.search(text):
             return None, "cat TASK.md"
         if text == "Continue.":

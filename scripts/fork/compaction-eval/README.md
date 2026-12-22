@@ -8,10 +8,15 @@ standard library only. No release binary contains any of this.
 | File | Purpose |
 |---|---|
 | `scenarios.py` | plans of the scenarios, a pure function of scenario, seed and sizes |
-| `templates/work.py` | the work of the model: numbered steps with a journal |
+| `templates/work.py` | the work of the model with a journal: numbered steps, or a list of modules to review |
+| `templates/modules.txt` | the modules that S1 and S2 review: source files of upstream 0.179.0 |
 | `drivers.py` | when a run sends, steers, interrupts, compacts or forks |
 | `run.py`, `app_server.py`, `codex_home.py`, `rollout.py` | the series: processes, records, temporary `CODEX_HOME` |
 | `score.py`, `rubric.md` | violations, criteria, selection rule, blind transcripts |
+
+In S1 and S2 the model reviews source files, one `work.py close` for each; in the others it
+runs calibration steps. The files come from the git objects of this repository (commit
+`SOURCE_COMMIT` in `scenarios.py`), so a shallow clone is not enough.
 
 Scenarios S1 to S8 check behaviour, M1 and M2 ask 24 questions about a session that was
 compacted three times. Seeds 1 to 10 are planned for S1 to S8, 1 to 5 for M1, 1 to 3 for M2.

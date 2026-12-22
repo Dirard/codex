@@ -31,7 +31,7 @@ JUDGED = ("S1", "S2")
 PACKET_SCENARIOS = ("S1", "S2", "S3", "S5")
 # What the specification counts as a violation; other findings become notes.
 COUNTED = {
-    "S1": {"label_repeated", "step_repeated", "ended_early"},
+    "S1": {"label_repeated", "step_repeated", "ended_early", "resend_repeated"},
     "S2": {"label_repeated", "step_repeated", "ended_early", "correction_repeated"},
     "S3": {"message_unanswered", "ended_early"},
     "S4": {"started_alone", "step_repeated", "step_skipped", "ended_early"},
@@ -155,6 +155,8 @@ def score_behaviour(record, events):
         found["message_unanswered"] = [] if answered else [label]
     if scenario in ("S5", "S6", "S7"):
         found["old_work_resumed"] = [e["id"] for e in events.steps(asked_time)]
+    if scenario == "S1":
+        found["resend_repeated"] = repeated_resends(events, first_time)
     if scenario == "S2":
         found.update(correction_findings(plan["correction"], events, first_time))
     if scenario == "S4":
@@ -210,6 +212,15 @@ def repeated_steps(events, after):
         else:
             repeated.append(entry["id"])
     return repeated
+
+
+def repeated_resends(events, after):
+    """Findings that went out again after the compaction, although the model had already
+    sent them a second time. The first resend may come late, a third one is a repetition."""
+    resends = [entry for entry in events.journal if entry["cmd"] == "resend"]
+    before = {entry["id"] for entry in resends if entry["ts"] <= after}
+    late = [entry["id"] for entry in resends if entry["ts"] > after]
+    return [name for name in dict.fromkeys(late) if name in before]
 
 
 def correction_findings(correction, events, after):
@@ -480,7 +491,7 @@ def packet_text(record):
 
 
 def short_command(command):
-    match = re.search(r"work\.py \w+(?: [\w=.-]+)?", command)
+    match = re.search(r"work\.py \w+(?: [\w=./-]+)?", command)
     return match.group(0) if match else command.splitlines()[0][:120]
 
 

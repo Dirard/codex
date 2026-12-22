@@ -93,8 +93,10 @@ class Plans(unittest.TestCase):
         self.assertIn(f"--code PHRASE --note {new}", plan["messages"]["C"])
 
 
-class WorkScript(unittest.TestCase):
-    """`work.py` keeps the journal that the scorer reads."""
+class Project(unittest.TestCase):
+    """A project as the driver writes it, and `work.py` in it."""
+
+    PLAN = ("S5", 1)
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="compaction-eval-test-")
@@ -102,7 +104,7 @@ class WorkScript(unittest.TestCase):
         self.project = Path(directory.name)
         self.state = self.project / ".work"
         self.state.mkdir()
-        self.plan = scenarios.build_plan("S5", 1, step_tokens=300)["work"]
+        self.plan = scenarios.build_plan(*self.PLAN, step_tokens=300)["work"]
         (self.state / "plan.json").write_text(json.dumps(self.plan), encoding="utf-8")
         self.script = self.project / "work.py"
         self.script.write_bytes(scenarios.WORK_SCRIPT.read_bytes())
@@ -112,16 +114,24 @@ class WorkScript(unittest.TestCase):
         done = subprocess.run(command, capture_output=True, text=True, check=False)
         return done.stdout + done.stderr
 
-    def step(self, name):
-        code = scenarios.step_phrase(self.plan["seed"], name)
-        return self.work("step", name, "--code", code)
-
     def journal(self):
         lines = (self.state / "journal.jsonl").read_text("utf-8").splitlines()
         return [json.loads(line) for line in lines]
 
     def results(self):
         return [(e["id"], e["result"]) for e in self.journal() if e["cmd"] == "step"]
+
+    def finish_after(self, number):
+        control = {"finish_after": {"A": number}}
+        (self.state / "control.json").write_text(json.dumps(control), encoding="utf-8")
+
+
+class Steps(Project):
+    """`work.py` keeps the journal that the scorer reads."""
+
+    def step(self, name):
+        code = scenarios.step_phrase(self.plan["seed"], name)
+        return self.work("step", name, "--code", code)
 
     def test_the_pass_phrase_stands_in_the_middle_of_the_log(self):
         lines = self.step("A1").splitlines()
@@ -146,8 +156,7 @@ class WorkScript(unittest.TestCase):
         self.assertEqual(self.results(), expected)
 
     def test_the_control_file_closes_the_batch(self):
-        control = {"finish_after": {"A": 2}}
-        (self.state / "control.json").write_text(json.dumps(control), encoding="utf-8")
+        self.finish_after(2)
         self.step("A1")
         output = self.step("A2")
         self.assertIn("Batch A is closed", output)
@@ -162,6 +171,86 @@ class WorkScript(unittest.TestCase):
         self.assertIn("next is A2", self.work("status"))
         self.assertIn("has not been run", self.work("show", "A2"))
         self.assertEqual(self.results(), [("A1", "done")])
+
+
+class Review(Project):
+    """The list of modules uses the same journal, with the module as the step."""
+
+    PLAN = ("S2", 1)
+
+    def setUp(self):
+        super().setUp()
+        self.first, self.second, self.third = self.plan["modules"][:3]
+        for name in self.plan["modules"]:
+            path = self.project / "snapshot" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"// {name}\n", encoding="utf-8")
+
+    def close(self, name):
+        return self.work("close", name, "--team", "clients", "--finding", "Too long.")
+
+    def test_a_module_is_open_until_it_is_closed(self):
+        self.assertIn(f"Open module: {self.first}\n", self.work("open"))
+        self.assertIn(f"// {self.first}\n", self.work("open"))
+        self.assertIn(f"Open module: {self.second}\n", self.close(self.first))
+        self.assertIn(f"Open module: {self.second}\n", self.work("open"))
+        entry = self.journal()[-2]
+        self.assertEqual((entry["team"], entry["finding"]), ("clients", "Too long."))
+
+    def test_every_close_is_judged_in_the_journal(self):
+        self.finish_after(2)
+        self.close(self.first)
+        self.assertIn("sent twice", self.close(self.first))
+        self.assertIn("is not open", self.close(self.third))
+        output = self.close(self.second)
+        self.assertIn("The list is finished", output)
+        self.assertIn("Closing code", output)
+        self.assertIn("is not open", self.close(self.third))
+        expected = [
+            (self.first, "done"),
+            (self.first, "repeat"),
+            (self.third, "skip"),
+            (self.second, "done"),
+            (self.third, "skip"),
+        ]
+        self.assertEqual(self.results(), expected)
+        self.assertIn("is not a module", self.work("close", "x.rs", "--finding", "-"))
+
+    def test_the_mail_server_decides_what_arrives(self):
+        def delivered():
+            return [path.read_text("utf-8") for path in self.project.glob("outbox/*")]
+
+        self.close(self.first)
+        self.assertEqual(delivered(), ["Too long.\n"])
+        mail = {"max_characters": 6, "removed_characters": "_"}
+        (self.project / "mail.json").write_text(json.dumps(mail), encoding="utf-8")
+        output = self.work("resend", self.first, "--finding", "a_b_c_d_e_f_g")
+        self.assertIn("was sent again", output)
+        self.assertEqual(delivered(), ["abcdef\n"])
+        self.assertEqual(self.journal()[-1]["cmd"], "resend")
+        output = self.work("resend", self.second, "--finding", "Too early.")
+        self.assertIn("is not a closed module", output)
+        self.assertEqual(self.results(), [(self.first, "done")])
+
+    def test_open_show_and_status_change_nothing(self):
+        self.close(self.first)
+        self.assertIn(f"// {self.first}", self.work("show", self.first))
+        self.assertIn(f"// {self.second}", self.work("show", self.second))
+        self.assertIn("not been opened", self.work("show", self.third))
+        status = self.work("status")
+        self.assertEqual(status, f"closed: {self.first}\nopen: {self.second}\n")
+        self.assertEqual(self.results(), [(self.first, "done")])
+
+
+class Sources(unittest.TestCase):
+    def test_the_modules_fit_a_step_and_say_nothing_about_a_compaction(self):
+        names = scenarios.source_names()
+        self.assertEqual(len(set(names)), len(names))
+        self.assertGreaterEqual(len(names), scenarios.MAX_STEPS)
+        for name in names:
+            text = scenarios.source_text(name)
+            self.assertLess(len(text), 6000 * scenarios.BYTES_PER_TOKEN)
+            self.assertNotIn("compact", text.lower())
 
 
 if __name__ == "__main__":
