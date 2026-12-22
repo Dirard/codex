@@ -836,6 +836,71 @@ return await agent('TASK-EDIT', { label: 'edit', isolation: 'worktree' });
     Ok(())
 }
 
+/// R4.8: a signal while the checkout of an isolated agent is made leaves neither the checkout
+/// nor its registration: nothing would ever clean up one without its owner record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_signal_during_the_checkout_of_an_agent_leaves_no_worktree() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let exec = WorkflowExec::new(echo_answers).await?;
+    isolate(&exec);
+    exec.file(
+        "script.js",
+        r#"export const meta = { name: 'checkout', description: 'd', phases: [{ title: 'Work' }] };
+return await agent('TASK-ONE', { isolation: 'worktree' });
+"#,
+    );
+    // A checkout that takes two seconds, as that of a large repository.
+    let bin = exec.test.home_path().join("bin");
+    std::fs::create_dir(&bin)?;
+    let started = bin.join("started");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .expect("git");
+    let wrapper = bin.join("git");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" reset --hard \"*) : > '{}'; sleep 2;; esac\nexec '{}' \"$@\"\n",
+            started.display(),
+            real.display()
+        ),
+    )?;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))?;
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))?;
+    let child = exec
+        .command(&["workflow", "script.js"])
+        .env("PATH", path)
+        .spawn()?;
+    wait_until("the checkout", || started.is_file()).await;
+    let signalled = Instant::now();
+    send_signal(child.id(), libc::SIGTERM);
+    let done = finish(child, signalled).await?;
+    assert_eq!(done.code, Some(130), "{}", done.stderr);
+    assert!(done.elapsed < Duration::from_secs(30), "{:?}", done.elapsed);
+    let worktrees = git(exec.test.cwd_path(), &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    let left = walk(&exec.test.home_path().join("worktrees"));
+    assert_eq!(left, Vec::<PathBuf>::new());
+    assert_eq!(exec.requests(), Vec::<String>::new());
+    Ok(())
+}
+
+/// Every file below `folder`.
+fn walk(folder: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .flat_map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => walk(&entry.path()),
+            _ => vec![entry.path()],
+        })
+        .collect()
+}
+
 /// R4.9: a killed run continues by its id: its answer is reused and its journal is left alone.
 /// While its process lives, a second one is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
