@@ -1,6 +1,10 @@
 //! Generates the Code Mode cell that runs a workflow script (UC2, R2.3, R2.4, R2.6, R2.7, R2.8)
 //! and the function a nested `workflow(name)` runs in that cell (UC12, R12.1).
 //!
+//! A script gets the globals of its dialect (`specs/claude-workflows-on-codex-2026-12-21.md`,
+//! UC1): those of Claude Code's Workflow tool, or, when [`crate::ParsedScript::legacy`] is set,
+//! those of the fork's first scripts. A nested script has its own dialect.
+//!
 //! The prelude occupies the first line in front of the script, so every line of the script
 //! keeps its number inside the cell and V8 errors point at the author's lines.
 
@@ -24,11 +28,23 @@ pub const CELL_MODULE_NAME: &str = "exec_main.mjs";
 /// Name shown to the model instead of [`CELL_MODULE_NAME`].
 pub const SCRIPT_DISPLAY_NAME: &str = "workflow.js";
 
+/// Dialects R1.11: tells the author of a script that it got the legacy globals.
+pub const LEGACY_DIALECT_NOTE: &str = "legacy dialect: meta.phases are strings, so stages get (value, index) and budget has limit, used() and remaining()";
+
 // Every statement ends with `;` and there are no line comments: the prelude is joined into
-// one line.
+// one line. The host runs concurrent calls in any order, so `event` sends one record at a time:
+// the log and the journal keep the order of the script. Everything the host gets passes
+// `toJson`: a string that a script cut inside a surrogate pair is JSON for V8 but not for serde,
+// which would refuse the whole call. The functions of `host` are async, because a refused call
+// throws at once, and `send` would then end before `sending` holds its promise and leave
+// `eventsSent` waiting for ever.
 const PRELUDE: &str = r#"
-const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, __wf_finish, __wf_fail } = (() => {
-  const host = globalThis.tools;
+const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, WorkflowBudgetError, __wf_finish, __wf_fail } = (() => {
+  const toJson = (value) => {
+    const json = JSON.stringify(value);
+    return json === undefined ? json : json.replace(/\\(?:ud[89a-f][0-9a-f]{2}|.)/g, (escape) => (escape.length === 2 ? escape : "\ufffd"));
+  };
+  const host = Object.fromEntries(Object.entries(globalThis.tools).map(([name, tool]) => [name, async (input) => tool(JSON.parse(toJson(input)))]));
   const indirectEval = globalThis.eval;
   for (const name of ["tools", "EXEC_TOOLS", "notify", "yield_control", "store", "load", "setTimeout", "clearTimeout", "exit", "text", "image", "audio", "generatedImage"]) {
     try { delete globalThis[name]; } catch (_) {}
@@ -45,6 +61,9 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   class WorkflowNestingError extends Error {
     constructor(message) { super(message); this.name = "WorkflowNestingError"; }
   }
+  class WorkflowBudgetError extends Error {
+    constructor(message) { super(message); this.name = "WorkflowBudgetError"; }
+  }
   const forbid = (api) => () => { throw new WorkflowDeterminismError(api); };
   const NativeDate = Date;
   function WorkflowDate(...values) {
@@ -60,7 +79,6 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   if (typeof globalThis.performance === "object" && globalThis.performance !== null) {
     try { globalThis.performance.now = forbid("performance.now()"); } catch (_) {}
   }
-  const quiet = (promise) => { Promise.resolve(promise).catch(() => {}); };
   const describe = (error) => String((error && error.stack) || error);
   const render = (value) => {
     if (typeof value === "string") { return value; }
@@ -69,8 +87,67 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   let eventSeq = 0;
   let callSeq = 0;
   let nestedSeq = 0;
-  const event = (payload) => quiet(host.__wf_event({ ...payload, seq: ++eventSeq }));
-  const makeScope = (phasePrefix, logPrefix) => {
+  const events = [];
+  let sending = null;
+  const send = async () => {
+    while (events.length > 0) {
+      try { await host.__wf_event(events.shift()); } catch (_) {}
+    }
+    sending = null;
+  };
+  const event = (payload) => {
+    events.push({ ...payload, seq: ++eventSeq });
+    if (sending === null) { sending = send(); }
+  };
+  const eventsSent = async () => { while (sending !== null) { await sending; } };
+  const deepFreeze = (value) => {
+    if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+      Object.freeze(value);
+      for (const key of Object.keys(value)) { deepFreeze(value[key]); }
+    }
+    return value;
+  };
+  const argsOf = (legacy, json) => {
+    const value = JSON.parse(json);
+    if (legacy) { return deepFreeze(value); }
+    return value === null ? undefined : value;
+  };
+  const total = __BUDGET_LIMIT__;
+  let spent = 0;
+  const budgetOf = (legacy) => Object.freeze(legacy ? {
+    limit: total,
+    used: async () => (await host.__wf_budget({})).used,
+    remaining: async () => (await host.__wf_budget({})).remaining,
+  } : {
+    total,
+    spent: () => spent,
+    remaining: () => (total === null ? Infinity : Math.max(0, total - spent)),
+  });
+  const rejectWideStages = (stages) => {
+    stages.forEach((stage, index) => {
+      if (stage.length > 2) { throw new TypeError(`pipeline(): stage ${index} has ${stage.length} parameters, but stages of a script with string meta.phases get (value, index); write phases: [{ title }] in meta to get (value, item, index)`); }
+    });
+  };
+  const pipelineOf = (legacy) => async (items, ...stages) => {
+    if (!Array.isArray(items)) { throw new TypeError("pipeline(items, ...stages) expects an array of items"); }
+    if (items.length > __MAX_FAN_OUT__) { throw new RangeError(`pipeline() accepts at most __MAX_FAN_OUT__ items, got ${items.length}`); }
+    stages.forEach((stage, index) => {
+      if (typeof stage !== "function") { throw new TypeError(`pipeline(): stage ${index} is not a function`); }
+    });
+    if (legacy) { rejectWideStages(stages); }
+    return Promise.all(items.map(async (item, index) => {
+      let value = item;
+      for (const [stageIndex, stage] of stages.entries()) {
+        try { value = legacy ? await stage(value, index) : await stage(value, item, index); } catch (error) {
+          event({ kind: "log", message: `pipeline item ${index} stage ${stageIndex} failed: ${describe(error)}` });
+          return null;
+        }
+        if (legacy && (value === null || value === undefined)) { return null; }
+      }
+      return value === undefined ? null : value;
+    }));
+  };
+  const makeScope = (phasePrefix, logPrefix, legacy) => {
     let currentPhase = null;
     const phase = (title) => { currentPhase = phasePrefix + String(title); event({ kind: "phase", title: currentPhase }); };
     const log = (...parts) => { event({ kind: "log", message: logPrefix + parts.map(render).join(" ") }); };
@@ -79,15 +156,18 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
         throw new TypeError("agent(prompt, opts): opts must be an object");
       }
       const seq = ++callSeq;
-      const outcome = await host.__wf_agent({ seq, prompt: String(prompt), opts: { ...(opts || {}) }, phase: currentPhase });
+      const outcome = await host.__wf_agent({ seq, prompt: String(prompt), opts: { ...(opts || {}) }, phase: currentPhase, legacy });
+      if (outcome && typeof outcome.spent === "number") { spent = Math.max(spent, outcome.spent); }
       if (outcome && outcome.error === "schema") { throw new WorkflowSchemaError(outcome.message); }
       if (outcome && outcome.error === "type") { throw new TypeError(outcome.message); }
+      if (outcome && outcome.error === "budget") { throw new WorkflowBudgetError(outcome.message); }
       return outcome && outcome.ok ? outcome.value : null;
     };
     const console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
-    return { phase, log, agent, console };
+    return { phase, log, agent, console, pipeline: pipelineOf(legacy), budget: budgetOf(legacy) };
   };
-  const root = makeScope("", "");
+  const LEGACY = __LEGACY__;
+  const root = makeScope("", "", LEGACY);
   globalThis.console = root.console;
   const settle = (what, index, run) => {
     let promise;
@@ -102,78 +182,58 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
     });
     return Promise.all(thunks.map((thunk, index) => settle("parallel", index, thunk)));
   }
-  async function pipeline(items, ...stages) {
-    if (!Array.isArray(items)) { throw new TypeError("pipeline(items, ...stages) expects an array of items"); }
-    if (items.length > __MAX_FAN_OUT__) { throw new RangeError(`pipeline() accepts at most __MAX_FAN_OUT__ items, got ${items.length}`); }
-    stages.forEach((stage, index) => {
-      if (typeof stage !== "function") { throw new TypeError(`pipeline(): stage ${index} is not a function`); }
-    });
-    return Promise.all(items.map(async (item, index) => {
-      let value = item;
-      for (const [stageIndex, stage] of stages.entries()) {
-        try { value = await stage(value, index); } catch (error) {
-          event({ kind: "log", message: `pipeline item ${index} stage ${stageIndex} failed: ${describe(error)}` });
-          return null;
-        }
-        if (value === null || value === undefined) { return null; }
-      }
-      return value;
-    }));
-  }
-  const budget = Object.freeze({
-    limit: __BUDGET_LIMIT__,
-    used: async () => (await host.__wf_budget({})).used,
-    remaining: async () => (await host.__wf_budget({})).remaining,
-  });
-  const deepFreeze = (value) => {
-    if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-      Object.freeze(value);
-      for (const key of Object.keys(value)) { deepFreeze(value[key]); }
+  const describeTarget = (target) => {
+    if (target !== null && typeof target === "object") {
+      if (typeof target.scriptPath !== "string") { throw new TypeError("workflow(target, args): target must be the name of a saved script or { scriptPath: \"...\" }"); }
+      return JSON.stringify({ scriptPath: target.scriptPath });
     }
-    return value;
+    return JSON.stringify(String(target));
   };
-  const nestedWorkflow = async (name) => {
-    throw new WorkflowNestingError(`workflow(${JSON.stringify(String(name))}): a nested workflow cannot start another workflow`);
+  const nestedWorkflow = async (target) => {
+    throw new WorkflowNestingError(`workflow(${describeTarget(target)}): a nested workflow cannot start another workflow`);
   };
-  async function workflow(name, nestedArgs) {
+  async function workflow(target, nestedArgs) {
+    const title = describeTarget(target);
     const call = ++nestedSeq;
     let argsJson;
-    try { argsJson = JSON.stringify(nestedArgs === undefined ? null : nestedArgs); } catch (error) {
-      throw new TypeError(`workflow(name, args): args must be JSON: ${describe(error)}`);
+    try { argsJson = toJson(nestedArgs === undefined ? null : nestedArgs); } catch (error) {
+      throw new TypeError(`workflow(target, args): args must be JSON: ${describe(error)}`);
     }
-    const loaded = await host.__wf_workflow({ kind: "load", call, name: String(name), args_json: argsJson === undefined ? "null" : argsJson });
+    const script = target !== null && typeof target === "object" ? { script_path: target.scriptPath } : { name: String(target) };
+    const loaded = await host.__wf_workflow({ kind: "load", call, ...script, args_json: argsJson === undefined ? "null" : argsJson });
     if (!loaded || !loaded.ok) {
-      throw new Error((loaded && loaded.message) || `workflow(${JSON.stringify(String(name))}) could not be loaded`);
+      throw new Error((loaded && loaded.message) || `workflow(${title}) could not be loaded`);
     }
-    const scope = makeScope(`${loaded.name}/`, `[${loaded.name}] `);
+    const scope = makeScope(`${loaded.name}/`, `[${loaded.name}] `, loaded.legacy === true);
     let value = null;
-    let ok = true;
-    let error = null;
+    let failure = null;
     try {
       const body = indirectEval(loaded.source);
-      const result = await body(scope.agent, parallel, pipeline, scope.phase, scope.log, nestedWorkflow, budget, deepFreeze(JSON.parse(loaded.args_json)), scope.console, engine);
-      const json = JSON.stringify(result === undefined ? null : result);
+      const result = await body(scope.agent, parallel, scope.pipeline, scope.phase, scope.log, nestedWorkflow, scope.budget, argsOf(loaded.legacy === true, loaded.args_json), scope.console, engine);
+      const json = toJson(result === undefined ? null : result);
       value = json === undefined ? null : JSON.parse(json);
-    } catch (caught) {
-      ok = false;
-      error = describe(caught);
-      value = null;
+    } catch (error) {
+      failure = { error };
     }
-    await host.__wf_workflow({ kind: "finished", call, name: loaded.name, ok, error });
-    return value;
+    await eventsSent();
+    await host.__wf_workflow({ kind: "finished", call, name: loaded.name, ok: failure === null, error: failure === null ? null : describe(failure.error) });
+    if (failure === null) { return value; }
+    if (LEGACY) { return null; }
+    throw failure.error;
   }
-  const args = deepFreeze(JSON.parse(__ARGS_JSON__));
+  const args = argsOf(LEGACY, __ARGS_JSON__);
   const engine = deepFreeze(JSON.parse(__ENGINE_JSON__));
   const __wf_finish = async (value) => {
+    await eventsSent();
     let json;
-    try { json = JSON.stringify(value === undefined ? null : value); } catch (error) {
+    try { json = toJson(value === undefined ? null : value); } catch (error) {
       await host.__wf_event({ kind: "error", seq: ++eventSeq, message: `the workflow result is not JSON-serializable: ${describe(error)}` });
       return;
     }
     await host.__wf_event({ kind: "result", seq: ++eventSeq, value_json: json === undefined ? "null" : json });
   };
-  const __wf_fail = async (error) => { await host.__wf_event({ kind: "error", seq: ++eventSeq, message: describe(error) }); };
-  return { agent: root.agent, parallel, pipeline, phase: root.phase, log: root.log, workflow, budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, __wf_finish, __wf_fail };
+  const __wf_fail = async (error) => { await eventsSent(); await host.__wf_event({ kind: "error", seq: ++eventSeq, message: describe(error) }); };
+  return { agent: root.agent, parallel, pipeline: root.pipeline, phase: root.phase, log: root.log, workflow, budget: root.budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, WorkflowBudgetError, __wf_finish, __wf_fail };
 })();
 "#;
 
@@ -192,12 +252,14 @@ pub struct WorkflowEngineInfo {
 /// UC2: build the cell source for a validated script body: the prelude on the first line,
 /// the body inside `async function __wf_main()`, and a trailer that reports the result or
 /// the error through the event tool. The body's own `engine` shadows the global, since the
-/// global lives in the module scope (builtin-workflows R4.4).
+/// global lives in the module scope (builtin-workflows R4.4). `legacy` selects the dialect of
+/// the globals.
 pub fn build_cell_source(
     body: &str,
     args_json: &str,
     budget_limit: Option<u64>,
     engine: &WorkflowEngineInfo,
+    legacy: bool,
 ) -> String {
     let args_literal = serde_json::to_string(args_json).unwrap_or_else(|_| "\"null\"".to_string());
     let engine_json = serde_json::to_string(engine).unwrap_or_else(|_| "{}".to_string());
@@ -214,6 +276,7 @@ pub fn build_cell_source(
         .join(" ")
         .replace("__MAX_FAN_OUT__", &MAX_FAN_OUT.to_string())
         .replace("__BUDGET_LIMIT__", &budget_literal)
+        .replace("__LEGACY__", if legacy { "true" } else { "false" })
         .replace("__ENGINE_JSON__", &engine_literal)
         .replace("__ARGS_JSON__", &args_literal);
     let mut source = String::with_capacity(prelude.len() + body.len() + 128);

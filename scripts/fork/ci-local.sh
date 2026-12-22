@@ -84,10 +84,12 @@ fork_clippy_packages=(
   codex-analytics
   codex-api
   codex-app-server
+  codex-app-server-client
   codex-app-server-daemon
   codex-app-server-protocol
   codex-app-server-transport
   codex-arg0
+  codex-cli
   codex-client
   codex-code-mode
   codex-code-mode-host
@@ -142,9 +144,11 @@ default_test_packages=(
   codex-agent-message-board-extension
   codex-analytics
   codex-api
+  codex-app-server-client
   codex-app-server-daemon
   codex-app-server-transport
   codex-arg0
+  codex-cli
   codex-client
   codex-code-mode
   codex-code-mode-host

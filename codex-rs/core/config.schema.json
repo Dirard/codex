@@ -8836,7 +8836,7 @@
       "description": "What a workflow run does when its agents spend the token budget.",
       "oneOf": [
         {
-          "description": "Calls that have not started resolve to null; running agents finish their turn.",
+          "description": "Calls that have not started throw, or resolve to null in a script whose `meta.phases` are strings; running agents finish their turn.",
           "enum": [
             "soft"
           ],

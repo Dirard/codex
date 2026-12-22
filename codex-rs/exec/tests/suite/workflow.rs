@@ -1,9 +1,12 @@
 //! Fork: `codex exec` waits for workflow runs (`specs/dynamic-workflow-2026-10-25.md`, R7.5).
 #![cfg(not(target_os = "windows"))]
 
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
+use std::time::Instant;
 
 use core_test_support::responses;
 use core_test_support::test_codex_exec::test_codex_exec;
@@ -16,8 +19,13 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path_regex;
 
+// Fork: `codex exec workflow` (specs/claude-workflows-on-codex-2026-12-21.md, UC4).
+#[path = "workflow_command.rs"]
+mod command;
+
 const AGENT_MARKER: &str = "You are a workflow agent started by an orchestration script";
 const NOTIFICATION_MARKER: &str = "<workflow_notification>";
+const AGENT_SCRIPT: &str = "export const meta = { name: 'exec-run', description: 'd' };\nreturn await agent('TASK-EXEC');\n";
 
 /// Answers the parent and the workflow agent by request content.
 #[derive(Clone, Default)]
@@ -25,6 +33,8 @@ struct Routed {
     served: Arc<Mutex<Vec<&'static str>>>,
     script: String,
     agent_delay: Duration,
+    /// How long the answer that ends the first turn takes.
+    after_tool_delay: Duration,
 }
 
 fn message(id: &str, text: &str) -> String {
@@ -33,6 +43,55 @@ fn message(id: &str, text: &str) -> String {
         responses::ev_assistant_message(&format!("msg-{id}"), text),
         responses::ev_completed(id),
     ])
+}
+
+/// The directories of every workflow run under `home`.
+fn run_dirs(home: &Path) -> Vec<PathBuf> {
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect()
+    };
+    children(&home.join("workflows"))
+        .iter()
+        .flat_map(|thread| children(thread))
+        .collect()
+}
+
+fn journal_records(run_dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(run_dir.join("journal.jsonl"))
+        .expect("journal")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record"))
+        .collect()
+}
+
+fn send_signal(pid: u32, signal: libc::c_int) {
+    let pid = libc::pid_t::try_from(pid).expect("pid");
+    // SAFETY: `pid` is a child process of this test that nobody has waited for yet.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+}
+
+/// The built-in provider would first try WebSockets, which the mock server does not speak.
+fn provider_config(server: &wiremock::MockServer) -> String {
+    format!(
+        r#"model_provider = "mock"
+
+[model_providers.mock]
+name = "mock"
+base_url = "{}/v1"
+env_key = "CODEX_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+"#,
+        server.uri()
+    )
 }
 
 fn has_call_output(body: &str) -> bool {
@@ -64,7 +123,7 @@ impl Respond for Routed {
             (
                 "after_tool",
                 message("resp-after-tool", "Started; waiting for the notification."),
-                Duration::ZERO,
+                self.after_tool_delay,
             )
         } else {
             let arguments = json!({ "script": self.script }).to_string();
@@ -106,8 +165,9 @@ async fn run_exec_with_flags(
     let server = responses::start_mock_server().await;
     let routed = Routed {
         served: Arc::default(),
-        script: "export const meta = { name: 'exec-run', description: 'd' };\nreturn await agent('TASK-EXEC');\n".to_string(),
+        script: AGENT_SCRIPT.to_string(),
         agent_delay,
+        after_tool_delay: Duration::ZERO,
     };
     Mock::given(method("POST"))
         .and(path_regex(".*/responses$"))
@@ -177,6 +237,136 @@ async fn exec_cancels_runs_after_the_wait_timeout() -> anyhow::Result<()> {
     // The agent may be cancelled before its first request reaches the model.
     assert_eq!(&served[..2], &["start", "after_tool"]);
     assert_eq!(served.last(), Some(&"notified"));
+    Ok(())
+}
+
+/// What `codex exec` left after a SIGTERM while its run was active.
+struct Interrupted {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    elapsed: Duration,
+    /// The file of `--output-last-message`.
+    last_message: String,
+    run_id: String,
+    last_record: Value,
+}
+
+/// Starts `codex exec` with a run whose agent answers after two minutes, and sends SIGTERM
+/// once the first turn reached its last step and the agent started, plus `pause`.
+async fn interrupt_exec(
+    after_tool_delay: Duration,
+    pause: Duration,
+    args: &[&str],
+) -> anyhow::Result<Interrupted> {
+    let test = test_codex_exec();
+    let server = responses::start_mock_server().await;
+    let routed = Routed {
+        served: Arc::default(),
+        script: AGENT_SCRIPT.to_string(),
+        agent_delay: Duration::from_secs(120),
+        after_tool_delay,
+    };
+    Mock::given(method("POST"))
+        .and(path_regex(".*/responses$"))
+        .respond_with(routed.clone())
+        .mount(&server)
+        .await;
+    std::fs::write(
+        test.cwd_path().join("schema.json"),
+        json!({ "type": "object", "properties": {}, "required": [], "additionalProperties": false })
+            .to_string(),
+    )?;
+    std::fs::write(
+        test.home_path().join("config.toml"),
+        provider_config(&server),
+    )?;
+    let mut child = std::process::Command::new(codex_utils_cargo_bin::cargo_bin("codex-exec")?)
+        .current_dir(test.cwd_path())
+        .env("CODEX_HOME", test.home_path())
+        .env("CODEX_SQLITE_HOME", test.home_path())
+        .env("CODEX_API_KEY", "dummy")
+        .args(core_test_support::fork_defaults::upstream_test_exec_args(
+            test.home_path(),
+        ))
+        .args(["-c", "features.collab=true"])
+        .args(["-c", "features.multi_agent_v2=true"])
+        .args(["-c", "features.workflows=true"])
+        .args(["--skip-git-repo-check", "-o", "last.txt"])
+        .args(args)
+        .arg("run the workflow")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let waited = tokio::time::timeout(Duration::from_secs(30), async {
+        let reached = |step| routed.served.lock().expect("served").contains(&step);
+        while !(reached("after_tool") && reached("agent")) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    if waited.is_err() {
+        let _ = child.kill();
+        anyhow::bail!("the first turn did not reach its last step");
+    }
+    tokio::time::sleep(pause).await;
+    let signalled = Instant::now();
+    send_signal(child.id(), libc::SIGTERM);
+    let output = tokio::time::timeout(
+        Duration::from_secs(90),
+        tokio::task::spawn_blocking(move || child.wait_with_output()),
+    )
+    .await???;
+    let runs = run_dirs(test.home_path());
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    Ok(Interrupted {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        elapsed: signalled.elapsed(),
+        last_message: std::fs::read_to_string(test.cwd_path().join("last.txt"))?,
+        run_id: runs[0]
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("run id")
+            .to_string(),
+        last_record: journal_records(&runs[0]).pop().expect("records"),
+    })
+}
+
+/// Dialects R5.1: a signal during the turn, or while exec waits for the run between turns, ends
+/// the wait: exec names the run, prints no earlier answer and fails, also with an output schema,
+/// and the run is recorded as interrupted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn exec_leaves_active_runs_on_a_signal() -> anyhow::Result<()> {
+    let long_turn = Duration::from_secs(120);
+    let between_turns = Duration::from_millis(1500);
+    for (after_tool_delay, pause, args) in [
+        (long_turn, Duration::from_millis(500), &[][..]),
+        (Duration::ZERO, between_turns, &[]),
+        (
+            Duration::ZERO,
+            between_turns,
+            &["--output-schema", "schema.json"],
+        ),
+    ] {
+        let done = interrupt_exec(after_tool_delay, pause, args).await?;
+        let case = format!("{after_tool_delay:?} {args:?}: {}", done.stderr);
+        assert_eq!(done.code, Some(1), "{case}");
+        assert!(done.elapsed < Duration::from_secs(60), "{case}");
+        assert!(
+            done.stderr.contains(&format!(
+                "codex exec was interrupted while workflow runs were active: {}.",
+                done.run_id
+            )),
+            "{case}"
+        );
+        assert_eq!(done.stdout, "", "{case}");
+        assert_eq!(done.last_message, "", "{case}");
+        assert_eq!(done.last_record["kind"], "run_finished", "{case}");
+        assert_eq!(done.last_record["status"], "interrupted", "{case}");
+    }
     Ok(())
 }
 

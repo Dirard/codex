@@ -37,7 +37,7 @@ impl Cli {
         let child = match &self.command {
             Some(Command::Resume(args)) => Some(&args.prompt_options),
             Some(Command::Fork(args)) => Some(&args.prompt_options),
-            Some(Command::Review(_)) | None => None,
+            Some(Command::Review(_) | Command::Workflow(_)) | None => None, // Fork: Workflow
         };
         let reviewer = child
             .and_then(|options| options.approvals_reviewer.as_deref())

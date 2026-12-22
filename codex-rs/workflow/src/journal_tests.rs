@@ -261,3 +261,45 @@ fn memory_journal_keeps_records() {
     assert_eq!(journal.dir(), None);
     assert_eq!(journal.records().expect("records").len(), 1);
 }
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R4.6: a tail returns every record once, and
+/// a line that is still being written with the read that finds its end, also when the cut is
+/// inside a multibyte character.
+#[test]
+fn journal_tail_returns_each_whole_record_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let journal = Journal::create(dir.path(), "", "null").expect("create journal");
+    let log = |message: &str| JournalEvent::Log {
+        message: message.to_string(),
+    };
+    let mut tail = JournalTail::new(dir.path());
+    assert_eq!(tail.read_new().expect("empty"), Vec::new());
+
+    journal.append(log("one")).expect("append");
+    journal.append(log("two")).expect("append");
+    let read = |tail: &mut JournalTail| -> Vec<JournalEvent> {
+        tail.read_new()
+            .expect("read")
+            .into_iter()
+            .map(|record| record.event)
+            .collect()
+    };
+    assert_eq!(read(&mut tail), vec![log("one"), log("two")]);
+    assert_eq!(read(&mut tail), Vec::new());
+
+    let line = serde_json::to_string(&JournalRecord {
+        seq: 3,
+        event: log("три"),
+    })
+    .expect("line");
+    let cut = line.find('т').expect("multibyte") + 1;
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(dir.path().join(JOURNAL_FILE))
+        .expect("open");
+    file.write_all(&line.as_bytes()[..cut]).expect("first part");
+    assert_eq!(read(&mut tail), Vec::new());
+    file.write_all(&line.as_bytes()[cut..]).expect("rest");
+    file.write_all(b"\n").expect("end of line");
+    assert_eq!(read(&mut tail), vec![log("три")]);
+}

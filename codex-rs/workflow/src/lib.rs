@@ -3,10 +3,13 @@
 //! The crate has no dependency on `codex-core`: it validates workflow scripts, generates
 //! the Code Mode cell that runs them, checks and validates JSON schemas of `agent()` calls,
 //! keys and journals calls, tracks run snapshots and renders the completion notification.
-//! It also ships the built-in workflow scripts (`specs/builtin-workflows-2026-11-07.md`).
+//! It also ships the built-in workflow scripts (`specs/builtin-workflows-2026-11-07.md`) and
+//! runs scripts written for Claude Code's Workflow tool unchanged
+//! (`specs/claude-workflows-on-codex-2026-12-21.md`).
 
 mod args;
 mod builtin;
+mod compat;
 mod index;
 mod journal;
 mod key;
@@ -18,6 +21,7 @@ mod resume;
 mod saved;
 mod scan;
 mod schema;
+mod schema_compat;
 mod snapshot;
 
 pub use args::ArgsSchema;
@@ -32,7 +36,9 @@ pub use builtin::BuiltinWorkflow;
 pub use builtin::REVIEW_EFFORTS;
 pub use builtin::builtin_names;
 pub use builtin::find_builtin;
+pub use builtin::is_builtin_source;
 pub use builtin::review_turn_text;
+pub use compat::normalize_options;
 pub use index::INDEX_FILE;
 pub use index::append_index;
 pub use index::index_entry;
@@ -42,6 +48,7 @@ pub use journal::JOURNAL_FILE;
 pub use journal::Journal;
 pub use journal::JournalEvent;
 pub use journal::JournalRecord;
+pub use journal::JournalTail;
 pub use journal::RESULT_FILE;
 pub use journal::SCRIPT_FILE;
 pub use journal::TokenCharge;
@@ -74,6 +81,7 @@ pub use notification::parse_notification_fragment;
 pub use notification::render_notification;
 pub use notification::render_notification_with_boundary;
 pub use prelude::HOST_TOOLS;
+pub use prelude::LEGACY_DIALECT_NOTE;
 pub use prelude::MAX_FAN_OUT;
 pub use prelude::MAX_RESULT_BYTES;
 pub use prelude::TOOL_AGENT;
@@ -89,12 +97,15 @@ pub use resume::JournalCache;
 pub use saved::SavedScript;
 pub use saved::ScriptOrigin;
 pub use saved::find_saved_script;
-pub use schema::check_strict_compatible;
+pub use saved::read_text_file;
 pub use schema::is_schema_format_rejection;
 pub use schema::native_rejected_follow_up;
 pub use schema::parse_final_message;
 pub use schema::prompt_schema_suffix;
 pub use schema::validate_value;
+pub use schema_compat::PreparedSchema;
+pub use schema_compat::prepare;
+pub use schema_compat::restore;
 pub use snapshot::AgentCounts;
 pub use snapshot::AgentEntry;
 pub use snapshot::AgentState;

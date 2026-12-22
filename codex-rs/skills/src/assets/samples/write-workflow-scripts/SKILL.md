@@ -58,7 +58,7 @@ The user may be asked to approve the run; a decline is final. While it runs, ope
 
 ## 7. Resume
 
-After a run ends, in any state, call `workflow` with `resume_from: "<run_id>"` and usually a corrected `script`; script, `args` and budget default to the source's. A call reuses a journaled answer when prompt, `schema`, `model`, `effort`, `agent_type` and `isolation` match a source call, by content, not position; `null` answers rerun.
+After a run ends, in any state, call `workflow` with `resume_from: "<run_id>"` and usually a corrected `script`; script, `args` and budget default to the source's. A call reuses a journaled answer when prompt, `schema`, `model`, `effort`, `agent_type` and `isolation` match a source call, until the first live agent ends; later calls and `null` answers rerun.
 
 ## 8. Examples
 

@@ -1293,6 +1293,8 @@ async fn saved_scripts_replace_builtins_by_name() -> Result<()> {
     let builtin = start("call-2");
     assert_eq!(builtin["source"], json!("built-in"));
     assert_eq!(builtin.get("replaces_builtin"), None);
+    // Dialects R1.11: a built-in script is legacy, but neither its log nor its answer says so.
+    assert_eq!(builtin.get("dialect"), None);
 
     let own_run = finished_run_with_id(&test.codex, own["run_id"].as_str().expect("id")).await;
     assert_eq!(

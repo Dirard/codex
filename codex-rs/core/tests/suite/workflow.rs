@@ -43,6 +43,13 @@ mod builtin;
 // Fork: the bundled `write-workflow-scripts` skill (specs/workflow-skill-2026-12-11.md).
 #[path = "workflow_skill.rs"]
 mod skill;
+// Fork: Claude Code's dialect of workflow scripts
+// (specs/claude-workflows-on-codex-2026-12-21.md).
+#[path = "workflow_dialects.rs"]
+mod dialects;
+// Fork: runs a host starts without a turn (same spec, UC4).
+#[path = "workflow_host.rs"]
+mod host;
 
 const AGENT_MARKER: &str = "You are a workflow agent started by an orchestration script";
 const NOTIFICATION_MARKER: &str = "<workflow_notification>";
@@ -394,7 +401,7 @@ async fn wait_for_turns(test: &TestCodex, count: usize) {
 }
 
 const FAN_OUT_SCRIPT: &str = r#"// Sequential agent, then a parallel fan-out.
-export const meta = { name: 'fan-out', description: 'Sequential then parallel agents', phases: ['One', 'Many'] };
+export const meta = { name: 'fan-out', description: 'Sequential then parallel agents', phases: [{ title: 'One' }, { title: 'Many' }] };
 phase('One');
 const first = await agent(`TASK-FIRST for ${args.topic}`, { label: 'first' });
 phase('Many');
@@ -524,7 +531,7 @@ async fn invalid_scripts_are_rejected_without_a_run() -> Result<()> {
     Ok(())
 }
 
-const SEMANTICS_SCRIPT: &str = r#"export const meta = { name: 'semantics', description: 'Globals, determinism, parallel and pipeline' };
+const SEMANTICS_SCRIPT: &str = r#"export const meta = { name: 'semantics', description: 'Globals, determinism, parallel and pipeline', phases: ['Check'] };
 const attempt = (fn) => { try { fn(); return 'ok'; } catch (error) { return error.name; } };
 const parallelResult = await parallel([() => 1, () => { throw new Error('boom'); }, async () => 3]);
 let tooMany = 'none';
@@ -612,12 +619,12 @@ const verdict = { type: 'object', additionalProperties: false, required: ['ok'],
 const fixed = await agent('TASK-FIXED', { schema: verdict });
 const broken = await agent('TASK-BROKEN', { schema: verdict });
 let error = null;
-try { await agent('TASK-NEVER', { schema: { type: 'object', properties: { a: { type: 'string' } } } }); } catch (e) { error = e.name; }
+try { await agent('TASK-NEVER', { schema: { type: 'array', items: { type: 'string' } } }); } catch (e) { error = e.name; }
 return { fixed, broken, error };
 "#;
 
 /// R3.5, R3.6: answers are validated; one corrective turn fixes an invalid answer, a second
-/// invalid answer resolves to null, and a non-strict schema throws before any spawn.
+/// invalid answer resolves to null, and an unusable schema throws before any spawn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -644,7 +651,7 @@ async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
     let first = &responses.served("TASK-FIXED")[0];
     let body: Value = serde_json::from_str(first)?;
     assert_eq!(body["text"]["format"]["type"], "json_schema", "{body}");
-    // The non-strict schema never reached the model.
+    // The unusable schema never reached the model.
     assert!(
         !responses
             .rule_order()
@@ -656,7 +663,7 @@ async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
     Ok(())
 }
 
-const LIMITS_SCRIPT: &str = r#"export const meta = { name: 'limits', description: 'Limits and budgets' };
+const LIMITS_SCRIPT: &str = r#"export const meta = { name: 'limits', description: 'Limits and budgets', phases: ['Spend'] };
 const first = await agent('TASK-EXPENSIVE');
 const remaining = await budget.remaining();
 const second = await agent('TASK-SKIPPED');
@@ -855,6 +862,12 @@ return await parallel(['TASK-SLOW-1', 'TASK-SLOW-2', 'TASK-QUEUED'].map(task => 
     assert_eq!(snapshot.status, RunStatus::Cancelled, "{snapshot:?}");
     assert_eq!(snapshot.agents.null_results, 3, "{snapshot:?}");
     assert_eq!(snapshot.null_reasons.get("cancelled"), Some(&3));
+    // The calls end themselves, in time for the journal.
+    let cancelled = journal_records(&test, &run_id)
+        .iter()
+        .filter(|record| record["kind"] == "agent_finished" && record["reason"] == "cancelled")
+        .count();
+    assert_eq!(cancelled, 3);
     // A second cancel returns the same snapshot.
     let again = test.codex.cancel_workflow_run(&run_id).await.expect("run");
     assert_eq!(again.revision, snapshot.revision);
@@ -1102,7 +1115,7 @@ async fn active_run_limit_rejects_another_run() -> Result<()> {
 }
 
 /// R3.7, R3.9: a timeout and a failed spawn resolve to null with their reason, unknown
-/// options throw, and children are named after their run, call and label.
+/// options and Claude agent types throw, and children are named after their run, call and label.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failures_resolve_to_null_and_children_carry_their_labels() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1111,9 +1124,8 @@ async fn failures_resolve_to_null_and_children_carry_their_labels() -> Result<()
     let script = r#"export const meta = { name: 'failures', description: 'Null reasons' };
 const slow = await agent('TASK-TIMEOUT', { timeout_ms: 300, label: 'find src/a.py', phase: 'Probe' });
 const missing = await agent('TASK-ROLE', { agent_type: 'no-such-role' });
-let typeError = null;
-try { await agent('TASK-TYPO', { agentType: 'explorer' }); } catch (error) { typeError = error.name; }
-return { slow, missing, typeError };
+const thrown = async (opts) => { try { await agent('TASK-TYPO', opts); return null; } catch (error) { return `${error.name}: ${error.message}`; } };
+return { slow, missing, typo: await thrown({ agentTyp: 'explorer' }), stranger: await thrown({ agentType: 'code-reviewer' }) };
 "#;
     responses.parent_runs_workflow(script, Value::Null);
     responses.agent_with_delay("TASK-TIMEOUT", "late", (0, 0, 0), Duration::from_secs(60));
@@ -1122,10 +1134,24 @@ return { slow, missing, typeError };
     test.submit_turn("run it").await?;
     let run = finished_run(&test.codex).await;
     assert_eq!(run.status, RunStatus::Completed, "{run:?}");
+    let result = run_result(&test.codex, &run.run_id);
     assert_eq!(
-        run_result(&test.codex, &run.run_id),
-        json!({ "slow": null, "missing": null, "typeError": "TypeError" })
+        (&result["slow"], &result["missing"]),
+        (&json!(null), &json!(null))
     );
+    let typo = result["typo"].as_str().expect("typo");
+    assert!(
+        typo.starts_with("TypeError: agent() options: unknown field `agentTyp`"),
+        "{typo}"
+    );
+    // Dialects R2.1: a Claude agent type that no role has is named with the roles there are.
+    assert_eq!(
+        result["stranger"],
+        json!(
+            "TypeError: agent() options: agentType \"code-reviewer\" is unknown; use \"general-purpose\", \"Explore\", \"Plan\" or a role: default, explorer, worker"
+        )
+    );
+    assert_eq!(run.agents.total(), 2, "{run:?}");
     assert_eq!(run.null_reasons.get("timeout"), Some(&1));
     assert_eq!(run.null_reasons.get("spawn_failed"), Some(&1));
     let (snapshot, _) = test.codex.workflow_run(&run.run_id, false).expect("run");
@@ -1815,7 +1841,7 @@ async fn explorer_profile_applies_to_workflow_agents() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let responses = ScriptedResponses::mount(&server).await;
-    let script = "export const meta = { name: 'explore', description: 'd' };\nreturn await agent('TASK-EXPLORE', { agent_type: 'explorer' });\n";
+    let script = "export const meta = { name: 'explore', description: 'd', phases: ['Look'] };\nreturn await agent('TASK-EXPLORE', { agent_type: 'explorer' });\n";
     responses.parent_runs_workflow(script, Value::Null);
     let long_answer = "finding ".repeat(400);
     responses.agent("TASK-EXPLORE", &long_answer, (0, 0, 0));
@@ -2413,7 +2439,7 @@ fn agent_answer(id: &str, text: &str, tokens: (i64, i64, i64)) -> String {
     ])
 }
 
-const LIVE_BUDGET_SCRIPT: &str = r#"export const meta = { name: 'live', description: 'Live budget' };
+const LIVE_BUDGET_SCRIPT: &str = r#"export const meta = { name: 'live', description: 'Live budget', phases: ['Spend'] };
 const first = agent('TASK-LONG', { label: 'long' });
 while (((await budget.used()) ?? 0) === 0) { await budget.remaining(); }
 const late = await agent('TASK-LATE', { label: 'late' });
@@ -2998,7 +3024,7 @@ async fn finished_runs_are_restored_by_id_after_restart() -> Result<()> {
     Ok(())
 }
 
-const VERIFY_SCRIPT: &str = r#"export const meta = { name: 'verify', description: 'Two checks' };
+const VERIFY_SCRIPT: &str = r#"export const meta = { name: 'verify', description: 'Two checks', phases: ['Check'] };
 phase('Check');
 const one = await agent(`TASK-V1 ${args.item}`);
 const two = await agent(`TASK-V2 ${args.item}`);
@@ -3012,7 +3038,7 @@ const DEEPER_SCRIPT: &str = r#"export const meta = { name: 'deeper', description
 try { await workflow('verify', { item: 'z' }); return 'no error'; } catch (error) { return error.name; }
 "#;
 
-const OUTER_SCRIPT: &str = r#"export const meta = { name: 'outer', description: 'Calls saved workflows' };
+const OUTER_SCRIPT: &str = r#"export const meta = { name: 'outer', description: 'Calls saved workflows', phases: ['Outer'] };
 phase('Outer');
 const [own, nested] = await parallel([() => agent('TASK-OWN'), () => workflow('verify', { item: 'x' })]);
 const failed = await workflow('fails');
@@ -3238,12 +3264,14 @@ async fn workflow_tool_runs_a_saved_script_by_name() -> Result<()> {
         output("call-3")
     );
     assert!(
-        output("call-4").contains("either `script` or `name`, not both"),
+        output("call-4").contains("pass only one of `script`, `script_path` and `name`"),
         "{}",
         output("call-4")
     );
     assert!(
-        output("call-5").contains("pass `script`, the `name` of a saved script, or `resume_from`"),
+        output("call-5").contains(
+            "pass `script`, `script_path`, the `name` of a saved script, or `resume_from`"
+        ),
         "{}",
         output("call-5")
     );
@@ -3709,7 +3737,7 @@ async fn argument_errors_come_before_the_resume_lookup() -> Result<()> {
     let done = &responses.served("parent_done")[0];
     let output = |call_id: &str| call_output(done, call_id).expect("output");
     assert!(
-        output("call-1").contains("either `script` or `name`, not both"),
+        output("call-1").contains("pass only one of `script`, `script_path` and `name`"),
         "{}",
         output("call-1")
     );

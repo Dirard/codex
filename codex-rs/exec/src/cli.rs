@@ -234,6 +234,12 @@ pub enum Command {
     /// Run a code review against the current repository.
     #[command(defer(hide_worktree))]
     Review(ReviewArgs),
+
+    // Fork: specs/claude-workflows-on-codex-2026-12-21.md, UC4.
+    /// Run a workflow script on Codex agents, without a turn of the main model, and print the
+    /// JSON it returns.
+    #[command(defer(crate::workflow_command::adapt_global_flags))]
+    Workflow(crate::workflow_command::WorkflowArgs),
 }
 
 // Defer until clap has inherited the global flag. Keep parsing it for the targeted errors.

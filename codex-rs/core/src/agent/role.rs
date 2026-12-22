@@ -196,6 +196,18 @@ pub(crate) fn resolve_role_config<'a>(
         .or_else(|| built_in::configs().get(role_name))
 }
 
+/// Fork: every name [`resolve_role_config`] finds, for the `agentType` of a workflow script.
+pub(crate) fn role_names(config: &Config) -> Vec<String> {
+    config
+        .agent_roles
+        .keys()
+        .chain(built_in::configs().keys())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 mod role_overrides {
     use super::*;
 

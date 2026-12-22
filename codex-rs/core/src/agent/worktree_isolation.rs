@@ -48,7 +48,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::Mutex;
+use tokio::sync::oneshot;
+use tokio_util::task::TaskTracker;
 use tracing::warn;
+
+/// How long a stopping session or workflow run waits for worktrees that are still being created.
+const CREATION_LIMIT: Duration = Duration::from_secs(10);
 
 const WORKTREE_METRIC: &str = "codex.multi_agent.worktree";
 
@@ -252,6 +257,9 @@ pub(crate) struct SpawnedWorktree {
 pub(crate) struct AgentWorktrees {
     bindings: StdMutex<HashMap<ThreadId, Arc<AgentWorktreeBinding>>>,
     tree_stopping: AtomicBool,
+    /// The worktrees that a thread is creating for its children. No sweep finds one that the
+    /// end of the process left half made, because its owner record comes last.
+    creations: StdMutex<HashMap<ThreadId, TaskTracker>>,
 }
 
 impl AgentWorktrees {
@@ -313,6 +321,29 @@ impl AgentWorktrees {
         if is_tree_root {
             ops::sweep_tree_repositories(&self.all()).await;
         }
+        self.wait_for_creations(thread_id).await;
+    }
+
+    /// Waits until `parent` creates no worktree, so that the end of the process cuts none off.
+    pub(crate) async fn wait_for_creations(&self, parent: ThreadId) {
+        let creations = self.creations(parent);
+        creations.close();
+        if tokio::time::timeout(CREATION_LIMIT, creations.wait())
+            .await
+            .is_err()
+        {
+            warn!("thread {parent} is still creating an agent worktree");
+        }
+    }
+
+    /// The worktrees that `parent` is creating for its children.
+    pub(crate) fn creations(&self, parent: ThreadId) -> TaskTracker {
+        self.creations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(parent)
+            .or_default()
+            .clone()
     }
 }
 
@@ -372,7 +403,10 @@ impl PreparedAgentWorktree {
 /// Spec UC2 step "create the managed worktree and record its metadata" and UC3 step "rebase
 /// the environments onto the worktree". On any failure after creation the worktree is removed.
 /// `read_only_explorer` selects the explorer's note (explorer-and-questions spec, R9.3).
+/// Dropping the future removes a worktree that is still being created; `creations` tells when
+/// that is done.
 pub(crate) async fn prepare_agent_worktree(
+    creations: &TaskTracker,
     thread_id: ThreadId,
     inherited_environments: &TurnEnvironmentSnapshot,
     config: &mut Config,
@@ -400,18 +434,27 @@ pub(crate) async fn prepare_agent_worktree(
     let blocking_settings = settings.clone();
     let records = agent_records_dir(config);
     let blocking_records = records.clone();
-    let created = tokio::task::spawn_blocking(move || {
-        create_worktree_blocking(
+    let (sender, created) = oneshot::channel();
+    creations.spawn_blocking(move || {
+        let created = create_worktree_blocking(
             blocking_settings,
             &blocking_records,
             blocking_source_cwd.as_path(),
             base_kind,
             thread_id_text,
             branch,
-        )
-    })
-    .await
-    .map_err(|err| format!("worktree isolation failed: {err}"))??;
+        );
+        // Nobody waits for the child any more.
+        if let Err(Ok(abandoned)) = sender.send(created)
+            && let Err(err) =
+                codex_worktree::discard_agent_worktree(&abandoned.source_root, &abandoned.root)
+        {
+            warn!("failed to remove an abandoned agent worktree: {err:#}");
+        }
+    });
+    let created = created
+        .await
+        .map_err(|err| format!("worktree isolation failed: {err}"))??;
     let CreatedWorktree {
         root,
         cwd,

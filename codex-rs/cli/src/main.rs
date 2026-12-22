@@ -2464,6 +2464,8 @@ fn reject_unsupported_worktree_for_subcommand(
             Some(ExecCommand::Review(_)) => {
                 anyhow::bail!("`--worktree` is not supported for code review")
             }
+            // Fork: exec refuses the flag itself, once it has emptied the file of `-o`.
+            Some(ExecCommand::Workflow(_)) => Ok(()),
         },
         _ => {
             anyhow::bail!(

@@ -143,8 +143,9 @@ impl ExecOutput {
     }
 }
 
+// Fork: `workflow_command.rs` writes its lines with it too.
 #[cfg(unix)]
-fn write_line(stream: &impl AsFd, mut line: String) -> std::io::Result<()> {
+pub(crate) fn write_line(stream: &impl AsFd, mut line: String) -> std::io::Result<()> {
     use rustix::event::PollFd;
     use rustix::event::PollFlags;
     use rustix::event::poll;

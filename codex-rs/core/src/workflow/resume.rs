@@ -461,6 +461,114 @@ pub(super) async fn resume_source(
     })
 }
 
+/// A run that a host continues in a new thread
+/// (`specs/claude-workflows-on-codex-2026-12-21.md`, R4.9).
+#[derive(Debug)]
+pub(super) struct HostResumeSource {
+    /// The script and args of the run; an error only matters to a caller that needs them.
+    pub(super) files: Result<(String, String), String>,
+    pub(super) budget_tokens: Option<u64>,
+    pub(super) cache: JournalCache,
+}
+
+/// Step "Остановить и продолжить" of that spec (UC4.3): read the run `run_id` of any thread
+/// under `codex_home`. Nothing is written and the thread is not loaded. A run without
+/// `run_finished` is continued only when the process of its thread is gone; two sets of agents
+/// would otherwise edit one checkout.
+pub(super) async fn host_resume_source(
+    codex_home: &Path,
+    run_id: &str,
+) -> Result<HostResumeSource, String> {
+    if !is_valid_run_id(run_id) {
+        return Err(format!(
+            "`{run_id}` is not the id of a workflow run: `wf-` and eight hex digits"
+        ));
+    }
+    let codex_home = codex_home.to_path_buf();
+    let run_id = run_id.to_string();
+    tokio::task::spawn_blocking(move || read_host_source(&codex_home, &run_id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn read_host_source(codex_home: &Path, run_id: &str) -> Result<HostResumeSource, String> {
+    let (thread_id, run_dir) = find_run_dir(codex_home, run_id)?;
+    let failed = |error: std::io::Error| {
+        format!(
+            "the workflow run in {} cannot be read: {error}",
+            run_dir.display()
+        )
+    };
+    let (_, last) = journal_bounds(&run_dir.join(JOURNAL_FILE)).map_err(failed)?;
+    let finished = matches!(
+        last.map(|record| record.event),
+        Some(JournalEvent::RunFinished { .. })
+    );
+    // A loaded thread holds this lock for the life of its process, however that ends. The
+    // guard keeps another process from loading the thread while the journal is read.
+    let _guard = if finished {
+        None
+    } else {
+        let locks = Arc::new(codex_rollout::WriterLockCoordinator::new(codex_home));
+        match locks.acquire(thread_id) {
+            Ok(guard) => Some(guard),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                return Err(format!(
+                    "workflow run `{run_id}` of thread {thread_id} is still active: the process that started it is running; stop that process before continuing the run"
+                ));
+            }
+            Err(error) => return Err(failed(error)),
+        }
+    };
+    let records = read_records(&run_dir).map_err(failed)?;
+    let budget_tokens = records.iter().find_map(|record| match &record.event {
+        JournalEvent::RunStarted { budget_tokens, .. } => *budget_tokens,
+        _ => None,
+    });
+    Ok(HostResumeSource {
+        files: codex_workflow::read_run_files(&run_dir).map_err(failed),
+        budget_tokens,
+        cache: JournalCache::from_records(run_id, &records),
+    })
+}
+
+/// The only directory `$CODEX_HOME/workflows/<thread>/<run_id>` and its thread. Ids are random
+/// per thread, so two threads could have used one id.
+fn find_run_dir(codex_home: &Path, run_id: &str) -> Result<(ThreadId, PathBuf), String> {
+    let workflows = codex_home.join("workflows");
+    let mut found: Vec<(ThreadId, PathBuf)> = std::fs::read_dir(&workflows)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let thread_id = ThreadId::from_string(entry.file_name().to_str()?).ok()?;
+            let run_dir = entry.path().join(run_id);
+            run_dir
+                .join(JOURNAL_FILE)
+                .is_file()
+                .then_some((thread_id, run_dir))
+        })
+        .collect();
+    match found.len() {
+        0 => Err(format!(
+            "no workflow run `{run_id}` in {}",
+            workflows.display()
+        )),
+        1 => Ok(found.remove(0)),
+        _ => {
+            let mut paths: Vec<String> = found
+                .iter()
+                .map(|(_, run_dir)| run_dir.display().to_string())
+                .collect();
+            paths.sort();
+            Err(format!(
+                "several threads have a workflow run `{run_id}`: {}",
+                paths.join(", ")
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "resume_tests.rs"]
 mod tests;

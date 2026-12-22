@@ -71,6 +71,19 @@ impl BoundOutput {
         matches!(self.destination, Destination::Stream { is_stdout: true })
     }
 
+    /// Fork: empties an ordinary file at once, after the path checks of [`Self::write`]; pipes
+    /// and devices are left alone (specs/claude-workflows-on-codex-2026-12-21.md, R4.5).
+    pub fn truncate(&self) -> io::Result<()> {
+        if let Destination::Path(path) = &self.destination {
+            imp::verify_output_path(&self.file, path)?;
+            if self.file.metadata()?.is_file() {
+                imp::reject_multiple_links(&self.file)?;
+                self.file.set_len(0)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn write(mut self, contents: &[u8]) -> io::Result<()> {
         use std::io::Write;
         if let Destination::Path(path) = &self.destination {
@@ -146,6 +159,20 @@ mod output_tests {
         fs::write(&path, "old message")?;
         let output = BoundOutput::open(&path)?;
         assert_eq!(fs::read_to_string(&path)?, "old message");
+        output.write(b"new")?;
+        assert_eq!(fs::read_to_string(&path)?, "new");
+        Ok(())
+    }
+
+    /// Fork: a claimed output is empty before the result is known, and still takes it.
+    #[test]
+    fn a_truncated_output_can_still_be_written() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("message");
+        fs::write(&path, "old message")?;
+        let output = BoundOutput::open(&path)?;
+        output.truncate()?;
+        assert_eq!(fs::read_to_string(&path)?, "");
         output.write(b"new")?;
         assert_eq!(fs::read_to_string(&path)?, "new");
         Ok(())

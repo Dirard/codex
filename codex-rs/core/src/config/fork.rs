@@ -41,7 +41,8 @@ pub enum WorkflowApproval {
 /// Fork: what a workflow run does once its agents spent the token budget (R5.2, R5.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkflowBudgetMode {
-    /// Calls that have not started resolve to null; running agents finish their turn.
+    /// Calls that have not started throw, or resolve to null in a script of the legacy
+    /// dialect; running agents finish their turn.
     #[default]
     Soft,
     /// As `Soft`, and running agents are interrupted above the overshoot threshold.

@@ -109,6 +109,9 @@ use tracing::warn;
 mod bootstrap;
 #[path = "in_process_storage.rs"]
 mod storage;
+// Fork: `codex exec workflow` starts a run without a turn.
+#[path = "in_process_workflow_fork.rs"]
+mod workflow_fork;
 
 const IN_PROCESS_CONNECTION_ID: ConnectionId = ConnectionId(0);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);

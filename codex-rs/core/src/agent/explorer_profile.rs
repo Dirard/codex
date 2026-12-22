@@ -435,7 +435,8 @@ pub(crate) fn cheapest_reasoning_effort(
         .map(|(_, effort)| effort.clone())
 }
 
-fn effort_rank(effort: &ReasoningEffort) -> Option<u8> {
+/// Order of the efforts Codex knows, from the cheapest.
+pub(crate) fn effort_rank(effort: &ReasoningEffort) -> Option<u8> {
     match effort {
         ReasoningEffort::None => Some(0),
         ReasoningEffort::Minimal => Some(1),

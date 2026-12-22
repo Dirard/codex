@@ -165,3 +165,35 @@ fn misses_list_the_builtins() {
         )
     );
 }
+
+/// Dialects R1.9, R1.10: only a regular file within the limit is read; a FIFO nobody writes to
+/// is refused at once instead of blocking.
+#[test]
+fn text_files_are_read_within_limits() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let file = root.path().join("script.js");
+    std::fs::write(&file, "1234567").expect("write");
+    assert_eq!(read_text_file(&file, 7), Ok("1234567".to_string()));
+    let refused = |path: &Path, max_bytes: usize| {
+        let error = read_text_file(path, max_bytes).expect_err("refused");
+        assert!(error.starts_with(&path.display().to_string()), "{error}");
+        error
+    };
+    assert!(refused(&file, 6).ends_with("has 7 bytes; the limit is 6"));
+    assert!(refused(root.path(), 7).ends_with("is not a regular file"));
+    assert!(refused(&root.path().join("absent.js"), 7).contains("cannot be read"));
+    std::fs::write(&file, b"\xff\xfe").expect("write");
+    assert!(refused(&file, 7).ends_with("is not UTF-8 text"));
+
+    #[cfg(unix)]
+    {
+        let fifo = root.path().join("fifo.js");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        assert!(refused(&fifo, 7).ends_with("is not a regular file"));
+        assert!(refused(Path::new("/dev/zero"), 7).ends_with("is not a regular file"));
+    }
+}

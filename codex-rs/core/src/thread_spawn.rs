@@ -344,9 +344,20 @@ async fn prepare_with(
             inherited_environments.clone()
         };
         Some(
-            prepare_agent_worktree(thread_id, &inherited, &mut config, &task_name, explorer)
-                .await
-                .map_err(ThreadSpawnError::IsolationUnavailable)?,
+            prepare_agent_worktree(
+                &session
+                    .services
+                    .local_agent_runtime
+                    .worktrees
+                    .creations(session.thread_id),
+                thread_id,
+                &inherited,
+                &mut config,
+                &task_name,
+                explorer,
+            )
+            .await
+            .map_err(ThreadSpawnError::IsolationUnavailable)?,
         )
     } else {
         None

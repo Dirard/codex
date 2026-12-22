@@ -1,6 +1,8 @@
 //! One workflow run: its state, its Code Mode cell and its lifecycle (UC2, UC5, UC7, UC9).
 
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -29,14 +31,20 @@ use codex_workflow::IsolatedAgent;
 use codex_workflow::Journal;
 use codex_workflow::JournalCache;
 use codex_workflow::JournalEvent;
+use codex_workflow::LEGACY_DIALECT_NOTE;
 use codex_workflow::MAX_RESULT_BYTES;
+use codex_workflow::ParsedScript;
 use codex_workflow::RunSnapshot;
 use codex_workflow::RunStatus;
 use codex_workflow::RunTracker;
 use codex_workflow::TokenCharge;
 use codex_workflow::WorkflowMeta;
+use codex_workflow::check_args_size;
 use codex_workflow::display_error;
+use codex_workflow::is_builtin_source;
+use codex_workflow::parse_script;
 use codex_workflow::render_notification;
+use codex_workflow::validate_args;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use serde_json::json;
@@ -111,6 +119,13 @@ pub(crate) struct WorkflowRun {
     hard_budget_hit: AtomicBool,
     /// R3.12: the provider refused native structured output during this run.
     native_schema_rejected: AtomicBool,
+    /// Resume rule of `specs/claude-workflows-on-codex-2026-12-21.md` R3.1: a call that
+    /// started an agent has ended.
+    live_ended: AtomicBool,
+    /// Lines [`Self::log_once`] has written.
+    logged_once: Mutex<HashSet<String>>,
+    /// The end of the run queues a notification that wakes the parent thread.
+    notify_parent: bool,
 }
 
 /// Input of [`start_run`] after static validation.
@@ -122,6 +137,14 @@ pub(crate) struct StartRunRequest {
     pub(crate) budget_tokens: Option<u64>,
     /// The journal of the run that `resume_from` names (R6.3).
     pub(crate) resume: Option<JournalCache>,
+    /// The script gets the globals of the legacy dialect
+    /// (`specs/claude-workflows-on-codex-2026-12-21.md`, R1.1).
+    pub(crate) legacy: bool,
+    /// Lines the run log starts with, before anything the script writes.
+    pub(crate) notes: Vec<String>,
+    /// Tell the parent thread about the end of the run (UC7). A host that waits for the run
+    /// itself turns it off: the notification would start a turn of the root model.
+    pub(crate) notify_parent: bool,
 }
 
 /// A run of an earlier process rebuilt from its directory (R6.4, R6.7).
@@ -147,6 +170,7 @@ struct RunParts {
     result_json: Option<String>,
     /// A terminal run of an earlier process: nothing to cancel or wait for.
     restored: bool,
+    notify_parent: bool,
 }
 
 impl WorkflowRun {
@@ -163,6 +187,7 @@ impl WorkflowRun {
             resume,
             result_json,
             restored,
+            notify_parent,
         } = parts;
         let cancel = CancellationToken::new();
         if restored {
@@ -192,6 +217,9 @@ impl WorkflowRun {
             hard_budget: CancellationToken::new(),
             hard_budget_hit: AtomicBool::new(false),
             native_schema_rejected: AtomicBool::new(false),
+            live_ended: AtomicBool::new(false),
+            logged_once: Mutex::new(HashSet::new()),
+            notify_parent,
         }
     }
 
@@ -289,7 +317,7 @@ impl WorkflowRun {
 
     /// UC5, R5.1: tokens charged to the run. The snapshot is the only count, so the budget,
     /// the hard threshold and every client see the same number.
-    fn charged_tokens(&self) -> u64 {
+    pub(crate) fn charged_tokens(&self) -> u64 {
         self.tracker().charged_tokens()
     }
 
@@ -343,9 +371,37 @@ impl WorkflowRun {
         self.journal(JournalEvent::Log { message });
     }
 
+    /// [`Self::log_line`], but only the first time the run logs `line`.
+    pub(crate) fn log_once(&self, line: String) {
+        let first = self
+            .logged_once
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(line.clone());
+        if first {
+            self.log_line(&line);
+        }
+    }
+
+    /// `specs/claude-workflows-on-codex-2026-12-21.md` R3.1: a call whose agent started has
+    /// ended, so whatever the script does next may depend on what that agent changed.
+    pub(crate) fn mark_live_ended(&self) {
+        self.live_ended.store(true, Ordering::Release);
+    }
+
     /// R6.3: the source answer of the call with `key` and `ordinal` and the source run's id,
-    /// if this run resumes a run that answered it; the snapshot's resume counts follow.
-    pub(crate) fn take_cached(&self, key: &str, ordinal: u64) -> Option<(CachedAnswer, String)> {
+    /// if this run resumes a run that answered it; the snapshot's resume counts follow. A
+    /// `legacy` call may take its answer at any time, any other only until the first agent of
+    /// this run ends ([`Self::mark_live_ended`]).
+    pub(crate) fn take_cached(
+        &self,
+        key: &str,
+        ordinal: u64,
+        legacy: bool,
+    ) -> Option<(CachedAnswer, String)> {
+        if !legacy && self.live_ended.load(Ordering::Acquire) {
+            return None;
+        }
         let mut cache = self
             .resume_cache
             .lock()
@@ -449,6 +505,7 @@ impl WorkflowRun {
             resume: None,
             result_json: run.result_json,
             restored: true,
+            notify_parent: false,
         })
     }
 
@@ -663,6 +720,7 @@ pub(crate) fn start_run(
         resume: request.resume,
         result_json: None,
         restored: false,
+        notify_parent: request.notify_parent,
     }));
     run.journal(JournalEvent::RunStarted {
         run_id: run_id.clone(),
@@ -675,6 +733,9 @@ pub(crate) fn start_run(
         budget_tokens: limits.budget_tokens,
         resume_source_results: resume_stats.as_ref().map(|stats| stats.source_results),
     });
+    for note in &request.notes {
+        run.log_line(note);
+    }
     registry.insert(Arc::clone(&run));
     let _ = run.updates.send(run_id);
     // Builtin-workflows R4.1, R4.2: the frozen `engine` global, fixed at the run's start.
@@ -691,6 +752,7 @@ pub(crate) fn start_run(
         &request.args_json,
         limits.budget_tokens,
         &engine,
+        request.legacy,
     );
     tokio::spawn(run_main(
         Arc::clone(session),
@@ -765,6 +827,73 @@ async fn execute_cell(
     result
 }
 
+/// A script that may start a run, and what the log of the run says about it first.
+pub(crate) struct CheckedScript {
+    pub(crate) parsed: ParsedScript,
+    /// For [`StartRunRequest::notes`]: the legacy dialect and a replaced `meta.name`
+    /// (`specs/claude-workflows-on-codex-2026-12-21.md`, R1.4, R1.11).
+    pub(crate) notes: Vec<String>,
+    /// [`LEGACY_DIALECT_NOTE`] for a legacy script; `None` for a built-in one, whose dialect
+    /// is not its reader's concern.
+    pub(crate) dialect: Option<&'static str>,
+}
+
+/// Why [`check_script`] refused a script; no run was created.
+#[derive(Debug)]
+pub(crate) enum ScriptRefusal {
+    Static(codex_workflow::ScriptError),
+    /// The args do not match `meta.args`; the text ends with their usage.
+    Args(String),
+    Syntax(String),
+}
+
+impl fmt::Display for ScriptRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Static(error) => write!(formatter, "{error}"),
+            Self::Args(error) => formatter.write_str(error),
+            Self::Syntax(error) => write!(formatter, "the script does not compile: {error}"),
+        }
+    }
+}
+
+/// UC1: every check of a script and its args before a run, for the `workflow` tool and for a
+/// host that starts a run itself. The checks that need no cell come first.
+pub(crate) async fn check_script(
+    session: &Session,
+    script: &str,
+    args_json: &str,
+) -> Result<CheckedScript, ScriptRefusal> {
+    check_args_size(args_json).map_err(ScriptRefusal::Static)?;
+    let parsed = parse_script(script).map_err(ScriptRefusal::Static)?;
+    // Builtin-workflows R3.2: args that do not match `meta.args` are answered with the usage.
+    validate_args(&parsed.meta, args_json).map_err(ScriptRefusal::Args)?;
+    // N5: a script that does not compile creates no run and no journal.
+    check_script_syntax(session, &parsed.body)
+        .await
+        .map_err(ScriptRefusal::Syntax)?;
+    let dialect = (parsed.legacy && !is_builtin_source(script)).then_some(LEGACY_DIALECT_NOTE);
+    let notes = dialect
+        .map(str::to_string)
+        .into_iter()
+        .chain(renamed_note(&parsed))
+        .collect();
+    Ok(CheckedScript {
+        parsed,
+        notes,
+        dialect,
+    })
+}
+
+/// `specs/claude-workflows-on-codex-2026-12-21.md` R1.4: the log line of a script whose
+/// `meta.name` had to be changed.
+pub(crate) fn renamed_note(parsed: &ParsedScript) -> Option<String> {
+    parsed
+        .source_name
+        .as_ref()
+        .map(|source_name| format!("meta.name {source_name:?} runs as {}", parsed.meta.name))
+}
+
 /// How long the syntax check of a script may take.
 const SYNTAX_CHECK_YIELD_MS: u64 = 30_000;
 
@@ -829,7 +958,7 @@ const SYNTAX_CHECK_SOURCE: &str = r#"(() => {
 /// R8/K3 (live recheck 3): each prefix is probed with a trailing unterminated comment so an
 /// open block is not closed by the wrapper and the search lands on the real line; an unclosed
 /// script names no line but says a block, call or bracket is not closed.
-pub(crate) async fn check_script_syntax(session: &Session, body: &str) -> Result<(), String> {
+async fn check_script_syntax(session: &Session, body: &str) -> Result<(), String> {
     let body = serde_json::to_string(body)
         .map_err(|error| format!("the script cannot be checked: {error}"))?;
     let provider = session.services.code_mode_service.session_provider();
@@ -895,8 +1024,12 @@ async fn drive_cell(
         .await
         .map_err(|error| format!("failed to start the workflow cell: {error}"))?;
     let cell_id = started.cell_id.clone();
+    // Dropping the first response abandons the cell and drops its calls, so it lives until a
+    // cancelled run has let them interrupt their agents and record themselves.
+    let first_response = started.initial_response();
+    tokio::pin!(first_response);
     let mut response = tokio::select! {
-        response = started.initial_response() => response?,
+        response = &mut first_response => response?,
         _ = run.cancel.cancelled() => return terminate_cell(session, run, code_mode, cell_id).await,
     };
     loop {
@@ -940,6 +1073,14 @@ async fn terminate_cell(
     if let Err(error) = code_mode.terminate(cell_id.into()).await {
         warn!(run_id = %run.id, %error, "failed to terminate the workflow cell");
     }
+    // The end of the cell dropped the calls that were still making their worktrees. A host may
+    // exit once the run is over, and its shutdown has less time than a large checkout takes.
+    session
+        .services
+        .local_agent_runtime
+        .worktrees
+        .wait_for_creations(session.thread_id)
+        .await;
     Ok(CellEnd::Terminated)
 }
 
@@ -972,7 +1113,8 @@ async fn interrupt_children(session: &Arc<Session>, run: &Arc<WorkflowRun>) {
     run.update(|tracker| tracker.settle_open_calls(reason));
 }
 
-/// UC7: settle the snapshot and journal, then deliver one notification to the parent.
+/// UC7: settle the snapshot and journal, then deliver one notification to the parent, unless
+/// the run was started without one.
 async fn finish_run(
     session: &Arc<Session>,
     run: &Arc<WorkflowRun>,
@@ -1033,14 +1175,16 @@ async fn finish_run(
             &tags,
         );
     }
-    // `specs/fork-tool-guidance-2026-11-08.md` UC3, R3.1: every isolated agent and its target.
-    let text = render_notification(
-        &snapshot,
-        &run.isolated_agents(),
-        preview.as_deref(),
-        finished_at,
-    );
-    session.deliver_workflow_notification(text).await;
+    if run.notify_parent {
+        // `specs/fork-tool-guidance-2026-11-08.md` UC3, R3.1: every isolated agent and its target.
+        let text = render_notification(
+            &snapshot,
+            &run.isolated_agents(),
+            preview.as_deref(),
+            finished_at,
+        );
+        session.deliver_workflow_notification(text).await;
+    }
     run.finished.send_replace(true);
 }
 

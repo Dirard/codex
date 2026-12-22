@@ -58,6 +58,14 @@ pub fn find_builtin(name: &str) -> Option<&'static BuiltinWorkflow> {
         .find(|builtin| builtin.name == name)
 }
 
+/// Whether `source` is a built-in script, however a run came by it: by name, or from the
+/// directory of the run it resumes.
+pub fn is_builtin_source(source: &str) -> bool {
+    BUILTIN_WORKFLOWS
+        .iter()
+        .any(|builtin| builtin.source == source)
+}
+
 /// Names of the built-in scripts, in listing order.
 pub fn builtin_names() -> Vec<&'static str> {
     BUILTIN_WORKFLOWS

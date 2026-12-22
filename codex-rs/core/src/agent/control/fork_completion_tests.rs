@@ -522,6 +522,7 @@ async fn v3_completed_worker_turn_sends_only_the_worktree_checkpoint() {
     let worker_thread_id = ThreadId::new();
     let mut worker_config = harness.config.clone();
     let prepared = crate::agent::worktree_isolation::prepare_agent_worktree(
+        &Default::default(),
         worker_thread_id,
         &local_environment(&repository),
         &mut worker_config,
