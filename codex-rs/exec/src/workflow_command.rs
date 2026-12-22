@@ -16,6 +16,7 @@ use anyhow::Context;
 use codex_app_server_client::AppServerClient;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::CyberAccessProgram;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadWorkflowCancelParams;
 use codex_app_server_protocol::ThreadWorkflowCancelResponse;
@@ -179,6 +180,8 @@ pub(crate) fn fork_prepare(cli: &mut Cli) -> anyhow::Result<()> {
             args_json,
             budget_tokens: args.budget_tokens,
             resume_from: args.resume.clone(),
+            // Only the server's catalog tells it, so `run` sets it.
+            cyber_access_program: None,
         },
         output,
     });
@@ -263,14 +266,19 @@ pub(crate) async fn run(
     request_ids: RequestIdSequencer,
     thread_id: ThreadId,
     interrupts: UnboundedReceiver<()>,
+    cyber_access_program: Option<CyberAccessProgram>,
 ) -> anyhow::Result<()> {
     let Some(Command::Workflow(WorkflowArgs {
-        prepared: Some(Prepared { request, output }),
+        prepared: Some(Prepared {
+            mut request,
+            output,
+        }),
         ..
     })) = command
     else {
         anyhow::bail!("the workflow command was not prepared");
     };
+    request.cyber_access_program = cyber_access_program.map(Into::into);
     crate::approval_warning::warn_if_human_approval(
         config.permissions.approval_policy.value().into(),
         config.approvals_reviewer.into(),

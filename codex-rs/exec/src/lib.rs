@@ -1504,6 +1504,19 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         }
         // Fork: a run of its own instead of a turn.
         InitialOperation::ForkWorkflow => {
+            // Its agents inherit the program that a turn of this thread would send.
+            let cyber_access_program = if config.features.enabled(Feature::CliDaybreak) {
+                daybreak::program_for_turn(
+                    &config,
+                    &client,
+                    &mut request_ids,
+                    &session_configured,
+                    daybreak_enabled,
+                )
+                .await?
+            } else {
+                None
+            };
             return workflow_command::run(
                 command,
                 &config,
@@ -1511,6 +1524,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 request_ids,
                 primary_thread_id,
                 interrupt_rx,
+                cyber_access_program,
             )
             .await;
         }

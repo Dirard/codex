@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use codex_protocol::protocol::MultiAgentVersion;
+use codex_protocol::turn_input::CyberAccessProgram;
 use tokio_util::sync::CancellationToken;
 
 use super::WORKFLOW_TURN_TRIGGER;
@@ -32,6 +33,9 @@ pub struct HostWorkflowRequest {
     /// The id of a run of any thread of this `CODEX_HOME`, whose process has stopped or which
     /// has finished.
     pub resume_from: Option<String>,
+    /// The access program that the user chose for the thread, as a turn of its own would send
+    /// it. The agents of the run inherit it.
+    pub cyber_access_program: Option<CyberAccessProgram>,
 }
 
 /// A run started by [`CodexThread::start_workflow_run`].
@@ -66,7 +70,10 @@ impl CodexThread {
             .new_turn_with_sub_id(
                 turn_id.clone(),
                 SessionSettingsUpdate::default(),
-                NewTurnContextOptions::default(),
+                NewTurnContextOptions {
+                    cyber_access_program: request.cyber_access_program,
+                    ..Default::default()
+                },
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -81,6 +88,7 @@ impl CodexThread {
             mut args_json,
             mut budget_tokens,
             resume_from,
+            cyber_access_program: _,
         } = request;
         let mut resume = None;
         if let Some(run_id) = resume_from {

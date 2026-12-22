@@ -1000,3 +1000,71 @@ return [one, two, args];
     assert_eq!(std::fs::read(source.join("journal.jsonl"))?, journal);
     Ok(())
 }
+
+/// UC4.1: the agents of the run get the access program that a turn of the command would send,
+/// and a choice the model cannot serve stops the command before any agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn exec_workflow_agents_get_the_chosen_access_program() -> anyhow::Result<()> {
+    let exec = WorkflowExec::new(echo_answers).await?;
+    exec.file("script.js", ONE_AGENT);
+    let model = |slug: &str, programs: &[&str]| {
+        json!({
+            "slug": slug, "display_name": slug, "base_instructions": "Test instructions",
+            "supported_reasoning_levels": [], "shell_type": "disabled", "visibility": "list",
+            "supported_in_api": true, "priority": 0, "support_verbosity": false,
+            "truncation_policy": {"mode": "tokens", "limit": 10000},
+            "experimental_supported_tools": [],
+            "available_access_programs": {"cyber": programs}
+        })
+    };
+    let catalog = exec.test.home_path().join("catalog.json");
+    std::fs::write(
+        &catalog,
+        serde_json::to_vec(&json!({"models": [
+            model("gpt-both", &["standard", "daybreak_blue"]),
+            model("gpt-standard", &["standard"]),
+        ]}))?,
+    )?;
+    let config = exec.test.home_path().join("config.toml");
+    let text = std::fs::read_to_string(&config)?
+        .replace("env_key = \"CODEX_API_KEY\"", "requires_openai_auth = true");
+    std::fs::write(
+        &config,
+        format!(
+            "daybreak = true\nmodel_catalog_json = '{}'\n{text}\n[model_providers.mock.capabilities]\ncyber_access_programs = true\n",
+            catalog.display()
+        ),
+    )?;
+
+    for (args, program) in [
+        (vec!["-m", "gpt-both"], "daybreak_blue"),
+        (vec!["-m", "gpt-both", "-c", "daybreak=false"], "standard"),
+    ] {
+        let args = [args.as_slice(), &["workflow", "script.js"]].concat();
+        let done = exec.run(&args).await?;
+        assert_eq!(done.code, Some(0), "{}", done.stderr);
+        let body = exec.model.last_body.lock().expect("body").clone();
+        let body: Value = serde_json::from_str(&body)?;
+        assert_eq!(body["access_programs"], json!({"cyber": program}));
+    }
+    assert_eq!(exec.requests(), vec!["ONE", "ONE"]);
+
+    let refused = exec
+        .run(&["-m", "gpt-standard", "workflow", "script.js"])
+        .await?;
+    assert_eq!(
+        (refused.code, refused.stdout.as_str()),
+        (Some(1), ""),
+        "{}",
+        refused.stderr
+    );
+    assert!(
+        refused
+            .stderr
+            .contains("Daybreak is unavailable for model gpt-standard"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(exec.requests(), vec!["ONE", "ONE"]);
+    Ok(())
+}
