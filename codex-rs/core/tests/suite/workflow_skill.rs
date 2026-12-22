@@ -479,9 +479,9 @@ async fn every_example_script_reports_unanswered_agents() -> Result<()> {
 }
 
 /// Dialects R7.1, R1.7, R2.6: past the budget `agent()` throws, and an example must not lose
-/// what its first agents found: two answers spend the budget, so the calls after them do not
-/// start, and the claims stay in the result as unverified. The answers come from the strict
-/// schemas the agents were asked with.
+/// what its first agents found: either of the first two answers spends the budget, so no call
+/// after them starts, whichever ends first, and the claims stay in the result as unverified.
+/// The answers come from the strict schemas the agents were asked with.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_example_script_keeps_its_findings_past_the_budget() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -499,7 +499,8 @@ async fn every_example_script_keeps_its_findings_past_the_budget() -> Result<()>
         responses.rule_with(
             "agents",
             usize::MAX,
-            Duration::ZERO,
+            // Both first agents start before one of them ends.
+            Duration::from_millis(500),
             |body| body.contains(AGENT_MARKER),
             |body| {
                 let body: Value = serde_json::from_str(body).expect("json");
@@ -509,12 +510,11 @@ async fn every_example_script_keeps_its_findings_past_the_budget() -> Result<()>
                 sse(vec![
                     ev_response_created("resp-agent"),
                     final_answer("msg-agent", &answer),
-                    completed("resp-agent", 110_000, 0, 0),
+                    completed("resp-agent", 210_000, 0, 0),
                 ])
             },
         );
         let test = root_builder("")
-            // Both first agents start before one of them ends.
             .with_config(|config| config.workflows.max_concurrent_agents = 2)
             .build(&server)
             .await?;
