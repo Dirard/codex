@@ -1302,6 +1302,75 @@ async fn a_summary_with_the_old_prefix_is_no_user_message(compactor: Compactor) 
     Ok(())
 }
 
+/// R1.1, R2.1: a tool call settles a message, so a question that the model has only started to
+/// look into stays before the checkpoint. The note must not call it closed, or the turn ends
+/// without an answer to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_note_does_not_close_a_question_without_an_answer() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let (release_build, build_gate) = oneshot::channel();
+    let (server, _completions) = start_streaming_sse_server(vec![
+        vec![chunk(
+            Some(build_gate),
+            vec![
+                plan_call("build"),
+                ev_completed_with_tokens("first", /*total_tokens*/ 100),
+            ],
+        )],
+        vec![chunk(
+            None,
+            vec![
+                plan_call("look"),
+                ev_completed_with_tokens("second", OVER_LIMIT),
+            ],
+        )],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: Compactor::Remote.response(),
+        }],
+        vec![chunk(
+            None,
+            vec![
+                ev_assistant_message("done", "Port 8080. Built."),
+                ev_completed_with_tokens("last", /*total_tokens*/ 100),
+            ],
+        )],
+    ])
+    .await;
+    let builder = codex_with(Compactor::Remote, /*enabled*/ true)
+        .with_config(|config| set_feature(config, Feature::InstantInterrupt, false));
+    let (_config_server, test) = streaming_codex(&server, builder).await?;
+    test.codex
+        .start_or_steer_turn(text_input("Build it."))
+        .await?;
+    server.wait_for_request_count(/*count*/ 1).await;
+    test.codex
+        .start_or_steer_turn(text_input("Which port is it?"))
+        .await?;
+    release_build.send(()).expect("release build");
+    wait_for_turn_end(&test).await;
+
+    let inputs = streamed_inputs(&server).await;
+    assert_eq!(inputs.len(), 4);
+    assert_eq!(
+        without_context(&inputs[3]),
+        [
+            "user Build it.",
+            "user Which port is it?",
+            CHECKPOINT,
+            "call look",
+            "result look",
+            MID_TURN,
+        ]
+    );
+    let note = inputs[3].last().and_then(message_text).expect("the note");
+    assert!(
+        note.contains("a missing reply alone does not make a message above an open request"),
+        "{note}"
+    );
+    Ok(())
+}
+
 /// R2.2: a message sent during a mid-turn compaction follows the note, once. With
 /// `InstantInterrupt` the next request carries it; otherwise the model takes its step first.
 #[test_case(/*instant_interrupt*/ true)]

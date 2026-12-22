@@ -141,11 +141,11 @@ const MID_TURN_NOTE: &str = "\n\
     again, repeat an answer or a plan you already gave, or mention the compaction. A message \
     that comes after this note during the same turn is new: handle it, then go on with this \
     work unless it changes the plan.\n\n\
-    Most of your earlier replies and tool results were removed to save space, so a message \
-    above without a reply is not an open request. Treat a finished step as finished: if you \
-    doubt it, inspect the file, commit, or process instead of doing it again. If a terminal, \
-    agent, or workflow run is still listed as active, use it instead of starting the same one \
-    again.\n\n\
+    Most of your earlier replies and tool results were removed to save space, so a missing \
+    reply alone does not make a message above an open request: the compacted history and your \
+    latest steps show what is still open. Treat a finished step as finished: if you doubt it, \
+    inspect the file, commit, or process instead of doing it again. If a terminal, agent, or \
+    workflow run is still listed as active, use it instead of starting the same one again.\n\n\
     This note covers that one turn. It stops applying once you have given the final answer, \
     once the turn was interrupted, and in any thread or agent forked from this one. From then \
     on, follow the newest message, and go back to the old work only if that message asks for \
