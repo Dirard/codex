@@ -108,18 +108,18 @@ Settings:
 14:message/user:
     You are performing a CONTEXT CHECKPOINT COMPACTION. This conversation reached its context limit, and you... leave out is lost, so prefer exact detail to polish. [hash=4c22cacd8e17b396]
 
-    Write these sections in this order, with "none" under an empty one.
+    This message comes from Codex, not from the user. Do not mention it in any section: it is not a user mes...est user message" below means the last one before it. [hash=b18e8032f073b779]
 
-    1. Current request
-    What the user wants now, why, and what counts as done. Quote the latest user message that still needs wo...r agent instead, say which one and what it asked for. [hash=0ee8b75d5493a8c1]
+    Before you write, go through the conversation from its first message to its last, your own replies and e...he easiest to lose, and nothing will bring them back. [hash=0dac2ec8e9476d36]
 
-    2. User messages
-    <OMITTED 27 LINES; ~517 TOKENS; hash=0bc5c1f4ea76bee7>
-    - Skip what Codex supplies again: AGENTS.md, skill and tool lists. Do name a skill or instruction file you were following and the step you reached.
-    - Images are lost: give the path and describe what matters in them.
-    - Aim for 1,000 to 5,000 tokens. Cut narration before facts.
+    If it starts from an earlier summary, your reply replaces that one too. Take its sections 3 to 7, or all...te were done before it and are already counted in it. [hash=d98531cd70991dd0]
+
+    <OMITTED 34 LINES; ~869 TOKENS; hash=528eb56a98188040>
+    - Images may be lost: give the path and describe what matters in them.
+    - Aim for 1,000 to 5,000 tokens. If the facts need more, first cut narration and finished small talk and... that can be read again in a file, and name the file. [hash=dd8e3011ac36fa17]
     - Write in the language of the conversation; keep code, paths, and quotes unchanged.
-    - Do not continue the task in this reply.
+    - Before you finish, compare your sections 3 to 7 with those of the earlier summary and add every item that is missing.
+    - Write only the summary in this reply.
 
     Do not call tools: reply with the summary as plain text.
 
@@ -208,7 +208,7 @@ Settings: unavailable (items only)
 10:message/user:
     This is your own summary of the earlier part of this session. The context window filled up, so the summa...d that part; the user sees one unbroken conversation. [hash=0bc6221895d2df50]
 
-    The user messages before it are older ones you have already received, kept for their exact wording. Trus...anged since, so check a detail before you rely on it. [hash=666dde3a0844b5d7]
+    The user messages before it are older ones you have already received, kept for their exact wording. Trus...anged since, so check a detail before you rely on it. [hash=68b09ab096dbd81d]
 
     Summary:
     The user is planning a release.
@@ -297,7 +297,7 @@ Settings: same as window 1
 10:message/user:
     This is your own summary of the earlier part of this session. The context window filled up, so the summa...d that part; the user sees one unbroken conversation. [hash=0bc6221895d2df50]
 
-    The user messages before it are older ones you have already received, kept for their exact wording. Trus...anged since, so check a detail before you rely on it. [hash=666dde3a0844b5d7]
+    The user messages before it are older ones you have already received, kept for their exact wording. Trus...anged since, so check a detail before you rely on it. [hash=68b09ab096dbd81d]
 
     Summary:
     The user is planning a release.
