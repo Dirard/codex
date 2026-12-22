@@ -756,6 +756,52 @@ async fn a_claude_script_runs_unchanged() -> Result<()> {
     Ok(())
 }
 
+/// Scripts cut long answers with `slice()`, which can leave half of a character that takes two
+/// UTF-16 units. The host refuses such JSON, so it becomes U+FFFD in every text that leaves the
+/// script: the cut must neither fail `agent()` nor keep the run waiting for a `log()`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_cut_inside_a_character_reaches_the_host() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    for phases in ["[{ title: 'Work' }]", "['Work']"] {
+        let server = start_mock_server().await;
+        let responses = ScriptedResponses::mount(&server).await;
+        let script = format!(
+            r#"export const meta = {{ name: 'cut', description: 'Cuts text', phases: {phases} }};
+const cut = 'ok \u{{1f44d}} done'.slice(0, 4);
+phase(cut);
+log(cut);
+const answer = await agent(`TASK-CUT ${{cut}}|`, {{ label: cut }});
+const nested = await workflow('echo', {{ text: cut }});
+return {{ answer, nested, [cut]: cut }};
+"#
+        );
+        parent_starts(&responses, json!({ "script": script }));
+        responses.agent("TASK-CUT ok \u{fffd}|", "done", (0, 0, 0));
+        let test = build(&server, |_| {}).await?;
+        let dir = test.codex_home_path().join("workflows");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("echo.js"),
+            "export const meta = { name: 'echo', description: 'd' };\nreturn args.text;\n",
+        )?;
+        let (run, result) = run_to_end(&test).await?;
+        assert_eq!(
+            result,
+            json!({ "answer": "done", "nested": "ok \u{fffd}", "ok \u{fffd}": "ok \u{fffd}" })
+        );
+        assert!(
+            run.logs_tail.contains(&"ok \u{fffd}".to_string()),
+            "{:?}",
+            run.logs_tail
+        );
+        assert_eq!(
+            run.phases.last().map(|phase| phase.title.as_str()),
+            Some("ok \u{fffd}")
+        );
+    }
+    Ok(())
+}
+
 /// A finished run of the test's thread whose journal holds `answers`: the prompt of a call
 /// without options, and its answer, `None` for a call that ended with null.
 fn write_source_run(test: &TestCodex, answers: &[(&str, Option<&str>)]) -> Result<()> {

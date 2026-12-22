@@ -33,10 +33,18 @@ pub const LEGACY_DIALECT_NOTE: &str = "legacy dialect: meta.phases are strings, 
 
 // Every statement ends with `;` and there are no line comments: the prelude is joined into
 // one line. The host runs concurrent calls in any order, so `event` sends one record at a time:
-// the log and the journal keep the order of the script.
+// the log and the journal keep the order of the script. Everything the host gets passes
+// `toJson`: a string that a script cut inside a surrogate pair is JSON for V8 but not for serde,
+// which would refuse the whole call. The functions of `host` are async, because a refused call
+// throws at once, and `send` would then end before `sending` holds its promise and leave
+// `eventsSent` waiting for ever.
 const PRELUDE: &str = r#"
 const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, WorkflowDeterminismError, WorkflowSchemaError, WorkflowNestingError, WorkflowBudgetError, __wf_finish, __wf_fail } = (() => {
-  const host = globalThis.tools;
+  const toJson = (value) => {
+    const json = JSON.stringify(value);
+    return json === undefined ? json : json.replace(/\\(?:ud[89a-f][0-9a-f]{2}|.)/g, (escape) => (escape.length === 2 ? escape : "\ufffd"));
+  };
+  const host = Object.fromEntries(Object.entries(globalThis.tools).map(([name, tool]) => [name, async (input) => tool(JSON.parse(toJson(input)))]));
   const indirectEval = globalThis.eval;
   for (const name of ["tools", "EXEC_TOOLS", "notify", "yield_control", "store", "load", "setTimeout", "clearTimeout", "exit", "text", "image", "audio", "generatedImage"]) {
     try { delete globalThis[name]; } catch (_) {}
@@ -188,7 +196,7 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
     const title = describeTarget(target);
     const call = ++nestedSeq;
     let argsJson;
-    try { argsJson = JSON.stringify(nestedArgs === undefined ? null : nestedArgs); } catch (error) {
+    try { argsJson = toJson(nestedArgs === undefined ? null : nestedArgs); } catch (error) {
       throw new TypeError(`workflow(target, args): args must be JSON: ${describe(error)}`);
     }
     const script = target !== null && typeof target === "object" ? { script_path: target.scriptPath } : { name: String(target) };
@@ -202,7 +210,7 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
     try {
       const body = indirectEval(loaded.source);
       const result = await body(scope.agent, parallel, scope.pipeline, scope.phase, scope.log, nestedWorkflow, scope.budget, argsOf(loaded.legacy === true, loaded.args_json), scope.console, engine);
-      const json = JSON.stringify(result === undefined ? null : result);
+      const json = toJson(result === undefined ? null : result);
       value = json === undefined ? null : JSON.parse(json);
     } catch (error) {
       failure = { error };
@@ -218,7 +226,7 @@ const { agent, parallel, pipeline, phase, log, workflow, budget, args, engine, W
   const __wf_finish = async (value) => {
     await eventsSent();
     let json;
-    try { json = JSON.stringify(value === undefined ? null : value); } catch (error) {
+    try { json = toJson(value === undefined ? null : value); } catch (error) {
       await host.__wf_event({ kind: "error", seq: ++eventSeq, message: `the workflow result is not JSON-serializable: ${describe(error)}` });
       return;
     }
