@@ -1073,6 +1073,14 @@ async fn terminate_cell(
     if let Err(error) = code_mode.terminate(cell_id.into()).await {
         warn!(run_id = %run.id, %error, "failed to terminate the workflow cell");
     }
+    // The end of the cell dropped the calls that were still making their worktrees. A host may
+    // exit once the run is over, and its shutdown has less time than a large checkout takes.
+    session
+        .services
+        .local_agent_runtime
+        .worktrees
+        .wait_for_creations(session.thread_id)
+        .await;
     Ok(CellEnd::Terminated)
 }
 

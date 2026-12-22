@@ -52,7 +52,7 @@ use tokio::sync::oneshot;
 use tokio_util::task::TaskTracker;
 use tracing::warn;
 
-/// How long a stopping session waits for the worktrees it is still creating.
+/// How long a stopping session or workflow run waits for worktrees that are still being created.
 const CREATION_LIMIT: Duration = Duration::from_secs(10);
 
 const WORKTREE_METRIC: &str = "codex.multi_agent.worktree";
@@ -321,13 +321,18 @@ impl AgentWorktrees {
         if is_tree_root {
             ops::sweep_tree_repositories(&self.all()).await;
         }
-        let creations = self.creations(thread_id);
+        self.wait_for_creations(thread_id).await;
+    }
+
+    /// Waits until `parent` creates no worktree, so that the end of the process cuts none off.
+    pub(crate) async fn wait_for_creations(&self, parent: ThreadId) {
+        let creations = self.creations(parent);
         creations.close();
         if tokio::time::timeout(CREATION_LIMIT, creations.wait())
             .await
             .is_err()
         {
-            warn!("the session stopped while it was still creating an agent worktree");
+            warn!("thread {parent} is still creating an agent worktree");
         }
     }
 

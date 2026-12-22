@@ -878,7 +878,7 @@ async fn a_signal_during_the_checkout_of_an_agent_leaves_no_worktree() -> anyhow
 return await agent('TASK-ONE', { isolation: 'worktree' });
 "#,
     );
-    // A checkout that takes two seconds, as that of a large repository.
+    // A checkout that takes longer than the embedded app-server gives its threads to shut down.
     let bin = exec.test.home_path().join("bin");
     std::fs::create_dir(&bin)?;
     let started = bin.join("started");
@@ -891,7 +891,7 @@ return await agent('TASK-ONE', { isolation: 'worktree' });
     std::fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\ncase \" $* \" in *\" reset --hard \"*) : > '{}'; sleep 2;; esac\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *\" reset --hard \"*) : > '{}'; sleep 6;; esac\nexec '{}' \"$@\"\n",
             started.display(),
             real.display()
         ),
