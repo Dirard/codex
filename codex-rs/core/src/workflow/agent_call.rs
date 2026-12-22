@@ -57,6 +57,7 @@ use crate::agent::control::workflow_children::WorkflowChildOutcome;
 use crate::agent::control::workflow_children::WorkflowUsageSink;
 use crate::agent::control::workflow_children::WorkflowWorktreeReport;
 use crate::agent::explorer_profile;
+use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::agent::role::role_names;
 use crate::agent::types::AgentMessage;
 use crate::agent::types::MessageDeliveryMode;
@@ -1040,6 +1041,7 @@ impl AgentCall<'_> {
                     parent_turn_id: Some(self.run.parent_turn_id.clone()),
                     root_turn_id: turn.turn_metadata_state.root_turn_id(),
                     turn_trigger: Some(WORKFLOW_TURN_TRIGGER.to_string()),
+                    cyber_access_program: explicit_program_for_agent(turn),
                     ..Default::default()
                 },
             })

@@ -9,9 +9,13 @@ use std::time::Duration;
 
 use anyhow::Result;
 use codex_core::CodexThread;
+use codex_core::TurnInputRequest;
+use codex_core::TurnStartOptions;
 use codex_features::Feature;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::turn_input::CyberAccessProgram;
+use codex_protocol::user_input::UserInput;
 use codex_workflow::RunSnapshot;
 use codex_workflow::RunStatus;
 use core_test_support::AnswerPrompt;
@@ -660,6 +664,57 @@ async fn schema_answers_are_validated_with_one_corrective_turn() -> Result<()> {
         "{:?}",
         responses.rule_order()
     );
+    Ok(())
+}
+
+/// The corrective turn keeps the access program that the user chose for the turn, as the
+/// first turn of the agent does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_corrective_turn_keeps_the_chosen_access_program() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = ScriptedResponses::mount(&server).await;
+    let script = r#"export const meta = { name: 'program', description: 'One corrected answer' };
+return await agent('TASK-FIXED', { schema: { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } } });
+"#;
+    responses.parent_runs_workflow(script, Value::Null);
+    responses.agent("TASK-FIXED", "not json", (0, 0, 0));
+    responses.correction("TASK-FIXED", "{\"ok\": true}");
+    let test = build(&server, |config| {
+        config
+            .model_provider
+            .capabilities
+            .get_or_insert_default()
+            .cyber_access_programs = Some(true);
+    })
+    .await?;
+
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "run it".to_owned(),
+                text_elements: Vec::new(),
+            }])
+            .on_start(TurnStartOptions {
+                cyber_access_program: Some(CyberAccessProgram::DaybreakBlue),
+                ..Default::default()
+            }),
+        )
+        .await?;
+    let run = finished_run(&test.codex).await;
+    assert_eq!(run.status, RunStatus::Completed, "{run:?}");
+    let programs = ["TASK-FIXED", "TASK-FIXED-correction"].map(|rule| {
+        responses
+            .served(rule)
+            .iter()
+            .map(|body| {
+                serde_json::from_str::<Value>(body).expect("request is JSON")["access_programs"]
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+    });
+    let chosen = vec![json!({ "cyber": "daybreak_blue" })];
+    assert_eq!(programs, [chosen.clone(), chosen]);
     Ok(())
 }
 
