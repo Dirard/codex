@@ -8,7 +8,6 @@ use crate::client::ModelClientSession;
 use crate::client::SamplingOptions;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingEvent;
-use crate::compact_pending_input::is_retained_pending_mail;
 use crate::compact_remote_v2::retained_client_items;
 use crate::context::BaseInstructionsFragment;
 use crate::context::CompactionSummary;
@@ -68,6 +67,7 @@ use codex_rollout_trace::InferenceTraceContext;
 use codex_utils_output_truncation::approx_token_count;
 use tracing::error;
 
+use codex_prompts::LEGACY_SUMMARY_PREFIX;
 pub use codex_prompts::SUMMARIZATION_PROMPT;
 pub use codex_prompts::SUMMARY_PREFIX;
 const COMPACT_USER_MESSAGE_MAX_TOKENS: usize = 20_000;
@@ -311,7 +311,7 @@ async fn run_compact_task_inner_impl(
     let mut audio_retries = 0;
     let budget_audio =
         crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
-    // Fork: a response that calls a tool instead of summarizing is reminded once (docs/fork/02 F7).
+    // Fork: a response without a summary is reminded once (docs/fork/02 F7).
     let mut summary_reminder_sent = false;
     // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
     // request tracking) survives retries within this compact turn.
@@ -393,9 +393,14 @@ async fn run_compact_task_inner_impl(
 
         match attempt_result {
             Ok(response) => {
-                // Fork: a response that called a tool instead of summarizing is asked once more.
-                if response.tool_call_without_summary {
-                    fork::remind_once(&mut summary_reminder_sent, &mut history, &step_context)?;
+                // Fork: a response that is no summary is asked for once more.
+                if let Some(missing) = response.missing_summary {
+                    fork::remind_once(
+                        missing,
+                        &mut summary_reminder_sent,
+                        &mut history,
+                        &step_context,
+                    )?;
                     continue;
                 }
                 break response;
@@ -442,52 +447,24 @@ async fn run_compact_task_inner_impl(
     };
     let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
 
-    let mut new_history = build_compacted_history(&history_snapshot, &summary_text);
-    if let Some(summary_item) = new_history.last_mut() {
-        // This replacement history skips `record_conversation_items`; only the appended summary
-        // belongs to this compaction turn.
-        summary_item.set_turn_id_if_missing(&turn_context.sub_id);
-    }
-    // Use the final compactor input, so an overflow retry cannot restore discarded input.
-    let pending_sequence =
-        crate::compact_pending_input::pending_mail_sequence(history.annotated_items());
-    if let Some(first) = pending_sequence {
-        let summary = new_history
-            .pop()
-            .ok_or_else(|| CodexErr::Fatal("local compaction summary is missing".to_string()))?;
-        // A client may also have explicitly retained this mail. Use the final
-        // compactor input for pending mail so each delivery appears once.
-        new_history.retain(|item| !is_retained_pending_mail(item, first));
-        new_history.extend(
-            history
-                .annotated_items()
-                .iter()
-                .filter(|envelope| is_retained_pending_mail(envelope, first))
-                .cloned(),
-        );
-        new_history.sort_by_key(|envelope| {
-            envelope
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.history_sequence)
-        });
-        new_history = crate::compact_remote_v2::truncate_retained_messages_for_remote_compaction(
-            &ActiveInputContext::from_history(&history_snapshot),
-            new_history,
-            COMPACT_USER_MESSAGE_MAX_TOKENS,
-            &history.file_audio_durations,
-        );
-        new_history =
-            crate::compact_pending_input::insert_summary(new_history, summary, pending_sequence);
-    }
-    let rendered = world_state.render_full_with_host_roster().await;
-    let (window_number, window_ids) = sess.advance_auto_compact_window().await;
-    let (updates, world_state_baseline) = sess
-        .assemble_initial_context(&replacement_step_context, rendered)
-        .await;
-    let (prefix, context) = split_prefix_updates(updates);
-    let new_history =
-        assemble_compaction_history(new_history, prefix, merge_world_state_updates(context));
+    // Fork: the window also carries the latest steps and a note, and is measured before it is
+    // installed (`compact_fork.rs`).
+    let fork::LocalReplacement {
+        items: new_history,
+        world_state_baseline,
+        window_number,
+        window_ids,
+    } = fork::prepare_local_replacement(
+        &sess,
+        &turn_context,
+        &replacement_step_context,
+        &world_state,
+        compaction_metadata.phase(),
+        &history_snapshot,
+        &history,
+        &summary_text,
+    )
+    .await?;
     if defer_start {
         sess.emit_turn_item_started(&turn_context, &compaction_item)
             .await;
@@ -690,7 +667,11 @@ fn compacted_user_message<'a>(
 }
 
 pub(crate) fn is_summary_message(message: &str) -> bool {
-    message.starts_with(format!("{SUMMARY_PREFIX}\n").as_str())
+    // Fork: saved sessions carry summaries with upstream's prefix.
+    [SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX]
+        .iter()
+        .filter_map(|prefix| message.strip_prefix(prefix))
+        .any(|summary| summary.starts_with('\n'))
 }
 
 pub(crate) fn is_real_user_or_agent_message(item: &ResponseItem) -> bool {
@@ -907,8 +888,8 @@ fn build_compacted_history_with_limit(
 struct CompactionResponse {
     response_id: String,
     output: Vec<ResponseItem>,
-    /// Fork: the model called a tool instead of writing a summary.
-    tool_call_without_summary: bool,
+    /// Fork: the model called a tool or wrote nothing instead of a summary.
+    missing_summary: Option<fork::MissingSummary>,
 }
 
 async fn drain_to_completed(
@@ -974,9 +955,13 @@ async fn drain_to_completed(
                 usage_metadata,
                 ..
             }) => {
-                // Fork: a tool call without a summary after it was never run; not recorded.
-                let tool_call_without_summary = fork::tool_call_without_summary(&output);
-                if !tool_call_without_summary && !matches!(phase, CompactionPhase::PostTurn) {
+                // Fork: a response without a summary is not recorded; its tool calls never ran.
+                let missing_summary = fork::MissingSummary::of_response(
+                    &output,
+                    /*reject_empty*/
+                    sess.enabled(codex_features::Feature::CompactionContinuation),
+                );
+                if missing_summary.is_none() && !matches!(phase, CompactionPhase::PostTurn) {
                     for item in std::mem::take(&mut output) {
                         sess.record_annotated_conversation_items(
                             turn_context,
@@ -1012,7 +997,7 @@ async fn drain_to_completed(
                 return Ok(CompactionResponse {
                     response_id,
                     output,
-                    tool_call_without_summary,
+                    missing_summary,
                 });
             }
             Ok(_) => continue,

@@ -20,7 +20,10 @@ const EMBEDDED_PACKAGED_DEFAULTS: &str = include_str!("../defaults.toml");
 /// yields to any value a test sets in its `config.toml`, a profile, a project config or `-c`
 /// (R6.1).
 pub fn upstream_test_packaged_defaults_toml() -> String {
-    match pin_in_features_table(EMBEDDED_PACKAGED_DEFAULTS) {
+    let keys = fork_default_on_features()
+        .into_iter()
+        .map(codex_features::Feature::key);
+    match pin_features_off(EMBEDDED_PACKAGED_DEFAULTS, keys) {
         Ok(text) => text,
         Err(err) => unreachable!("the embedded packaged defaults are valid TOML: {err}"),
     }
@@ -73,10 +76,11 @@ pub fn upstream_test_feature_overrides() -> Vec<(String, toml::Value)> {
 /// - a feature with a settings table (`features.<key>` is a structured feature path) gets a
 ///   `[features.<key>]` table with `enabled = false`, or `enabled = false` in its existing table
 ///   without `enabled`, which keeps meaning what it meant while the feature was off by default;
-/// - a boolean-only feature (`workflows`, `wake_on_agent_messages`) gets `<key> = false` only in a
-///   `[features]` table the document already defines. Without one it keeps its default: a
-///   `[features]` table added here would clash with one the test appends. Their behavior needs
-///   sub-agents, which tests usually turn on in `[features]` (`multi_agent_v2`).
+/// - a boolean-only feature (`workflows`, `wake_on_agent_messages`, `compaction_continuation`)
+///   gets `<key> = false` only in a `[features]` table the document already defines. Without one
+///   it keeps its default: a `[features]` table added here would clash with one the test appends.
+///   The first two need sub-agents, which tests usually turn on in `[features]`
+///   (`multi_agent_v2`), and the last one a compaction.
 pub fn pin_default_on_fork_features_off(config_toml: &str) -> Result<String, TomlError> {
     let features_to_pin = fork_default_on_features();
     if features_to_pin.is_empty() {
@@ -121,15 +125,20 @@ pub fn pin_default_on_fork_features_off(config_toml: &str) -> Result<String, Tom
     Ok(document.to_string())
 }
 
-/// `config_toml` with `<key> = false` in `[features]` for every default-on fork feature it does
-/// not set; for the packaged defaults, which no test appends to.
-fn pin_in_features_table(config_toml: &str) -> Result<String, TomlError> {
+/// `config_toml` with `<key> = false` in `[features]` for every feature of `keys` it does not
+/// set. Unlike [`pin_default_on_fork_features_off`] it adds a missing `[features]` table, so it
+/// is for documents no test appends to: the packaged defaults, and a `config.toml` that is
+/// complete when the binary of the `codex exec` harness starts.
+pub fn pin_features_off<'a>(
+    config_toml: &str,
+    keys: impl IntoIterator<Item = &'a str>,
+) -> Result<String, TomlError> {
     let mut document = config_toml.parse::<DocumentMut>()?;
     let features = document.entry("features").or_insert_with(toml_edit::table);
     if let Some(features) = features.as_table_like_mut() {
-        for feature in fork_default_on_features() {
-            if !features.contains_key(feature.key()) {
-                features.insert(feature.key(), toml_edit::value(false));
+        for key in keys {
+            if !features.contains_key(key) {
+                features.insert(key, toml_edit::value(false));
             }
         }
     }

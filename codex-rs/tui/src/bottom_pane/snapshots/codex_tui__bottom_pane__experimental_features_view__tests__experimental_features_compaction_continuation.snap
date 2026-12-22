@@ -1,0 +1,16 @@
+---
+source: tui/src/bottom_pane/experimental_features_view_tests.rs
+expression: buffer_text(&buffer)
+---
+
+  Experimental features
+  Checked features are configured on. Some experimental features take effect
+  only in new tasks or after restarting the Codex server.
+
+
+› [x] Continue after compaction  After the context is compacted, Codex keeps its
+                                 latest steps and a note to go on with the work,
+                                 so it does not answer your last message again.
+
+
+  space toggle · enter save · esc cancel

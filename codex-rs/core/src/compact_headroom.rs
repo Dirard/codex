@@ -98,6 +98,75 @@ pub(crate) fn estimate_candidate_request_tokens(
     }
 }
 
+/// Measures the replacement candidates of a local compaction, which upstream installs without
+/// any check, against the limits of the turn that goes on with them.
+pub(crate) struct CandidateHeadroom<'a> {
+    turn: &'a TurnContext,
+    base_instructions: BaseInstructions,
+    tool_tokens: i64,
+}
+
+impl<'a> CandidateHeadroom<'a> {
+    pub(crate) async fn new(sess: &Session, step_context: &'a StepContext) -> Self {
+        Self {
+            turn: &step_context.turn,
+            base_instructions: sess.get_base_instructions().await,
+            tool_tokens: tool_declaration_tokens(step_context),
+        }
+    }
+
+    /// The smallest limit the headroom counts against.
+    pub(crate) fn limit(&self) -> Option<i64> {
+        let status = self.status(/*candidate_tokens*/ 0);
+        let scope_limit = match self.turn.config.model_auto_compact_token_limit_scope {
+            AutoCompactTokenLimitScope::Total => status.auto_compact_scope_limit,
+            AutoCompactTokenLimitScope::BodyAfterPrefix => None,
+        };
+        [scope_limit, status.full_context_window_limit]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// Tokens a candidate with `carried_tokens` must lose to leave the headroom and room for
+    /// `input_tokens` that wait for it.
+    pub(crate) fn overflow(
+        &self,
+        items: &[ResponseItemEnvelope],
+        input_tokens: i64,
+        carried_tokens: usize,
+    ) -> i64 {
+        let candidate_tokens = estimate_candidate_request_tokens(
+            items,
+            &self.base_instructions,
+            self.turn.model_info().as_ref(),
+            self.tool_tokens,
+        );
+        let status = self.status(candidate_tokens);
+        let scope = self.turn.config.model_auto_compact_token_limit_scope;
+        compaction_candidate_overflow(&status, scope).max(waiting_input_overflow(
+            &status,
+            scope,
+            input_tokens,
+            carried_tokens,
+        ))
+    }
+
+    fn status(
+        &self,
+        candidate_tokens: i64,
+    ) -> crate::session::context_window::ContextWindowTokenStatus {
+        let scope = self.turn.config.model_auto_compact_token_limit_scope;
+        context_window_token_status_for_usage(
+            self.turn.config.as_ref(),
+            self.turn.model_info().as_ref(),
+            candidate_tokens,
+            matches!(scope, AutoCompactTokenLimitScope::BodyAfterPrefix)
+                .then_some(candidate_tokens),
+        )
+    }
+}
+
 /// Soft headroom: a summary-only candidate that misses the headroom target is still better
 /// than failing the turn when it shrinks the context and leaves a quarter of the target below
 /// every limit its own size counts against: the unbuffered auto-compaction limit for `Total`,
@@ -190,6 +259,42 @@ fn candidate_overflow(
             status.auto_compact_scope_tokens,
             status.auto_compact_scope_limit,
             headroom,
+        )
+        .max(full_window_overflow),
+        AutoCompactTokenLimitScope::BodyAfterPrefix => full_window_overflow,
+    }
+}
+
+/// How far a candidate and the input that waits for it exceed a limit, when a candidate that
+/// carries less can still make both fit. The headroom does not cover a long input in a small
+/// window, and the turn sends both in its next request. A limit that they exceed even without
+/// the `carried_tokens` does not count: giving those up would gain nothing.
+pub(crate) fn waiting_input_overflow(
+    status: &crate::session::context_window::ContextWindowTokenStatus,
+    scope: AutoCompactTokenLimitScope,
+    input_tokens: i64,
+    carried_tokens: usize,
+) -> i64 {
+    if input_tokens <= 0 {
+        return 0;
+    }
+    let carried_tokens = i64::try_from(carried_tokens).unwrap_or(i64::MAX);
+    let avoidable_overflow = |used: i64, limit| {
+        let overflow = overflow(used.saturating_add(input_tokens), limit, |_| 0);
+        if overflow <= carried_tokens {
+            overflow
+        } else {
+            0
+        }
+    };
+    let full_window_overflow = avoidable_overflow(
+        status.active_context_tokens,
+        status.full_context_window_limit,
+    );
+    match scope {
+        AutoCompactTokenLimitScope::Total => avoidable_overflow(
+            status.auto_compact_scope_tokens,
+            status.auto_compact_scope_limit,
         )
         .max(full_window_overflow),
         AutoCompactTokenLimitScope::BodyAfterPrefix => full_window_overflow,

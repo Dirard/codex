@@ -11,6 +11,7 @@
 
 use codex_config::LoaderOverrides;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_cli::CliConfigOverrides;
 use std::path::Path;
 
 /// File in the test's `CODEX_HOME` that holds the packaged defaults of the harness. Its name does
@@ -34,19 +35,39 @@ pub fn use_production_feature_defaults(codex_home: &Path) {
 /// set yet is turned off on the command line. The test's own `-c` arguments come later and win;
 /// a feature the test sets in a profile or project config instead would stay off. Nothing when
 /// [`use_production_feature_defaults`] marked `codex_home`.
+///
+/// `-c` rejects features newer than its freeze (`utils/cli/src/legacy_fields_fork.rs`). Those are
+/// turned off in the test's `config.toml`.
 pub fn upstream_test_exec_args(codex_home: &Path) -> Vec<String> {
     if codex_home.join(PRODUCTION_FEATURE_DEFAULTS_MARKER).exists() {
         return Vec::new();
     }
-    let config_toml = std::fs::read_to_string(codex_home.join("config.toml")).unwrap_or_default();
+    let config_path = codex_home.join("config.toml");
+    let config_toml = std::fs::read_to_string(&config_path).unwrap_or_default();
     let keys = codex_config::default_on_fork_features_unset_in(&config_toml).unwrap_or_else(|_| {
         codex_features::fork_default_on_features()
             .into_iter()
             .map(codex_features::Feature::key)
             .collect()
     });
-    keys.into_iter()
-        .flat_map(|key| ["-c".to_string(), format!("features.{key}=false")])
+    let turn_off = |key: &str| format!("features.{key}=false");
+    let (accepted, newer): (Vec<_>, Vec<_>) = keys.into_iter().partition(|key| {
+        CliConfigOverrides {
+            raw_overrides: vec![turn_off(key)],
+        }
+        .legacy_keys()
+        .is_ok()
+    });
+    // A test of an invalid `config.toml` keeps it as it is.
+    if !newer.is_empty()
+        && let Ok(pinned) = codex_config::pin_features_off(&config_toml, newer)
+        && let Err(err) = std::fs::write(&config_path, pinned)
+    {
+        panic!("write {}: {err}", config_path.display());
+    }
+    accepted
+        .into_iter()
+        .flat_map(|key| ["-c".to_string(), turn_off(key)])
         .collect()
 }
 

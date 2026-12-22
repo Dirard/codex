@@ -6,6 +6,8 @@ use super::session::Session;
 use super::turn_context::TurnContext;
 use crate::compact;
 use crate::compact::CompactedHistoryMetadata;
+use crate::compact_continuation_fork::Continuation;
+use crate::compact_continuation_fork::RecentSteps;
 use crate::context::ContextualUserFragment;
 use crate::context::DeveloperInstructions;
 use crate::context::world_state::TopLevelToolsState;
@@ -33,6 +35,9 @@ pub(crate) struct PrefixCompactionInstallation<'a> {
     /// Fork headroom: tool declarations the next request sends outside history
     /// (docs/fork/02-compaction-context.md F3, R3).
     pub(crate) tool_declaration_tokens: i64,
+    /// Fork: the steps before the captured cutoff and the note
+    /// (`compact_continuation_fork.rs`).
+    pub(crate) continuation: Option<(&'a Continuation<'a>, RecentSteps)>,
 }
 
 pub(super) struct CompactedHistoryReplacement<'a> {
@@ -112,13 +117,22 @@ impl<'a> PrefixCompactionInstallation<'a> {
         // Fork: validate the complete prepared replacement, including the framed live suffix and
         // the retained active input context, before advancing the compaction window or mutating
         // history (docs/fork/02-compaction-context.md F3).
-        if super::fork_compaction::prepared_candidate_overflows(
-            &items,
-            base_instructions,
-            self.model_info,
-            self.tool_declaration_tokens,
-            self.turn_context,
-        ) {
+        let overflows = |items: &[ResponseItemEnvelope], waiting_input_tokens| {
+            super::fork_compaction::prepared_candidate_overflows(
+                items,
+                base_instructions,
+                self.model_info,
+                self.tool_declaration_tokens,
+                self.turn_context,
+                waiting_input_tokens,
+            )
+        };
+        if let Some((continuation, steps)) = &self.continuation {
+            items = continuation.complete_prepared(current, items, steps, |items| {
+                overflows(items, continuation.waiting_input_tokens)
+            });
+        }
+        if overflows(&items, /*waiting_input_tokens*/ 0) {
             return None;
         }
         // Volatile sections must refresh in the new window even if their

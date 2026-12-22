@@ -76,7 +76,10 @@ impl Normalizer {
         {
             let marker = format!("<{segment}>");
             if segment == "COMPACTION_SUMMARY"
-                && let Some((_, summary)) = text.split_once('\n')
+                // Fork: the preamble has several paragraphs and ends with this line.
+                && let Some((_, summary)) = text
+                    .split_once("\nSummary:\n")
+                    .or_else(|| text.split_once('\n'))
                 && !summary.is_empty()
             {
                 // Only the standard preamble is guidance; the generated summary is conversation data.
@@ -322,7 +325,7 @@ fn known_segment_name(text: &str, source: TextSource<'_>) -> Option<String> {
                 "SUMMARIZATION_PROMPT",
             ),
             (
-                "Another language model started to solve this problem",
+                "This is your own summary of the earlier part of this session",
                 "COMPACTION_SUMMARY",
             ),
         ],

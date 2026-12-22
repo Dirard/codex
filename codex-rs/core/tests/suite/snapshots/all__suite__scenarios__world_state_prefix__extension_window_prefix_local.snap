@@ -106,15 +106,20 @@ Settings:
 13:message/assistant:
     Plan updated.
 14:message/user:
-    You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+    You are performing a CONTEXT CHECKPOINT COMPACTION. This conversation reached its context limit, and you... leave out is lost, so prefer exact detail to polish. [hash=4c22cacd8e17b396]
 
-    Include:
-    - Current progress and key decisions made
-    - Important context, constraints, or user preferences
-    - What remains to be done (clear next steps)
-    - Any critical data, examples, or references needed to continue
+    Write these sections in this order, with "none" under an empty one.
 
-    Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
+    1. Current request
+    What the user wants now, why, and what counts as done. Quote the latest user message that still needs wo...r agent instead, say which one and what it asked for. [hash=0ee8b75d5493a8c1]
+
+    2. User messages
+    <OMITTED 27 LINES; ~517 TOKENS; hash=0bc5c1f4ea76bee7>
+    - Skip what Codex supplies again: AGENTS.md, skill and tool lists. Do name a skill or instruction file you were following and the step you reached.
+    - Images are lost: give the path and describe what matters in them.
+    - Aim for 1,000 to 5,000 tokens. Cut narration before facts.
+    - Write in the language of the conversation; keep code, paths, and quotes unchanged.
+    - Do not continue the task in this reply.
 
     Do not call tools: reply with the summary as plain text.
 
@@ -201,7 +206,11 @@ Settings: unavailable (items only)
 09:message/user:
     Update the plan.
 10:message/user:
-    Another language model started to solve this problem and produced a summary of its thinking process. You...ion in this summary to assist with your own analysis: [hash=b8ce9f267277728e]
+    This is your own summary of the earlier part of this session. The context window filled up, so the summa...d that part; the user sees one unbroken conversation. [hash=0bc6221895d2df50]
+
+    The user messages before it are older ones you have already received, kept for their exact wording. Trus...anged since, so check a detail before you rely on it. [hash=666dde3a0844b5d7]
+
+    Summary:
     The user is planning a release.
 
 ## Window 3 (after request 5)
@@ -286,7 +295,11 @@ Settings: same as window 1
 09:message/user:
     Update the plan.
 10:message/user:
-    Another language model started to solve this problem and produced a summary of its thinking process. You...ion in this summary to assist with your own analysis: [hash=b8ce9f267277728e]
+    This is your own summary of the earlier part of this session. The context window filled up, so the summa...d that part; the user sees one unbroken conversation. [hash=0bc6221895d2df50]
+
+    The user messages before it are older ones you have already received, kept for their exact wording. Trus...anged since, so check a detail before you rely on it. [hash=666dde3a0844b5d7]
+
+    Summary:
     The user is planning a release.
 11:message/user:
     Continue with the release.

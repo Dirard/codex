@@ -6566,6 +6566,7 @@ dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-cached-str",
  "codex-utils-cargo-bin",
+ "codex-utils-cli",
  "codex-utils-path-uri",
  "codex-utils-rustls-provider",
  "ctor 0.6.3",

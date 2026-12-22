@@ -24,6 +24,7 @@ pub fn fork_owns_stage(feature: Feature) -> bool {
             | Feature::BuiltinWorkflows
             | Feature::ScheduledWakeups
             | Feature::OutputStyles
+            | Feature::CompactionContinuation
             | Feature::DefaultModeRequestUserInput
             | Feature::WakeOnAgentMessages
     )

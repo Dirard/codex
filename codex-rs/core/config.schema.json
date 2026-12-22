@@ -1071,6 +1071,9 @@
             "compact_filesystem_context": {
               "type": "boolean"
             },
+            "compaction_continuation": {
+              "type": "boolean"
+            },
             "compaction_image_budget": {
               "type": "boolean"
             },
@@ -9319,6 +9322,9 @@
           "type": "boolean"
         },
         "compact_filesystem_context": {
+          "type": "boolean"
+        },
+        "compaction_continuation": {
           "type": "boolean"
         },
         "compaction_image_budget": {

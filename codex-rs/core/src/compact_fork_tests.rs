@@ -88,3 +88,44 @@ fn bundled_compaction_prompt_forbids_tool_calls() {
         "{prompt}"
     );
 }
+
+/// Compaction-continuation R3.4: with the feature a response without visible text is no summary
+/// either; without it the response is installed as upstream does.
+#[test]
+fn a_response_without_text_is_no_summary() {
+    let reasoning = output_item(json!({"type": "reasoning", "summary": []}));
+    let blank = assistant_output("  ", /*phase*/ None);
+    let summary = assistant_output("SUMMARY", /*phase*/ None);
+    for output in [Vec::new(), vec![reasoning.clone()], vec![blank]] {
+        assert_eq!(
+            MissingSummary::of_response(&output, /*reject_empty*/ true),
+            Some(MissingSummary::NoText),
+            "{output:?}"
+        );
+        assert_eq!(
+            MissingSummary::of_response(&output, /*reject_empty*/ false),
+            None,
+            "{output:?}"
+        );
+    }
+    assert_eq!(
+        MissingSummary::of_response(&[reasoning, summary], /*reject_empty*/ true),
+        None
+    );
+}
+
+/// Compaction-continuation R3.2, R3.3: the prefix tells a summary from a message of the user,
+/// also in sessions saved with upstream's prefix.
+#[test]
+fn both_summary_prefixes_are_recognized() {
+    use codex_prompts::LEGACY_SUMMARY_PREFIX;
+    use codex_prompts::SUMMARY_PREFIX;
+
+    assert_ne!(SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX);
+    for prefix in [SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX] {
+        let is_summary = crate::compact::is_summary_message;
+        assert!(is_summary(&format!("{prefix}\nBuilt.")), "{prefix}");
+        assert!(!is_summary(prefix), "{prefix}");
+        assert!(!is_summary(&format!("> {prefix}\nBuilt.")), "{prefix}");
+    }
+}

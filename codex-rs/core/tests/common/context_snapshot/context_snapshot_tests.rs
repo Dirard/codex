@@ -714,7 +714,7 @@ fn rewritten_segments_share_one_tag_format_and_keep_compaction_data() {
         ),
         message(
             "user",
-            "Another language model started to solve this problem.\nGenerated summary",
+            "This is your own summary of the earlier part of this session.\nGenerated summary",
         ),
     ];
     let original = rewritten(&items);
@@ -738,7 +738,7 @@ fn rewritten_segments_share_one_tag_format_and_keep_compaction_data() {
     let full = detailed(&items);
     assert!(full.contains("Routine guidance."));
     assert!(full.contains("Project rules"));
-    assert!(full.contains("Another language model started to solve this problem."));
+    assert!(full.contains("This is your own summary of the earlier part of this session."));
     assert!(full.contains("Generated summary"));
 }
 
