@@ -136,7 +136,14 @@ async fn git_status_requires_approval_under_unless_trusted(
     });
     let test = builder.build_with_auto_env(&server).await?;
     let call_id = "git-status-approval";
-    let args = json!({"cmd": "git status", "yield_time_ms": 1_000, "workdir": workdir});
+    // Startup scripts of a login shell can print permission errors in the sandbox, and a failed
+    // command with such output is offered again without it.
+    let args = json!({
+        "cmd": "git status",
+        "yield_time_ms": 1_000,
+        "workdir": workdir,
+        "login": false,
+    });
     let initial_mock = mount_sse_once(
         &server,
         sse(vec![
