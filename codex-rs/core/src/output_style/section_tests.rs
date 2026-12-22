@@ -437,3 +437,9 @@ fn previous_snapshot_with_a_style_keeps_the_section() {
     assert!(!previous_shows_active_style(Some(&Map::new())));
     assert!(!previous_shows_active_style(None));
 }
+
+#[test]
+fn a_style_is_never_deferred() {
+    assert!(!state("model", Some("outcome-first")).can_defer());
+    assert!(!state("model", /*style*/ None).can_defer());
+}

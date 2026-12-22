@@ -115,6 +115,11 @@ impl WorldStateSection for WorkflowUltraModeState {
     const ID: &'static str = "workflow_ultra_mode";
     type Snapshot = Self;
 
+    /// The mode is an instruction, and turning it off has to take it back.
+    fn can_defer(&self) -> bool {
+        false
+    }
+
     /// R1.3: without a stored snapshot only the enabling message makes the previous state
     /// `Unknown`; a disabling message alone leaves nothing to take back.
     fn matches_legacy_fragment(role: &str, text: &str) -> bool {

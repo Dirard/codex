@@ -125,6 +125,11 @@ impl WorldStateSection for WorkflowRunsState {
     const ID: &'static str = "workflow_runs";
     type Snapshot = Self;
 
+    /// A deferred list would not tell the model that a run is active.
+    fn can_defer(&self) -> bool {
+        false
+    }
+
     fn has_retained_fragment_matcher() -> bool {
         true
     }
@@ -192,6 +197,11 @@ mod tests {
             WorkflowRunsState::default().render(),
             "No workflow runs are active."
         );
+    }
+
+    #[test]
+    fn the_list_of_runs_is_never_deferred() {
+        assert!(!state(Some("Verify")).can_defer());
     }
 
     /// R11.2: the script sets the phase title at run time, possibly from an agent answer, so

@@ -276,3 +276,10 @@ async fn sub_agents_and_disabled_workflows_get_no_message() {
     assert_eq!(section, None);
     assert_eq!(messages, Vec::<String>::new());
 }
+
+#[test]
+fn the_mode_is_never_deferred() {
+    for enabled in [true, false] {
+        assert!(!state(enabled).can_defer());
+    }
+}

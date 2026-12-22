@@ -259,6 +259,12 @@ impl WorldStateSection for OutputStyleState {
     const ID: &'static str = "output_style";
     type Snapshot = OutputStyleSnapshot;
 
+    /// The model must follow the style without asking for it, and a dropped style has to be
+    /// taken back.
+    fn can_defer(&self) -> bool {
+        false
+    }
+
     /// R3.6: without a stored snapshot only a message that shows a style makes the previous
     /// state `Unknown`; a default notice alone leaves nothing to take back.
     fn matches_legacy_fragment(role: &str, text: &str) -> bool {
