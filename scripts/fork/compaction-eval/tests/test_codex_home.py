@@ -50,9 +50,13 @@ class Config(unittest.TestCase):
             feature,
             {"Off": False, "On": True, "Local": True, "None": True, "Stock": None},
         )
-        provider = configs["Local"]["model_providers"]["lab"]
+        local = {
+            variant: config["features"].pop("local_compaction", None)
+            for variant, config in configs.items()
+        }
         self.assertEqual(
-            provider.pop("capabilities"), {"remote_compaction": "unsupported"}
+            local,
+            {"Off": False, "On": False, "Local": True, "None": False, "Stock": None},
         )
         limits = {
             variant: config.pop("model_auto_compact_token_limit")
@@ -94,10 +98,6 @@ class Config(unittest.TestCase):
         self.assertEqual(limit({"tool_output_token_limit": 500}, 3000), 10_000)
         self.assertEqual(limit({}, 8000), 16_000)
         self.assertEqual(limit({"tool_output_token_limit": 50_000}, 8000), 50_000)
-
-    def test_local_needs_a_provider_that_can_be_changed(self):
-        with self.assertRaises(codex_home.ConfigError):
-            codex_home.series_config({}, "Local", 100_000, "m", "high", 6000)
 
 
 class Redaction(unittest.TestCase):

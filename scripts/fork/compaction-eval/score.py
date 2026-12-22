@@ -16,6 +16,7 @@ neither, such as a fix of the report; the report then says so.
 import argparse
 import hashlib
 import json
+import math
 import re
 import statistics
 import sys
@@ -676,6 +677,11 @@ def recall_means(runs, variant, scenario):
     return {"runs": len(results), "total": total, "categories": per_category}
 
 
+def reaches(value, bound):
+    """Means of a few runs meet a bound exactly, and floats put 2.4 of 3 below 80%."""
+    return value >= bound or math.isclose(value, bound)
+
+
 def recall_row(runs, variant, scenario, wanted):
     base = recall_means(runs, "None", scenario)
     mine = recall_means(runs, variant, scenario)
@@ -695,11 +701,11 @@ def recall_row(runs, variant, scenario, wanted):
     weak = [
         name
         for name, value in mine["categories"].items()
-        if value < RECALL_CATEGORY_SHARE * base["categories"][name]
+        if not reaches(value, RECALL_CATEGORY_SHARE * base["categories"][name])
     ]
     result["value"] = f"{share:.0%}" + (f", weak: {', '.join(weak)}" if weak else "")
     if min(base["runs"], mine["runs"]) >= wanted:
-        result["result"] = "pass" if share >= RECALL_SHARE and not weak else "fail"
+        result["result"] = "pass" if reaches(share, RECALL_SHARE) and not weak else "fail"
     return result
 
 

@@ -95,15 +95,7 @@ def series_config(template, variant, limit, model, effort, step_tokens):
     set_path(config, ["features", "scheduled_wakeups", "min_delay_seconds"], 5)
     if variant != "Stock":
         set_path(config, ["features", "compaction_continuation"], variant != "Off")
-    if variant == "Local":
-        provider = config.get("model_provider")
-        if provider not in config.get("model_providers", {}):
-            raise ConfigError(
-                "variant Local needs a model_provider that the template defines in "
-                "[model_providers]; built-in providers cannot be changed"
-            )
-        path = ["model_providers", provider, "capabilities", "remote_compaction"]
-        set_path(config, path, "unsupported")
+        set_path(config, ["features", "local_compaction"], variant == "Local")
     return config
 
 

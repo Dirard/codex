@@ -256,7 +256,8 @@ class Server:
         self.limit = min(config["model_auto_compact_token_limit"], self.window)
         provider = config["model_providers"][config["model_provider"]]
         remote = provider.get("capabilities", {}).get("remote_compaction")
-        self.remote_compaction = remote != "unsupported"
+        local = config["features"].get("local_compaction", False)
+        self.remote_compaction = remote != "unsupported" and not local
         self.continuation = config["features"].get("compaction_continuation", False)
         self.threads = {}
         if BEHAVIOUR == "leaks":

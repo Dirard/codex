@@ -579,6 +579,17 @@ class Criteria(unittest.TestCase):
         row = self.recall_rows(recall_records("None") + weak)["On", "M1"]
         self.assertEqual((row["result"], row["value"]), ("fail", "96%, weak: facts"))
 
+    def test_a_category_at_its_bound_passes(self):
+        # Three of the fifteen facts are wrong: 80%, which floats make 79.99...
+        records = [
+            recall_story(
+                "M1", "On", seed, {"q10": "unknown"} if seed <= 3 else {}
+            ).record()
+            for seed in range(1, 6)
+        ]
+        row = self.recall_rows(recall_records("None") + records)["On", "M1"]
+        self.assertEqual((row["result"], row["value"]), ("pass", "98%"))
+
     def test_a_refused_request_fails_its_criterion_for_all_variants(self):
         records = behaviour_records("On")
         records.append(Story("S1", 11, "Off").record("refused", "status 400"))

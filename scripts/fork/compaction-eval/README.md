@@ -33,8 +33,9 @@ python3 scripts/fork/compaction-eval/run.py \
   --out path/to/results/on
 ```
 
-- Variants: `Off`, `On`, `Local`, `None` (no compaction), and `Stock` for a binary that does
-  not know the feature `compaction_continuation` yet.
+- Variants: `Off` and `On` compact remotely, without and with `compaction_continuation`;
+  `Local` is the fork's default, a summary by the model (`local_compaction`); `None` never
+  compacts; `Stock` is for a binary that knows neither feature.
 - The same command goes on after an interruption: finished runs stay, failed ones are
   repeated. Another variant, limit, model, binary, template or harness needs a new `--out`.
 - `--limit` is the auto-compact limit, 100000 by default. M2 needs one above 400000.
