@@ -915,20 +915,15 @@ fn changes_of(codex_home: &Path, agents: &[Agent]) -> Vec<String> {
             AgentSource::Thread(thread_id) => {
                 let record = codex_worktree::read_agent_record(&records, thread_id).ok()??;
                 let worktree = record.root.display();
-                let branch = codex_worktree::agent_branch_for_thread(
-                    &record.source_root,
-                    &record.branch,
-                    thread_id,
-                );
-                match branch {
-                    Ok(Some(branch)) => Some(format!(
-                        "{name} changes: branch {}, base {}, worktree {worktree}",
-                        branch.branch, record.base_sha
+                match agent_branch(&record) {
+                    Some(branch) => Some(format!(
+                        "{name} changes: branch {branch}, base {}, worktree {worktree}",
+                        record.base_sha
                     )),
-                    _ if record.root.is_dir() => {
+                    None if record.root.is_dir() => {
                         Some(format!("{name} changes: no branch, worktree {worktree}"))
                     }
-                    _ => None,
+                    None => None,
                 }
             }
             AgentSource::Journal(details) => {
@@ -944,6 +939,26 @@ fn changes_of(codex_home: &Path, agents: &[Agent]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// The branch with the changes of an agent. Without the worktree only a checkpoint commit of the
+/// host tells whose a branch is; an agent that committed its changes itself has none.
+fn agent_branch(record: &codex_worktree::AgentWorktreeRecord) -> Option<String> {
+    let in_worktree = || {
+        let metadata = codex_worktree::read_agent_metadata(&record.root).ok()??;
+        codex_worktree::agent_worktree_status(&record.root, &metadata)
+            .ok()?
+            .branch
+    };
+    in_worktree().or_else(|| {
+        codex_worktree::agent_branch_for_thread(
+            &record.source_root,
+            &record.branch,
+            &record.thread_id,
+        )
+        .ok()?
+        .map(|recovered| recovered.branch)
+    })
 }
 
 /// The block that ends the progress, up to the path of the result.

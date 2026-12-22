@@ -513,10 +513,14 @@ fn isolate(exec: &WorkflowExec) {
 
 /// An agent that changes `a.txt` in its folder and then answers, `delay` later.
 fn edits_then_answers(body: &str, delay: Duration) -> (String, Duration) {
+    runs_then_answers("echo changed > a.txt", body, delay)
+}
+
+fn runs_then_answers(cmd: &str, body: &str, delay: Duration) -> (String, Duration) {
     if body.contains("function_call_output") {
         return (message("resp-edit-2", "edited"), delay);
     }
-    let arguments = json!({ "cmd": "echo changed > a.txt", "login": false }).to_string();
+    let arguments = json!({ "cmd": cmd, "login": false }).to_string();
     let sse = responses::sse(vec![
         responses::ev_response_created("resp-edit-1"),
         responses::ev_function_call("edit-1", "exec_command", &arguments),
@@ -656,6 +660,30 @@ throw new Error(answer);
         "{:?}",
         done.stderr
     );
+    Ok(())
+}
+
+/// R4.6: the branch of an agent that committed its changes itself is named like any other,
+/// although no commit on it is the host's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_summary_names_the_branch_of_an_agent_that_commits() -> anyhow::Result<()> {
+    let exec = WorkflowExec::new(|body: &str| {
+        let cmd = "echo changed > a.txt && git commit --quiet --no-gpg-sign -a -m own";
+        runs_then_answers(cmd, body, Duration::ZERO)
+    })
+    .await?;
+    isolate(&exec);
+    exec.file(
+        "script.js",
+        r#"export const meta = { name: 'commit', description: 'd', phases: [{ title: 'Work' }] };
+return await agent('TASK-EDIT', { label: 'edit', isolation: 'worktree' });
+"#,
+    );
+    let done = exec
+        .run(&["-s", "danger-full-access", "workflow", "script.js"])
+        .await?;
+    assert_eq!(done.code, Some(0), "{}", done.stderr);
+    check_changes(&exec, &done.stderr);
     Ok(())
 }
 
