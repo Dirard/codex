@@ -6938,9 +6938,9 @@
       }
     ],
     "digests": {
-      "manifestDigest": "260d8e85c4d7413e4e3fcc2af68b5e56daf0f3c9485ca2b1d0e6e5e5f87342d3",
-      "protocolDigest": "edafb3d57f0b95c1e6c3a576d6bfaee0316310bc0c145850e3193ea998945b27",
-      "schemaDigest": "acc23521df19704f472a658df23145ed8ce1a9cdf1cce7afdbfcbba57c6e4ce9"
+      "manifestDigest": "9f6ae8ce357e4a661cccc2bb80b844f2843b8e2de6bd29ac3148f0551869db17",
+      "protocolDigest": "00cb4b7668efb9d686d92bfbea20486e9fea375881103814722ef7c2af02902c",
+      "schemaDigest": "11637047f3c17a1d6e6929524eee1565fc12e6e24a71f5a96cc7f09c45fbd9ce"
     },
     "protocolMode": "experimental",
     "routingLifecycle": [
@@ -26328,24 +26328,29 @@
         "variantAliases": []
       },
       {
-        "fields": [],
+        "fields": [
+          {
+            "aliases": [],
+            "rustField": "use_voice_backend_observer",
+            "shape": {
+              "customDeserialize": null,
+              "customSerialize": null,
+              "default": {
+                "provider": "serdeDefault",
+                "wireValueJson": "false"
+              },
+              "flattened": false,
+              "presence": "optionalNonNull",
+              "skipSerializingIf": "std::ops::Not::not"
+            },
+            "wireName": "useVoiceBackendObserver"
+          }
+        ],
         "manualPayloadConversion": null,
-        "metadataStatus": "schemaSufficient",
+        "metadataStatus": "manifestRequired",
         "rustType": "ThreadRealtimeStartTransport",
         "schemaRef": "#/definitions/v2/ThreadRealtimeStartTransport",
-        "schemaSufficientProof": {
-          "checkedAdditionalProperties": true,
-          "checkedEnumValues": true,
-          "checkedNullableFields": true,
-          "checkedRequiredFields": true,
-          "checkedUnionTags": true,
-          "noCustomSerde": true,
-          "noFlatten": true,
-          "noSerdeAliases": true,
-          "noSerdeDefaults": true,
-          "noSkipSerializingIf": true,
-          "sourceAnchor": "generated JSON schema definition plus reviewed manifest-required override list"
-        },
+        "schemaSufficientProof": null,
         "variantAliases": []
       },
       {

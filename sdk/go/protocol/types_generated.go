@@ -30399,10 +30399,11 @@ func (v *ThreadRealtimeStartResponse) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadRealtimeStartTransport struct {
-	CallID    OptionalNonNull[string] `json:"callId,omitzero"`
-	Sdp       OptionalNonNull[string] `json:"sdp,omitzero"`
-	TypeValue string                  `json:"type"`
-	RawJSON   json.RawMessage         `json:"-"`
+	CallID                  OptionalNonNull[string] `json:"callId,omitzero"`
+	Sdp                     OptionalNonNull[string] `json:"sdp,omitzero"`
+	TypeValue               string                  `json:"type"`
+	UseVoiceBackendObserver OptionalNonNull[bool]   `json:"useVoiceBackendObserver,omitzero"`
+	RawJSON                 json.RawMessage         `json:"-"`
 }
 
 var threadRealtimeStartTransportSpec = objectSpec{
@@ -30410,6 +30411,7 @@ var threadRealtimeStartTransportSpec = objectSpec{
 		{name: "callId", flags: fieldNonNullOptional},
 		{name: "sdp", flags: fieldNonNullOptional},
 		{name: "type", flags: fieldRequired | fieldRejectNull},
+		{name: "useVoiceBackendObserver", flags: fieldNonNullOptional, defaultJSON: "false", defaultTags: []string{"\"existingCall\""}},
 	},
 	tag:  2,
 	tags: []string{"websocket", "webrtc", "existingCall"},
@@ -30433,7 +30435,9 @@ func (v ThreadRealtimeStartTransport) MarshalJSON() ([]byte, error) {
 		return nil, DecodeError{Field: "type", Reason: fmt.Sprintf("unsupported discriminator value %q", v.TypeValue)}
 	}
 	type wire ThreadRealtimeStartTransport
-	return json.Marshal(wire(v))
+	w := wire(v)
+	w.UseVoiceBackendObserver = nonNullWithoutFalse(w.UseVoiceBackendObserver)
+	return json.Marshal(w)
 }
 
 func (v *ThreadRealtimeStartTransport) UnmarshalJSON(data []byte) error {
