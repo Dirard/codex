@@ -381,8 +381,11 @@ impl Session {
         self.bind_realtime_handoffs_to_turn(&input, &turn_context.sub_id)
             .await;
         // Keep mail in its queue until a turn owns it. Suspension can save it if it wins this lock.
-        // Fork: a regular turn takes background notifications with its input (fork_background.rs).
-        let (pending_items, input) = self.fork_drain_turn_input(turn_kind, input);
+        // Fork: an agent turn takes background notifications with its input; a command, which runs
+        // no model step, leaves them queued (fork_background.rs).
+        let worker_cancellation = cancellation_token.child_token();
+        let command = command(&worker_cancellation);
+        let (pending_items, input) = self.fork_drain_turn_input(command.is_none(), input);
         // A follow-up can carry injections from a previous turn. Claim their IDs before admission.
         for input in &pending_items {
             if let TurnInput::ResponseItem(item) = input
@@ -423,7 +426,6 @@ impl Session {
         self.publish_root_turn_cost(&turn_context);
         let session = Arc::clone(self);
         let ctx = Arc::clone(&turn_context);
-        let worker_cancellation = cancellation_token.child_token();
         self.bind_input_transcription(&turn_context, &worker_cancellation);
         // Keep the turn span open after the submission dispatch span ends.
         let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
@@ -445,7 +447,6 @@ impl Session {
         );
         let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
         let span_link = codex_otel::SpanLink::capture(&turn_span);
-        let command = command(&worker_cancellation);
         let turn_future = async move {
             session
                 .run_installed_turn(ctx, turn_kind, initial_input, worker_cancellation, command)

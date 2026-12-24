@@ -288,6 +288,68 @@ async fn draining_a_notification_runs_its_release_callback() {
     assert_eq!(*released.lock().expect("released"), vec![1]);
 }
 
+/// Fork (background-exec R3.8, dynamic workflow R7.7): a command of the session, such as a
+/// standalone user shell command, samples nothing, so it leaves the notification queued with
+/// its wake. An agent turn takes it, and its start still names the submitted message (#70194).
+#[tokio::test]
+async fn only_an_agent_turn_takes_queued_notifications() {
+    let (session, turn_context, _rx) =
+        crate::session::tests::make_session_and_context_with_rx().await;
+    session
+        .input_queue
+        .enqueue_background_notification(
+            Some(1),
+            /*session_id*/ None,
+            /*wakes*/ true,
+            |_| background_notification("exited"),
+        )
+        .await;
+
+    session
+        .start_command(
+            Arc::clone(&turn_context),
+            crate::state::TurnKind::Regular,
+            "session_task.user_shell",
+            |_, _, _| std::future::pending(),
+        )
+        .await;
+    assert!(
+        session
+            .input_queue
+            .has_waking_background_notifications()
+            .await
+    );
+
+    let id = uuid::Uuid::now_v7();
+    let submission = session
+        .spawn_agent_turn(
+            turn_context,
+            vec![TurnInput::UserInput {
+                content: vec![ResolvedUserInput::text("hello".to_string())],
+                client_id: None,
+                metadata: UserInputMetadata {
+                    user_item_uuid: Some(id),
+                    ..Default::default()
+                },
+            }],
+        )
+        .await;
+    assert!(
+        matches!(
+            submission,
+            codex_protocol::turn_input::TurnInputSubmission::Started {
+                user_item_uuid: Some(started),
+                ..
+            } if started == id
+        ),
+        "{submission:?}"
+    );
+    assert!(!session.input_queue.has_background_notifications().await);
+    session
+        .abort_turn(codex_protocol::protocol::TurnAbortReason::Interrupted)
+        .await;
+}
+
 /// Aborts a turn that still holds `input`, as the abort finalizer does.
 async fn abort_with(input_queue: &InputQueue, input: impl IntoIterator<Item = TurnInput>) {
     let mut pending = TurnInputQueue::default();
