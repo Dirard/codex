@@ -100,6 +100,12 @@ pub enum SlashCommand {
     MemoryUpdate,
 }
 
+enum DuringTask {
+    Run,
+    Queue,
+    Disable,
+}
+
 impl SlashCommand {
     /// User-visible description shown in the popup.
     pub fn description(self) -> &'static str {
@@ -250,10 +256,20 @@ impl SlashCommand {
         )
     }
 
+    /// Switching away from a running turn requires a resumable source thread.
+    pub(crate) fn switches_session(self) -> bool {
+        matches!(self, Self::New | Self::Resume | Self::Clear | Self::Fork)
+    }
+
+    /// These commands start a turn or change how the next turn runs.
+    pub(crate) fn queues_during_task(self) -> bool {
+        matches!(self.during_task(), DuringTask::Queue)
+    }
+
     /// Whether dispatch needs thread state to validate this command before consuming its draft.
     /// The composer must defer busy-state rejection and draft clearing for these commands.
     pub(crate) fn requires_dispatch_validation(self) -> bool {
-        matches!(self, Self::Fork | Self::Review | Self::New | Self::Resume)
+        self.switches_session() || self.queues_during_task()
     }
 
     /// Commands the TUI can handle locally while disconnected from its app server.
@@ -287,27 +303,31 @@ impl SlashCommand {
         )
     }
 
-    /// Whether this command can be run while a task is in progress.
+    /// Whether the command can be submitted while a task is in progress.
     pub fn available_during_task(self) -> bool {
+        !matches!(self.during_task(), DuringTask::Disable)
+    }
+
+    fn during_task(self) -> DuringTask {
         match self {
-            SlashCommand::Delete
-            | SlashCommand::Fork
-            | SlashCommand::Worktree
-            | SlashCommand::Init
-            | SlashCommand::Compact
-            | SlashCommand::Recap
-            | SlashCommand::Export
-            | SlashCommand::ElevateSandbox
-            | SlashCommand::Import
+            SlashCommand::Compact
             | SlashCommand::Review
             | SlashCommand::Plan
+            | SlashCommand::Init => DuringTask::Queue,
+            SlashCommand::Worktree
+            | SlashCommand::ElevateSandbox
+            | SlashCommand::Import
             | SlashCommand::Cd
-            | SlashCommand::Clear
-            | SlashCommand::Logout
             | SlashCommand::MemoryDrop
-            | SlashCommand::MemoryUpdate => false,
+            | SlashCommand::MemoryUpdate => DuringTask::Disable,
             SlashCommand::Diff
             | SlashCommand::Archive
+            | SlashCommand::Delete
+            | SlashCommand::Logout
+            | SlashCommand::Recap
+            | SlashCommand::Export
+            | SlashCommand::Clear
+            | SlashCommand::Fork
             | SlashCommand::New
             | SlashCommand::Resume
             | SlashCommand::Model
@@ -349,16 +369,19 @@ impl SlashCommand {
             | SlashCommand::Quit
             | SlashCommand::Exit
             | SlashCommand::Side
-            | SlashCommand::Btw => true,
-            SlashCommand::Rollout => true,
-            SlashCommand::TestApproval => true,
-            SlashCommand::Dot => true,
-            SlashCommand::Agents | SlashCommand::MultiAgents => true,
-            SlashCommand::Workflows => true, // Fork: UC 8.1, R8.6.1
-            SlashCommand::CodeReview => false, // Fork: submits a turn, like `/init` (R9.1)
-            SlashCommand::OutputStyle => true, // Fork: applies from the next model step (R5.4)
-            SlashCommand::Loop => true,      // Fork: scheduled wakeups R9.4
-            SlashCommand::Config | SlashCommand::Theme | SlashCommand::Pets => true,
+            | SlashCommand::Btw
+            | SlashCommand::Rollout
+            | SlashCommand::TestApproval
+            | SlashCommand::Dot
+            | SlashCommand::Agents
+            | SlashCommand::MultiAgents
+            | SlashCommand::Config
+            | SlashCommand::Theme
+            | SlashCommand::Pets => DuringTask::Run,
+            SlashCommand::Workflows => DuringTask::Run, // Fork: UC 8.1, R8.6.1
+            SlashCommand::CodeReview => DuringTask::Disable, // Fork: submits a turn (R9.1)
+            SlashCommand::OutputStyle => DuringTask::Run, // Fork: from the next model step (R5.4)
+            SlashCommand::Loop => DuringTask::Run,      // Fork: scheduled wakeups R9.4
         }
     }
 

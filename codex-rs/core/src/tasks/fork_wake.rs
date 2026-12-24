@@ -21,7 +21,7 @@ use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 
 impl Session {
-    /// After `start_reserved_task` of a wake: a started turn gets its follow-up watcher; a wake
+    /// After `start_reserved_turn` of a wake: a started turn gets its follow-up watcher; a wake
     /// that lost its reservation drops the holder record its start hook wrote, and extensions
     /// that saw the turn start see it aborted.
     pub(super) async fn fork_settle_wake(

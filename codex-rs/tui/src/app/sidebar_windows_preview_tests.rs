@@ -59,11 +59,12 @@ async fn windows_text_preview_uses_the_workspace_and_existing_reader() -> Result
             DocumentSource::File {
                 thread,
                 original_path: original,
+                cloud_root: None,
             },
             uri.clone(),
             server.backend_id(),
-            link.location,
-            State::Loading(Instant::now()),
+            PreviewTarget::File(link.location),
+            State::Loading(Instant::now(), /*position*/ None),
             DocumentAccess::User,
         );
         doc.loaded(decode_document(bytes, &uri, link.location).await);
@@ -92,11 +93,12 @@ async fn windows_text_preview_uses_the_workspace_and_existing_reader() -> Result
         DocumentSource::File {
             thread,
             original_path: original.clone(),
+            cloud_root: None,
         },
         uri.clone(),
         server.backend_id(),
-        /*location*/ None,
-        State::Loading(Instant::now()),
+        crate::markdown_render::PreviewTarget::Unknown,
+        State::Loading(Instant::now(), /*position*/ None),
         DocumentAccess::User,
     );
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
@@ -226,8 +228,8 @@ async fn windows_tabs_preserve_the_spelling_of_each_file() -> Result<()> {
             &server,
             thread,
             AppServerPath::from_app_server(name),
-            path,
-            /*location*/ None,
+            path.into(),
+            crate::markdown_render::PreviewTarget::Unknown,
             DocumentOrigin::User { focus: true },
         )
         .expect("file tab")

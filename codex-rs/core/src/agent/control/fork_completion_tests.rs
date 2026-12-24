@@ -274,7 +274,7 @@ impl LostWake {
         // An interrupt takes the reservation before the wake starts its turn.
         child_thread
             .session
-            .abort_all_tasks(TurnAbortReason::Interrupted)
+            .abort_turn(TurnAbortReason::Interrupted)
             .await;
         release_previous_watcher
             .send(())

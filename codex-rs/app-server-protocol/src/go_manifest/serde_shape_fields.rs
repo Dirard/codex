@@ -284,6 +284,10 @@ fn reviewed_manifest_required_fields(rust_type: &str) -> Vec<SerdeFieldEntry> {
             "backend_reasoning_status",
             "backendReasoningStatus",
         )],
+        "ThreadRealtimeStartTransport" => vec![default_skip_false_field(
+            "use_voice_backend_observer",
+            "useVoiceBackendObserver",
+        )],
         "ThreadSettings" => vec![
             default_empty_vec_field("disabled_plugin_ids", "disabledPluginIds"),
             default_field(
@@ -457,6 +461,7 @@ pub(crate) fn schema_reachable_serde_attribute_required_types() -> &'static [&'s
         "ThreadReadParams",
         "ThreadRealtimeAppendTextParams",
         "ThreadRealtimeStartParams",
+        "ThreadRealtimeStartTransport",
         "ThreadSettings",
         "ToolRequestUserInputParams",
         "Turn",

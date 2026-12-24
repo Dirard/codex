@@ -26,7 +26,10 @@ impl TurnEnvironmentSnapshot {
                 Lifecycle::Starting(_) | Lifecycle::Failed { .. } => Ok(state.clone()),
             })
             .collect::<Result<Vec<_>, E>>()?;
-        Ok(Self { environments })
+        Ok(Self {
+            environments,
+            status_mode: self.status_mode,
+        })
     }
 
     /// A snapshot of ready environments, for tests outside `environment_selection`.
@@ -37,6 +40,7 @@ impl TurnEnvironmentSnapshot {
                 .into_iter()
                 .map(TurnEnvironmentState::ready)
                 .collect(),
+            ..Self::default()
         }
     }
 }

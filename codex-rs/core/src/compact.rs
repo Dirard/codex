@@ -15,9 +15,7 @@ use crate::context::ContextualUserFragment;
 use crate::context::world_state::ActiveInputContext;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
-use crate::context::world_state::split_prefix_updates;
 use crate::context_manager::ContextManager;
-use crate::context_manager::updates::merge_world_state_updates;
 use crate::hook_runtime::PostCompactHookOutcome;
 use crate::hook_runtime::PreCompactHookOutcome;
 use crate::hook_runtime::run_post_compact_hooks;
@@ -54,6 +52,7 @@ use codex_protocol::ResponseItemId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::items::ContextCompactionItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::BaseInstructions;
@@ -96,7 +95,14 @@ pub(crate) struct CompactedHistoryMetadata {
     pub(crate) reviewer_compaction_hash: Option<String>,
 }
 
-/// Renders the window prefix and ordinary context with their comparison baseline.
+pub(crate) fn new_compaction_item(sess: &Session) -> TurnItem {
+    TurnItem::ContextCompaction(ContextCompactionItem {
+        id: sess.context_ids.next_turn_item_id().to_string(),
+    })
+}
+
+/// Collect hints before advancing the window so a slow note lookup cannot
+/// publish the new ID while the old prompt is still in use.
 // Fork: remote installation builds its window with `build_compaction_context_for_window`,
 // so only tests call this upstream helper.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -105,15 +111,20 @@ pub(crate) async fn build_compaction_replacement_history(
     step_context: &StepContext,
     world_state: &WorldState,
     compacted_history: Vec<ResponseItemEnvelope>,
-) -> (Vec<ResponseItemEnvelope>, WorldStateSnapshot) {
-    let (updates, snapshot) = sess
-        .build_initial_context_with_world_state(step_context, world_state)
+) -> (
+    Vec<ResponseItemEnvelope>,
+    WorldStateSnapshot,
+    (u64, AutoCompactWindowIds),
+) {
+    let (prepared, snapshot) = sess
+        .prepare_initial_context(step_context, world_state)
         .await;
-    let (prefix, context) = split_prefix_updates(updates);
-    let context = merge_world_state_updates(context);
+    let (window_number, window_ids) = sess.advance_auto_compact_window().await;
+    let (prefix, context) = prepared.render(step_context, window_ids.clone());
     (
         assemble_compaction_history(compacted_history, prefix, context),
         snapshot,
+        (window_number, window_ids),
     )
 }
 
@@ -334,7 +345,7 @@ async fn run_compact_task_inner_impl(
                 sess.services.image_store.as_ref(),
             )
             .await;
-        if budget_audio {
+        if budget_audio && crate::compact_audio::proactive_trimming_enabled(&turn_context) {
             crate::compact_audio::trim_request(&mut turn_input, &history.file_audio_durations);
         }
         let (mut turn_input, mut metadata): (Vec<_>, Vec<_>) = turn_input

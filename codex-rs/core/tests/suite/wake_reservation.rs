@@ -417,7 +417,7 @@ async fn interrupt_during_wake_context_construction_keeps_mail_for_the_next_turn
 }
 
 /// Review 2026-10-27 P2-2: an interrupt that takes the wake's reservation after its check but
-/// before `start_task` registers the task neither runs the wake against the model nor loses
+/// before `register_turn` registers the turn neither runs the wake against the model nor loses
 /// the mail it took.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_during_wake_task_registration_keeps_mail_and_skips_the_model()

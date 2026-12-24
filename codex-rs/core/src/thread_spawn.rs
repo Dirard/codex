@@ -308,9 +308,14 @@ async fn prepare_with(
         Some(ids) => {
             let selected = step_context
                 .inherited_environments
-                .select_for_child(&ids)
+                .select_for_child(&step_context.environment_names, &ids)
                 .map_err(ThreadSpawnError::Preparation)?;
-            config.spawn_environment_ids = Some(ids);
+            config.spawn_environment_ids = Some(
+                selected
+                    .registrations()
+                    .map(|state| state.selection().environment_id.clone())
+                    .collect(),
+            );
             selected
         }
         None => step_context.inherited_environments.clone(),

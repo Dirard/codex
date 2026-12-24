@@ -10,8 +10,6 @@ use crate::compact::assemble_compaction_history;
 use crate::compact::build_compaction_context_for_window;
 use crate::compact_continuation_fork::CarryoverBudget;
 use crate::compact_continuation_fork::Continuation;
-use crate::context::world_state::split_prefix_updates;
-use crate::context_manager::updates::merge_world_state_updates;
 use crate::session::CompactedHistoryInstallation;
 use crate::session::PrefixCompactionInstallation;
 use codex_protocol::protocol::WarningEvent;
@@ -154,7 +152,7 @@ async fn build_and_install_compaction(
     let needs_start = started_item.is_none();
     let compaction_item = started_item
         .cloned()
-        .unwrap_or_else(|| TurnItem::ContextCompaction(ContextCompactionItem::new()));
+        .unwrap_or_else(|| crate::compact::new_compaction_item(sess));
     let compaction_id = compaction_item.id();
     let compaction_trace = sess.services.rollout_thread_trace.compaction_trace_context(
         turn_context.sub_id.as_str(),
@@ -335,7 +333,7 @@ async fn build_and_install_compaction(
             sess.as_ref(),
             replacement_step_context,
             world_state,
-            Some(prepared_window.ids.clone()),
+            prepared_window.ids.clone(),
         )
         .await;
         let base_instructions = sess.get_base_instructions().await;
@@ -434,13 +432,8 @@ async fn build_and_install_compaction(
     let reviewer_compaction_hash = reviewer_compaction_hash(sess, turn_context).await;
     let installed = if let Some((prefix, model_info, cutoff_world_state)) = prefix {
         let (initial_context, world_state_baseline) = sess
-            .build_initial_context_with_world_state(replacement_step_context, &cutoff_world_state)
+            .prepare_initial_context(replacement_step_context, &cutoff_world_state)
             .await;
-        let (prefix_context, initial_context) = split_prefix_updates(initial_context);
-        let initial_context = merge_world_state_updates(initial_context)
-            .into_iter()
-            .map(ResponseItemEnvelope::new)
-            .collect();
         sess.replace_compacted_history(
             compacted_history,
             replacement_step_context.to_turn_context_item(),
@@ -448,7 +441,7 @@ async fn build_and_install_compaction(
             rejected_audio_file_ids,
             CompactedHistoryInstallation::Prefix(PrefixCompactionInstallation {
                 prefix,
-                prefix_context,
+                step: replacement_step_context,
                 initial_context,
                 window_prefix_ids: cutoff_world_state
                     .window_prefix_ids()

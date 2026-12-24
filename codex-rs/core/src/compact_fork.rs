@@ -28,10 +28,8 @@ use crate::context::ContextualUserFragment;
 use crate::context::world_state::ActiveInputContext;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
-use crate::context::world_state::split_prefix_updates;
 use crate::context_manager::ContextManager;
 use crate::context_manager::estimate_item_token_count_with_audio;
-use crate::context_manager::updates::merge_world_state_updates;
 use crate::hook_runtime::sampling::SamplingRequest;
 use crate::responses_metadata::CompactionTurnMetadata;
 use crate::session::session::Session;
@@ -45,7 +43,6 @@ use codex_history::ResponseItemEnvelope;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::items::ContextCompactionItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
@@ -68,26 +65,19 @@ const LOCAL_COMPACTION_TOOL_CALL_ERROR: &str = "Context compaction failed: the m
 const LOCAL_COMPACTION_EMPTY_SUMMARY_ERROR: &str = "Context compaction failed: the model did not \
      write a summary, even after a reminder. The conversation history was left unchanged.";
 
-/// The prefix and ordinary context of a compaction replacement, rendered for `window_ids`
-/// when the window was prepared ahead of the candidate, else as upstream renders it.
+/// The prefix and ordinary context of a compaction replacement, rendered for the window
+/// `window_ids`, which was prepared ahead of the candidate.
 pub(crate) async fn build_compaction_context_for_window(
     sess: &Session,
     step_context: &StepContext,
     world_state: &WorldState,
-    window_ids: Option<AutoCompactWindowIds>,
+    window_ids: AutoCompactWindowIds,
 ) -> (Vec<ResponseItem>, Vec<ResponseItem>, WorldStateSnapshot) {
-    let (updates, snapshot) = match window_ids {
-        Some(ids) => {
-            sess.build_initial_context_with_world_state_for_window(step_context, world_state, ids)
-                .await
-        }
-        None => {
-            sess.build_initial_context_with_world_state(step_context, world_state)
-                .await
-        }
-    };
-    let (prefix, context) = split_prefix_updates(updates);
-    (prefix, merge_world_state_updates(context), snapshot)
+    let (prepared, snapshot) = sess
+        .prepare_initial_context(step_context, world_state)
+        .await;
+    let (prefix, context) = prepared.render(step_context, window_ids);
+    (prefix, context, snapshot)
 }
 
 /// Tools are sent for prompt-cache parity, but a request whose input already declares them
@@ -194,7 +184,7 @@ pub(super) async fn run_with_model_fallback(
     let mut shared = SharedAttempt {
         request: SamplingRequest::new(codex_hooks::SamplingKind::ForegroundCompaction),
         client_session,
-        item: TurnItem::ContextCompaction(ContextCompactionItem::new()),
+        item: super::new_compaction_item(sess),
         started: false,
     };
     let previous = Arc::clone(&step_context.turn);
@@ -332,7 +322,7 @@ pub(super) async fn prepare_local_replacement(
         sess,
         replacement_step_context,
         world_state,
-        Some(window.ids.clone()),
+        window.ids.clone(),
     )
     .await;
     let mut summary = ResponseItemEnvelope::new(ContextualUserFragment::into(

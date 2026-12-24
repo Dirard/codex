@@ -69,15 +69,19 @@ pub(crate) async fn prepare_agent_spawn_config(
         reject_full_fork_agent_type_override(options.role_name)?;
     }
     let explorer = explorer_profile::applies_to_role(&turn.config, options.role_name);
-    apply_requested_spawn_agent_model_overrides(
+    if let Some((model, effort)) = resolve_spawn_agent_model_overrides(
         session,
         step_context,
-        &mut config,
+        &config,
         options.model,
         options.reasoning_effort,
         explorer,
     )
-    .await?;
+    .await?
+    {
+        config.model = Some(model);
+        config.model_reasoning_effort = effort;
+    }
     let shares_service_tier = match &session.agent_runtime {
         AgentRuntimeServices::Controller => true,
         AgentRuntimeServices::Host(services) => services.service_tier.is_some(),
@@ -265,14 +269,14 @@ fn apply_spawn_agent_runtime_overrides(
 
 /// Selects the child's model and effort: explicit arguments, then (for a profiled explorer)
 /// `features.explorer_profile`, then `[agents] default_subagent_*`, then the parent's settings.
-async fn apply_requested_spawn_agent_model_overrides(
+pub(crate) async fn resolve_spawn_agent_model_overrides(
     session: &Session,
     step_context: &StepContext,
-    config: &mut Config,
+    config: &Config,
     requested_model: Option<&str>,
     requested_reasoning_effort: Option<ReasoningEffort>,
     explorer: bool,
-) -> Result<(), String> {
+) -> Result<Option<(String, Option<ReasoningEffort>)>, String> {
     let turn = step_context.turn.as_ref();
     let explorer_profile = explorer.then_some(&turn.config.explorer_profile);
     // Fork: a configured explorer model is a user setting, so name it in errors.
@@ -297,9 +301,6 @@ async fn apply_requested_spawn_agent_model_overrides(
                 .then(|| turn.config.agent_default_subagent_reasoning_effort.clone())
                 .flatten()
         });
-    if requested_model.is_none() && requested_reasoning_effort.is_none() && !explorer {
-        return Ok(());
-    }
 
     if let Some(requested_model) = requested_model {
         let available_models = session
@@ -325,34 +326,34 @@ async fn apply_requested_spawn_agent_model_overrides(
             .get_model_info(&selected_model_name, &config.to_models_manager_config())
             .await;
 
-        config.model = Some(selected_model_name.clone());
-        if let Some(reasoning_effort) = requested_reasoning_effort {
+        if let Some(reasoning_effort) = &requested_reasoning_effort {
             ensure_spawn_agent_effort_supported(
                 &selected_model_name,
                 &selected_model_info,
-                &reasoning_effort,
+                reasoning_effort,
             )
             .map_err(name_explorer_effort)?;
-            config.model_reasoning_effort = Some(reasoning_effort);
-        } else if explorer {
-            config.model_reasoning_effort = explorer_profile::cheapest_reasoning_effort(
-                &selected_model_info.supported_reasoning_levels,
-            )
-            .or_else(|| selected_model_info.default_reasoning_level.clone());
-        } else {
-            config.model_reasoning_effort = selected_model_info.default_reasoning_level.clone();
         }
-
-        return Ok(());
+        let effort = requested_reasoning_effort
+            .or_else(|| {
+                // Fork: an explorer without a requested effort runs at the cheapest one.
+                explorer
+                    .then(|| {
+                        explorer_profile::cheapest_reasoning_effort(
+                            &selected_model_info.supported_reasoning_levels,
+                        )
+                    })
+                    .flatten()
+            })
+            .or_else(|| selected_model_info.default_reasoning_level.clone());
+        return Ok(Some((selected_model_name, effort)));
     }
 
     if explorer && requested_reasoning_effort.is_none() {
-        if let Some(reasoning_effort) = explorer_profile::cheapest_reasoning_effort(
-            &step_context.settings.model_info.supported_reasoning_levels,
-        ) {
-            config.model_reasoning_effort = Some(reasoning_effort);
-        }
-        return Ok(());
+        let model_info = &step_context.settings.model_info;
+        let effort =
+            explorer_profile::cheapest_reasoning_effort(&model_info.supported_reasoning_levels);
+        return Ok(effort.map(|effort| (model_info.slug.clone(), Some(effort))));
     }
 
     if let Some(reasoning_effort) = requested_reasoning_effort {
@@ -362,10 +363,13 @@ async fn apply_requested_spawn_agent_model_overrides(
             &reasoning_effort,
         )
         .map_err(name_explorer_effort)?;
-        config.model_reasoning_effort = Some(reasoning_effort);
+        return Ok(Some((
+            step_context.settings.model_info.slug.clone(),
+            Some(reasoning_effort),
+        )));
     }
 
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) async fn apply_spawn_agent_service_tier(

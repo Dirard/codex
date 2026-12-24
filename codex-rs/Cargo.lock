@@ -3439,6 +3439,7 @@ dependencies = [
  "bytes",
  "clatter",
  "codex-api",
+ "codex-async-utils",
  "codex-build-info",
  "codex-config",
  "codex-core-plugin-common",
@@ -3672,6 +3673,7 @@ dependencies = [
  "codex-analytics",
  "codex-app-server-protocol",
  "codex-config",
+ "codex-context-fragments",
  "codex-core",
  "codex-core-plugins",
  "codex-hooks",
@@ -4259,6 +4261,7 @@ dependencies = [
  "codex-utils-template",
  "codex-workload-identity",
  "core_test_support",
+ "futures",
  "http 1.4.0",
  "jsonwebtoken",
  "keyring",
@@ -5197,6 +5200,7 @@ name = "codex-sandboxing"
 version = "0.179.0"
 dependencies = [
  "anyhow",
+ "codex-install-context",
  "codex-mxc-sandbox",
  "codex-network-proxy",
  "codex-otel",

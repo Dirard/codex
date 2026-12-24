@@ -28,7 +28,6 @@ use codex_user_input::ResolvedUserInput;
 use std::borrow::Cow;
 use std::sync::Arc;
 use tracing::instrument;
-use uuid::Uuid;
 
 #[derive(Debug)]
 pub(crate) struct RecordedInputs {
@@ -163,7 +162,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             && entry.kind == AdditionalContextKind::Untrusted
         {
             let item = TurnItem::FunctionCallOutput(FunctionCallOutputItem {
-                id: Uuid::now_v7().to_string(),
+                id: sess.context_ids.next_turn_item_id().to_string(),
                 name: source.to_owned(),
                 namespace: Some("agent".to_owned()),
                 output: FunctionCallOutputBody::Text(entry.value.clone()),
@@ -196,7 +195,8 @@ pub(crate) async fn run_hooks_and_record_input_entries(
         pending_input,
         initial_context.as_deref(),
     ) {
-        let (input_item, additional_context) = input_item?;
+        let (input_item, additional_context, is_followup) = input_item?;
+        let _ = is_followup;
         let hook_outcome =
             inspect_pending_input(sess, turn_context, &input_item, interrupted).await;
         let realtime_handoff_id = match input_item.as_ref() {
@@ -259,8 +259,12 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             )
             .await
             {
-                Ok(sequence) if is_deferred_mail => deferred_mail_sequence = sequence,
-                Ok(_) => accepted_user_input |= is_user_input,
+                Ok(sequence) => {
+                    if is_deferred_mail {
+                        deferred_mail_sequence = sequence;
+                    }
+                    accepted_user_input |= is_user_input;
+                }
                 Err(error) => {
                     // The batch has left the queue. Persist its unrelated siblings before failing.
                     input_error.get_or_insert(error);
@@ -393,22 +397,33 @@ fn recordable_inputs<'a>(
     initial_input: &'a [TurnInput],
     pending_input: &'a [InputQueueEntry],
     initial_context: Option<&'a SubmittedAdditionalContext>,
-) -> impl Iterator<Item = CodexResult<(Cow<'a, TurnInput>, Option<&'a SubmittedAdditionalContext>)>>
-{
+) -> impl Iterator<
+    Item = CodexResult<(
+        Cow<'a, TurnInput>,
+        Option<&'a SubmittedAdditionalContext>,
+        bool,
+    )>,
+> {
     // Fork: the context goes with the submitted input, not the notifications put before it.
     let context_index = super::input_queue::fork_initial_context_index(initial_input);
     let input = initial_input
         .iter()
         .enumerate()
-        .map(move |(index, item)| (item, initial_context.filter(|_| index == context_index)))
-        .chain(pending_input.iter().map(InputQueueEntry::input_and_context));
+        .map(move |(index, item)| {
+            let context = initial_context.filter(|_| index == context_index);
+            (item, context, false)
+        })
+        .chain(pending_input.iter().map(|entry| {
+            let (item, context) = entry.input_and_context();
+            (item, context, !entry.is_initial_submission)
+        }));
     let rejected_audio = !model_info.input_modalities.contains(&InputModality::Audio)
         && input
             .clone()
-            .any(|(item, _)| turn_input_has_uploaded_audio_file(item));
+            .any(|(item, ..)| turn_input_has_uploaded_audio_file(item));
     let can_record = can_record_input(sess);
     input
-        .filter_map(move |(item, context)| {
+        .filter_map(move |(item, context, is_followup)| {
             if !can_record {
                 return None;
             }
@@ -422,7 +437,7 @@ fn recordable_inputs<'a>(
                     return None;
                 }
             }
-            Some(Ok((item, context)))
+            Some(Ok((item, context, is_followup)))
         })
         .chain(rejected_audio.then(|| Err(unsupported_uploaded_audio_error())))
 }

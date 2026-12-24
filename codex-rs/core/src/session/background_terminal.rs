@@ -163,7 +163,7 @@ impl Session {
         }
     }
 
-    /// Fork hook of `on_task_finished` and `finish_abort`, before the turn's terminal
+    /// Fork hook of `try_finish_turn` and `finish_abort`, before the turn's terminal
     /// event: an output watch that still waits for its first matching line waits from the end
     /// of the turn that started it, completed or interrupted, so the time the model kept
     /// working does not use up the wait, and a later turn does not extend it (R6.14, tails
@@ -315,8 +315,8 @@ impl CodexThread {
             .collect();
         let notification_queued = self.session.should_wake_on_background_notifications().await;
         let (active_turn_id, turn_starting) = match self.session.active_turn.lock().await.as_ref() {
-            Some(turn) => match turn.task() {
-                Some(task) => (Some(task.turn_context.sub_id.clone()), false),
+            Some(turn) => match turn.running() {
+                Some(running) => (Some(running.turn_context.sub_id.clone()), false),
                 None => (None, !turn.is_finishing()),
             },
             None => (None, false),

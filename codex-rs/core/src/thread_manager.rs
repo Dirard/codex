@@ -55,6 +55,8 @@ use codex_attachment_store::AttachmentStore;
 use codex_attachment_store::InlineAttachmentStore;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::DisabledCodeModeSessionProvider;
+use codex_core_plugins::CompositePluginProvider;
+use codex_core_plugins::PluginProvider;
 use codex_core_plugins::PluginsManager;
 use codex_exec_server::EnvironmentManager;
 use codex_execpolicy::Policy;
@@ -683,6 +685,7 @@ impl ThreadSpawnRequest {
             config.include_environment_context = false;
             config.notify = None;
             config.compact_prompt = None;
+            config.disable_history_notes();
             init.insert(crate::McpServersDisabled);
             init.insert(crate::session::SkipExecutorCapabilityDiscovery);
         }
@@ -850,6 +853,7 @@ impl ThreadManager {
         config: &Config,
         startup: StartupModels,
         codex_apps_tools_cache: CodexAppsToolsCache,
+        plugin_provider: Arc<dyn PluginProvider>,
         session_source: SessionSource,
         environment_manager: Arc<EnvironmentManager>,
         extensions: Arc<ExtensionRegistry<Config>>,
@@ -881,6 +885,7 @@ impl ThreadManager {
             Arc::clone(&auth_manager),
             Arc::clone(&runtime_auth),
             skills_service.clone(),
+            plugin_provider,
         ));
         let mcp_manager = Arc::new(McpManager::new_with_extensions(
             Arc::clone(&plugins_manager),
@@ -1131,6 +1136,7 @@ impl ThreadManager {
             Arc::clone(&auth_manager),
             Arc::clone(&runtime_auth),
             skills_service.clone(),
+            Arc::new(CompositePluginProvider::local_and_remote()),
         ));
         let mcp_manager = Arc::new(McpManager::new(Arc::clone(&plugins_manager)));
         // This test constructor has no Config input. Tests that need a non-local

@@ -497,8 +497,8 @@ impl InputQueue {
 }
 
 /// Fork: the item of a task's initial input that carries the client context submitted with it
-/// (upstream gives it to the first item, #62602). A regular task puts the background
-/// notifications it took in front of its submitted input (`fork_drain_task_input`), so the
+/// (upstream gives it to the first item, #62602). A regular turn puts the background
+/// notifications it took in front of its submitted input (`fork_drain_turn_input`), so the
 /// context goes with the first submitted item, and is applied only if that item is delivered;
 /// a submission of context alone gives it to the first notification.
 pub(crate) fn fork_initial_context_index(input: &[TurnInput]) -> usize {
@@ -531,6 +531,7 @@ fn take_background_notification_items(
             input => rest.push(InputQueueEntry {
                 input,
                 additional_context: entry.additional_context,
+                is_initial_submission: entry.is_initial_submission,
             }),
         }
     }

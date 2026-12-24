@@ -284,6 +284,25 @@ impl ToolOutput for McpToolOutput {
 }
 
 impl McpToolOutput {
+    /// Structured content normally replaces the content blocks. Keep hosted
+    /// resource references available to direct calls as they are in Code Mode.
+    // Fork: a method, because the saved full output lists them too (context_fork.rs).
+    fn append_hosted_resource_links(&self, text: &mut String) {
+        for block in &self.result.content {
+            if block["type"] == "resource_link" && block["origin_call_id"].is_string() {
+                text.push('\n');
+                text.push_str(
+                    &serde_json::json!({
+                        "type": "resource_link",
+                        "uri": block["uri"],
+                        "origin_call_id": block["origin_call_id"],
+                    })
+                    .to_string(),
+                );
+            }
+        }
+    }
+
     fn response_payload(&self) -> FunctionCallOutputPayload {
         let mut payload = self
             .result
@@ -299,6 +318,7 @@ impl McpToolOutput {
 
         match &mut payload.body {
             FunctionCallOutputBody::Text(text) => {
+                self.append_hosted_resource_links(text);
                 if text.is_empty() {
                     *text = header;
                 } else {

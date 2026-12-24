@@ -440,6 +440,40 @@ fn mcp_tool_output_mixed_content_excludes_duplicate_json_and_result_metadata() {
 }
 
 #[test]
+fn mcp_tool_output_keeps_link_origin_with_structured_content() {
+    let link = json!({"type": "resource_link", "uri": "package://one", "origin_call_id": "first"});
+    let output = McpToolOutput {
+        result: CallToolResult {
+            content: vec![link.clone()],
+            structured_content: Some(json!({"size": 42})),
+            is_error: Some(false),
+            meta: None,
+        },
+        output_mode: Default::default(),
+        tool_input: json!({}),
+        result_metadata_capture_allowed: false,
+        result_capture: None,
+        wall_time: std::time::Duration::ZERO,
+        original_image_detail_supported: false,
+        truncation: truncation(TruncationPolicy::Bytes(1024)),
+    };
+    assert_eq!(
+        output.response_payload().body.to_text(),
+        Some(format!(
+            "Wall time: 0.0000 seconds\nOutput:\n{{\"size\":42}}\n{link}"
+        ))
+    );
+    assert_eq!(
+        output.code_mode_result(&ToolPayload::Function {
+            arguments: "{}".to_string()
+        }),
+        CodeModeToolResult::McpCallToolResult(json!({
+            "content": [link], "structuredContent": {"size": 42}, "isError": false
+        }))
+    );
+}
+
+#[test]
 fn mcp_tool_output_response_item_preserves_content_items() {
     let image_url = "data:image/png;base64,AAA";
     let output = McpToolOutput {
@@ -1230,6 +1264,12 @@ fn mcp_spill_text_is_the_untruncated_body() {
     assert_eq!(
         structured.spill_text().as_deref(),
         Some(r#"{"rows":[1,2,3]}"#)
+    );
+    let link = json!({"type": "resource_link", "uri": "package://one", "origin_call_id": "first"});
+    let linked = mcp(vec![link.clone()], Some(json!({ "rows": [1] })));
+    assert_eq!(
+        linked.spill_text().as_deref(),
+        Some(format!("{{\"rows\":[1]}}\n{link}").as_str())
     );
     let plain = mcp(vec![json!({ "type": "text", "text": "body" })], None);
     let spill_text = plain.spill_text().expect("an MCP result is eligible");

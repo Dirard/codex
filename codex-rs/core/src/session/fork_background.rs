@@ -5,23 +5,23 @@
 
 use super::TurnInput;
 use super::session::Session;
-use crate::state::TaskKind;
+use crate::state::TurnKind;
 use crate::unified_exec::TerminatedProcesses;
 
 impl Session {
-    /// Fork: drains the thread queue for a starting task. Background notifications (terminal
+    /// Fork: drains the thread queue for a starting turn. Background notifications (terminal
     /// exits, finished workflow runs) describe events that happened before this turn, so a
-    /// regular turn samples them with its own input instead of one step later. Other tasks
+    /// regular turn samples them with its own input instead of one step later. Other turns
     /// leave them in the thread queue, with their wake: they would record a waking
     /// notification without a model step, and an abort would drop it (background-exec R3.8,
-    /// dynamic workflow R7.7). Returns the pending items and the task input.
-    pub(crate) fn fork_drain_task_input(
+    /// dynamic workflow R7.7). Returns the pending items and the turn input.
+    pub(crate) fn fork_drain_turn_input(
         &self,
-        task_kind: TaskKind,
+        turn_kind: TurnKind,
         mut input: Vec<TurnInput>,
     ) -> (Vec<TurnInput>, Vec<TurnInput>) {
         let mut pending_items = self.input_queue.drain_mailbox_input_items();
-        if task_kind == TaskKind::Regular {
+        if turn_kind == TurnKind::Regular {
             let notifications = self.input_queue.fork_take_background_notifications();
             if input.is_empty() {
                 pending_items.extend(notifications);

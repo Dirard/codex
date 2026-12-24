@@ -54,7 +54,10 @@ impl McpToolOutput {
             .as_function_call_output_payload(self.output_mode);
         self.join_text_for_mcp_line_limit(&mut payload);
         Some(Cow::Owned(match payload.body {
-            FunctionCallOutputBody::Text(text) => text,
+            FunctionCallOutputBody::Text(mut text) => {
+                self.append_hosted_resource_links(&mut text);
+                text
+            }
             FunctionCallOutputBody::ContentItems(items) => {
                 crate::tools::output_spill::item_text(&items).into_owned()
             }
